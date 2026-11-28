@@ -81,12 +81,26 @@ export const JournalModal: React.FC<JournalModalProps> = ({
     diagnosticReasoningEngine.getDiagnosticAudits()
   );
   const [selectedAudit, setSelectedAudit] = useState<DiagnosticFailureAudit | null>(null);
+  const [unifiedLedger, setUnifiedLedger] = useState<{ balance: number; equity: number; freeMargin: number } | null>(null);
 
   const loadData = async () => {
     setIsApiLoading(true);
     try {
       const symParam = filterSymbol !== 'ALL' ? `?symbol=${encodeURIComponent(filterSymbol)}` : '';
-      const res = await fetch(`/api/journal${symParam}`);
+      const [res, ledgerRes] = await Promise.all([
+        fetch(`/api/journal${symParam}`),
+        fetch('/api/ledger', { cache: 'no-store' }),
+      ]);
+      if (ledgerRes.ok) {
+        const ledgerJson = await ledgerRes.json();
+        if (ledgerJson?.ledger) {
+          setUnifiedLedger({
+            balance: Number(ledgerJson.ledger.accountBalance || 25000),
+            equity: Number(ledgerJson.ledger.equity || ledgerJson.ledger.accountBalance || 25000),
+            freeMargin: Number(ledgerJson.ledger.freeMargin || ledgerJson.ledger.accountBalance || 25000),
+          });
+        }
+      }
       const json = await res.json();
       if (json.success && Array.isArray(json.data?.journals)) {
         setJournals(json.data.journals);
@@ -162,7 +176,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base sm:text-lg font-bold text-white tracking-wide">
-                04 // IMMUTABLE TRADING JOURNAL & RECURSIVE DIAGNOSTIC ENGINE
+                07 // IMMUTABLE TRADING JOURNAL & RECURSIVE DIAGNOSTIC ENGINE
               </h2>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 font-bold">
                 <Lock className="w-3 h-3 text-emerald-400" />
@@ -247,7 +261,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
             }`}
           >
             <Cpu className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">03 // 1051ST+ OPERATIVE RULES ({dynamicRules.length})</span>
+            <span className="hidden sm:inline">03 // 1051st+ Operative Rules ({dynamicRules.length})</span>
             <span className="sm:hidden">03 // RULES ({dynamicRules.length})</span>
           </button>
 
@@ -272,6 +286,17 @@ export const JournalModal: React.FC<JournalModalProps> = ({
       </div>
 
       {/* Aggregate Performance Bar */}
+      {unifiedLedger && (
+        <div className="px-4 py-2 bg-terminal-900/95 border-b border-terminal-border flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+          <span className="text-cyan-400 font-bold uppercase tracking-wider">Unified Ledger Sync</span>
+          <div className="flex flex-wrap items-center gap-4 text-slate-300">
+            <span>Balance: <strong className="text-white">${unifiedLedger.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span>Equity: <strong className="text-emerald-400">${unifiedLedger.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span>Free Margin: <strong className="text-cyan-300">${unifiedLedger.freeMargin.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 p-3 bg-terminal-950/60 border-b border-terminal-border text-xs">
         <div className="bg-terminal-900/90 p-2.5 rounded-lg border border-terminal-border">
           <span className="text-slate-400 text-[10px] uppercase font-semibold block">Total Executions</span>

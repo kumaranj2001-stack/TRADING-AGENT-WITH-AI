@@ -745,75 +745,85 @@ export const DynamicTradingSessionTimeline: React.FC<DynamicTradingSessionTimeli
             </span>
           </div>
 
-          {/* Visual Timeline Track with Session Spans */}
-          <div className="relative w-full h-8 bg-slate-900 rounded-lg overflow-hidden border border-terminal-border flex items-center">
-            {/* Hour Grid Markers */}
-            <div className="absolute inset-0 flex justify-between px-1 pointer-events-none opacity-20">
-              {[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => (
-                <div key={h} className="h-full border-r border-slate-400 flex flex-col justify-end pb-0.5">
-                  <span className="text-[8px] text-white pl-0.5">{String(h).padStart(2, '0')}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Tokyo Span: 00:00 to 09:00 UTC (0% to 37.5%) */}
-            <div 
-              style={{ left: '0%', width: '37.5%' }}
-              className="absolute h-5 rounded bg-amber-500/25 border border-amber-500/50 flex items-center justify-center text-[9px] font-bold text-amber-200"
-              title="Tokyo Session: 00:00 - 09:00 UTC"
-            >
-              🇯🇵 Tokyo (00:00 - 09:00)
-            </div>
-
-            {/* Sydney Span: 21:00 to 06:00 UTC (wraps: 87.5% to 100% and 0% to 25%) */}
-            <div 
-              style={{ left: '87.5%', width: '12.5%' }}
-              className="absolute h-4 rounded-l bg-sky-500/25 border-y border-l border-sky-500/50 flex items-center justify-center text-[8px] font-bold text-sky-200"
-              title="Sydney Open: 21:00 - 24:00 UTC"
-            >
-              🇦🇺 Syd
-            </div>
-            <div 
-              style={{ left: '0%', width: '25%' }}
-              className="absolute h-3 rounded-r bg-sky-500/20 border-y border-r border-sky-500/40 flex items-center justify-center text-[8px] font-bold text-sky-300 pointer-events-none"
-              title="Sydney Close: 00:00 - 06:00 UTC"
+          {/* Multi-Lane Non-Overlapping Session Timeline (Sydney / Tokyo / London / New York) */}
+          <div className="relative w-full bg-slate-900 rounded-lg overflow-hidden border border-terminal-border p-1.5 space-y-1">
+            {/* Golden Overlap Backdrop Column: 13:00 to 16:30 UTC (54.16% to 68.75%) */}
+            <div
+              style={{ left: '54.16%', width: '14.58%' }}
+              className="absolute inset-y-0 bg-emerald-500/10 border-x border-dashed border-emerald-400/50 pointer-events-none z-0"
+              title="London / New York Golden Overlap: 13:00 - 16:30 UTC"
             />
 
-            {/* London Span: 08:00 to 16:30 UTC (33.3% to 68.75%) */}
-            <div 
-              style={{ left: '33.33%', width: '35.42%' }}
-              className="absolute h-5 rounded bg-purple-500/30 border border-purple-500/60 flex items-center justify-center text-[9px] font-bold text-purple-200"
-              title="London Session: 08:00 - 16:30 UTC"
-            >
-              🇬🇧 London (08:00 - 16:30)
+            {/* Hour Grid Markers Background */}
+            <div className="flex items-center justify-between text-[8px] font-mono text-slate-400 px-0.5 pb-0.5 border-b border-slate-800 relative z-10">
+              <span>00:00 UTC</span>
+              <span className="hidden sm:inline">06:00</span>
+              <span>12:00 UTC</span>
+              <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                ⚡ PEAK OVERLAP 13:00-16:30 UTC
+              </span>
+              <span className="hidden sm:inline">18:00</span>
+              <span>24:00</span>
             </div>
 
-            {/* New York Span: 13:00 to 21:00 UTC (54.16% to 87.5%) */}
-            <div 
-              style={{ left: '54.16%', width: '33.34%' }}
-              className="absolute h-5 rounded bg-emerald-500/30 border border-emerald-500/60 flex items-center justify-center text-[9px] font-bold text-emerald-200"
-              title="New York Session: 13:00 - 21:00 UTC"
-            >
-              🇺🇸 New York (13:00 - 21:00)
+            {/* Lane 1: Sydney (21:00 - 06:00 UTC) */}
+            <div className="relative w-full h-4 rounded bg-slate-950/60 overflow-hidden z-10">
+              <div
+                style={{ left: '0%', width: '25%' }}
+                className="absolute inset-y-0 rounded-r bg-sky-500/25 border border-sky-500/50 flex items-center px-1.5 text-[9px] font-bold text-sky-200 whitespace-nowrap"
+                title="Sydney Session: 00:00 - 06:00 UTC"
+              >
+                🇦🇺 Sydney (00:00-06:00)
+              </div>
+              <div
+                style={{ left: '87.5%', width: '12.5%' }}
+                className="absolute inset-y-0 rounded-l bg-sky-500/25 border border-sky-500/50 flex items-center justify-center text-[8px] font-bold text-sky-200 whitespace-nowrap"
+                title="Sydney Open: 21:00 - 24:00 UTC"
+              >
+                🇦🇺 Syd
+              </div>
             </div>
 
-            {/* Golden Overlap Highlight: 13:00 to 16:30 UTC (54.16% to 68.75%) */}
-            <div 
-              style={{ left: '54.16%', width: '14.58%' }}
-              className="absolute h-6 rounded bg-gradient-to-r from-emerald-500/60 to-purple-500/60 border-2 border-emerald-400 flex items-center justify-center text-[8px] font-extrabold text-white animate-pulse shadow-lg z-10"
-              title="London / New York Golden Overlap: 13:00 - 16:30 UTC"
-            >
-              ⚡ PEAK OVERLAP
+            {/* Lane 2: Tokyo (00:00 - 09:00 UTC) */}
+            <div className="relative w-full h-4 rounded bg-slate-950/60 overflow-hidden z-10">
+              <div
+                style={{ left: '0%', width: '37.5%' }}
+                className="absolute inset-y-0 rounded bg-amber-500/25 border border-amber-500/50 flex items-center px-1.5 text-[9px] font-bold text-amber-200 whitespace-nowrap"
+                title="Tokyo Session: 00:00 - 09:00 UTC"
+              >
+                🇯🇵 Tokyo (00:00 - 09:00)
+              </div>
+            </div>
+
+            {/* Lane 3: London (08:00 - 16:30 UTC) */}
+            <div className="relative w-full h-4 rounded bg-slate-950/60 overflow-hidden z-10">
+              <div
+                style={{ left: '33.33%', width: '35.42%' }}
+                className="absolute inset-y-0 rounded bg-purple-500/30 border border-purple-500/60 flex items-center justify-center text-[9px] font-bold text-purple-200 whitespace-nowrap"
+                title="London Session: 08:00 - 16:30 UTC"
+              >
+                🇬🇧 London (08:00 - 16:30)
+              </div>
+            </div>
+
+            {/* Lane 4: New York (13:00 - 21:00 UTC) */}
+            <div className="relative w-full h-4 rounded bg-slate-950/60 overflow-hidden z-10">
+              <div
+                style={{ left: '54.16%', width: '33.34%' }}
+                className="absolute inset-y-0 rounded bg-emerald-500/30 border border-emerald-500/60 flex items-center justify-center text-[9px] font-bold text-emerald-200 whitespace-nowrap"
+                title="New York Session: 13:00 - 21:00 UTC"
+              >
+                🇺🇸 New York (13:00 - 21:00)
+              </div>
             </div>
 
             {/* Current Real-Time Live Cursor */}
-            <div 
+            <div
               style={{ left: mounted ? `${(currentUtcFraction * 100).toFixed(2)}%` : '0.00%' }}
               className="absolute top-0 bottom-0 w-0.5 bg-rose-500 shadow-md shadow-rose-500 z-20 flex flex-col items-center pointer-events-none"
               suppressHydrationWarning
             >
-              <div className="w-2.5 h-2.5 rounded-full bg-rose-500 border border-white -translate-y-1 animate-ping" />
-              <div className="w-2 h-2 rounded-full bg-rose-600 border border-white -translate-y-3.5" />
+              <div className="w-2 h-2 rounded-full bg-rose-500 border border-white mt-0.5 animate-pulse" />
             </div>
           </div>
 

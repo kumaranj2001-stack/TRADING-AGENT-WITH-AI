@@ -46,6 +46,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, formulaBacktester });
     }
 
+    if (body?.action === 'RUN_TICK_BACKTEST') {
+      const runNumber = quantBacktestEngine.recordTickBacktestRun();
+      const data = quantBacktestEngine.getSnapshot({
+        symbol,
+        timeframe,
+        formulaScript: body?.script,
+        formulaLanguage: body?.language,
+        topNRotation: Number(body?.topNRotation || 4),
+        includeDelisted: typeof body?.includeDelisted === 'boolean' ? body.includeDelisted : true,
+        lookbackMonths: Number(body?.lookbackMonths || 12),
+      });
+      return NextResponse.json({ success: true, data, runNumber });
+    }
+
     return NextResponse.json({
       success: true,
       data: quantBacktestEngine.getSnapshot({

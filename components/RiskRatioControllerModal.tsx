@@ -66,7 +66,7 @@ const TIER_BADGE_STYLES: Record<ConfluenceGrade, { bg: string; text: string; bor
     bg: 'bg-rose-500/20',
     text: 'text-rose-400',
     border: 'border-rose-500/50',
-    label: 'Micro-Volume Scout (Zero-Veto Override)',
+    label: 'Blocked Tier (Hard-Veto Gated)',
   },
 };
 
@@ -132,14 +132,15 @@ export const RiskRatioControllerModal: React.FC<RiskRatioControllerModalProps> =
     } else if (preset === 'aggressive') {
       setConfig(prev => ({
         ...prev,
+        zeroVetoEnforced: false,
         tiers: {
-          'A+': { ...prev.tiers['A+'], defaultLots: 2.00, accountRiskPercent: 3.0, targetRRRatio: 3.5 },
-          'A': { ...prev.tiers['A'], defaultLots: 1.50, accountRiskPercent: 2.5, targetRRRatio: 3.0 },
-          'B': { ...prev.tiers['B'], defaultLots: 1.00, accountRiskPercent: 2.0, targetRRRatio: 2.5 },
-          'C': { ...prev.tiers['C'], defaultLots: 0.60, accountRiskPercent: 1.5, targetRRRatio: 2.0 },
-          'D': { ...prev.tiers['D'], defaultLots: 0.35, accountRiskPercent: 1.0, targetRRRatio: 1.8 },
-          'E': { ...prev.tiers['E'], defaultLots: 0.15, accountRiskPercent: 0.6, targetRRRatio: 1.5 },
-          'F': { ...prev.tiers['F'], defaultLots: 0.02, accountRiskPercent: 0.3, targetRRRatio: 1.2 },
+          'A+': { ...prev.tiers['A+'], defaultLots: 2.00, accountRiskPercent: 1.5, targetRRRatio: 3.5 },
+          'A': { ...prev.tiers['A'], defaultLots: 1.50, accountRiskPercent: 1.5, targetRRRatio: 3.0 },
+          'B': { ...prev.tiers['B'], defaultLots: 1.00, accountRiskPercent: 1.4, targetRRRatio: 3.0 },
+          'C': { ...prev.tiers['C'], defaultLots: 0.60, accountRiskPercent: 1.2, targetRRRatio: 3.0 },
+          'D': { ...prev.tiers['D'], defaultLots: 0.35, accountRiskPercent: 1.0, targetRRRatio: 3.0 },
+          'E': { ...prev.tiers['E'], defaultLots: 0.15, accountRiskPercent: 0.6, targetRRRatio: 3.0 },
+          'F': { ...prev.tiers['F'], defaultLots: 0.02, accountRiskPercent: 0.3, targetRRRatio: 3.0 },
         },
       }));
     }
@@ -190,19 +191,15 @@ export const RiskRatioControllerModal: React.FC<RiskRatioControllerModalProps> =
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-bold text-white text-base sm:text-lg">Risk Ratio Controller</h3>
-                <span className={`text-[10px] font-mono px-2 py-0.5 rounded font-semibold border ${
-                  config.zeroVetoEnforced
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                }`}>
-                  {config.zeroVetoEnforced ? 'SCOUT OVERRIDE ACTIVE' : 'HARD-VETO GOVERNANCE ACTIVE'}
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded font-semibold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40">
+                  HARD-VETO GOVERNANCE ACTIVE
                 </span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                   7-TIER DYNAMIC SIZING
                 </span>
               </div>
               <p className="text-xs text-slate-400 font-mono mt-0.5">
-                Decoupled execution engine: Granular lot sizes, Risk:Reward ratios, and capital limits per confidence tier
+                Deterministic risk engine: Tiered lot sizing capped at 1.5% trade risk, &ge;1:3 R:R targets, and 3.0% daily drawdown protection
               </p>
             </div>
           </div>
@@ -214,12 +211,12 @@ export const RiskRatioControllerModal: React.FC<RiskRatioControllerModalProps> =
           </button>
         </div>
 
-        {/* Zero-Veto Decoupling Banner */}
+        {/* Deterministic Hard-Veto Governance Banner */}
         <div className="px-4 py-2.5 bg-gradient-to-r from-amber-950/40 via-terminal-900 to-emerald-950/40 border-b border-terminal-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 text-xs">
           <div className="flex items-center gap-2 text-slate-300">
             <Zap className="w-4 h-4 text-amber-400 shrink-0" />
             <span>
-              <strong className="text-emerald-300">Hard Risk Veto Governance Enforced:</strong> Trade execution strictly honors minimum confidence floors (&ge;68%), R:R thresholds, and max daily drawdown limits before clearing lots.
+              <strong className="text-emerald-300">Hard Risk Veto Governance Enforced:</strong> Trade execution strictly honors minimum confidence floors (&ge;70%), friction (&le;15%), R:R (&ge;1:3), and 3.0% max daily drawdown limits.
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -362,14 +359,14 @@ export const RiskRatioControllerModal: React.FC<RiskRatioControllerModalProps> =
                       type="number"
                       step="0.1"
                       min="0.1"
-                      max="10.0"
+                      max="1.5"
                       value={activeTier.accountRiskPercent}
-                      onChange={e => handleTierChange(activeTabGrade, 'accountRiskPercent', parseFloat(e.target.value) || 0.5)}
+                      onChange={e => handleTierChange(activeTabGrade, 'accountRiskPercent', Math.min(1.5, Math.max(0.1, parseFloat(e.target.value) || 0.5)))}
                       className="w-full px-3 py-2 rounded bg-terminal-900 border border-terminal-border text-white font-mono text-sm focus:outline-none focus:border-indigo-500"
                     />
                     <p className="text-[10px] text-slate-400 mt-1 font-mono">
-                      Calculates hard Stop Loss dollar allocation on \$25,000 balance: \$
-                      {((25000 * activeTier.accountRiskPercent) / 100).toFixed(0)} max risk.
+                      Hard Stop Loss dollar risk on $25,000 ledger baseline: $
+                      {((25000 * Math.min(1.5, activeTier.accountRiskPercent)) / 100).toFixed(0)} max risk (1.5% firewall cap).
                     </p>
                   </div>
 

@@ -28,7 +28,7 @@ export async function POST(req: Request) {
     const maxDailyDrawdownPercent =
       typeof body?.maxDailyDrawdownPercent === 'number' && body.maxDailyDrawdownPercent > 0
         ? body.maxDailyDrawdownPercent
-        : 4.0;
+        : 3.0;
 
     if (portfolio && typeof portfolio.balance === 'number') {
       unifiedLedgerService.syncPortfolioState(portfolio, maxDailyDrawdownPercent);

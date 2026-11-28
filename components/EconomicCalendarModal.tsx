@@ -8,6 +8,7 @@ import {
   TrendingUp, TrendingDown, AlertTriangle, CheckCircle2, Globe, Cpu, Award
 } from 'lucide-react';
 import { macroHistoricalArchive } from '@/lib/macroHistoricalArchive';
+import { getCalendarHorizonLabels, resolveDynamicMacroDate } from '@/lib/dateHelpers';
 
 interface EconomicCalendarModalProps {
   isOpen?: boolean;
@@ -237,6 +238,8 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
 
   if (!isOpen && !isFullPage) return null;
 
+  const { todayIso, todayShort, weekIsos, weekShortRange } = getCalendarHorizonLabels();
+
   // Filter events by currency, impact, search, date, and source
   const filteredEvents = events.filter((event) => {
     // 1. Currency
@@ -267,22 +270,23 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
       if (!matchName && !matchRegion && !matchPortals) return false;
     }
 
-    // 5. Date filter
+    // 5. Dynamic relative date filter (never stale NOV 16)
+    const evDate = resolveDynamicMacroDate(event.date || '');
     if (dateFilter === 'TODAY') {
-      const isToday = (event.date || '').includes('2026-11-16') || (event.date || '').includes('Nov 16');
-      if (!isToday) return false;
+      if (!evDate.startsWith(todayIso) && !evDate.includes(todayIso)) return false;
     } else if (dateFilter === 'WEEK') {
-      const weekDates = ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22'];
-      const inWeek = weekDates.some(d => (event.date || '').includes(d) || (event.date || '').includes('Nov 16') || (event.date || '').includes('Nov 17') || (event.date || '').includes('Nov 18') || (event.date || '').includes('Nov 19') || (event.date || '').includes('Nov 20'));
-      if (!inWeek) return false;
+      if (!weekIsos.some(d => evDate.includes(d))) return false;
     }
     return true;
   });
 
-  const todayEventsCount = events.filter(e => (e.date || '').includes('2026-11-16') || (e.date || '').includes('Nov 16')).length;
+  const todayEventsCount = events.filter(e => {
+    const evDate = resolveDynamicMacroDate(e.date || '');
+    return evDate.includes(todayIso);
+  }).length;
   const weekEventsCount = events.filter(e => {
-    const d = e.date || '';
-    return d.includes('2026-11-16') || d.includes('2026-11-17') || d.includes('2026-11-18') || d.includes('2026-11-19') || d.includes('2026-11-20');
+    const evDate = resolveDynamicMacroDate(e.date || '');
+    return weekIsos.some(d => evDate.includes(d));
   }).length;
 
   const content = (
@@ -424,7 +428,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 : 'bg-terminal-900 text-slate-400 hover:text-white border-terminal-border'
             }`}
           >
-            <span>TODAY (NOV 16)</span>
+            <span>TODAY ({todayShort})</span>
             <span className={`px-1.5 py-0.2 rounded text-[10px] ${dateFilter === 'TODAY' ? 'bg-purple-800 text-white' : 'bg-terminal-800 text-slate-400'}`}>
               {todayEventsCount}
             </span>
@@ -438,7 +442,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
                 : 'bg-terminal-900 text-slate-400 hover:text-white border-terminal-border'
             }`}
           >
-            <span>THIS WEEK (NOV 16-22)</span>
+            <span>THIS WEEK ({weekShortRange})</span>
             <span className={`px-1.5 py-0.2 rounded text-[10px] ${dateFilter === 'WEEK' ? 'bg-purple-800 text-white' : 'bg-terminal-800 text-slate-400'}`}>
               {weekEventsCount}
             </span>

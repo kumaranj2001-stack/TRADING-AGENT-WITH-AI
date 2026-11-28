@@ -37,9 +37,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setFormState({
       accountBalance: 25000,
       maxRiskPerTradePercent: 1.5,
-      maxDailyDrawdownPercent: 4.0,
+      maxDailyDrawdownPercent: 3.0,
       currentDailyDrawdownPercent: 0.8,
-      minRiskRewardRatio: 1.8,
+      minRiskRewardRatio: 3.0,
       maxLeverage: 30,
     });
   };

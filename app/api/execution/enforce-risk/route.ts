@@ -18,7 +18,11 @@ export async function POST(req: Request) {
     const maxDailyDrawdownPercent =
       typeof body?.maxDailyDrawdownPercent === 'number' && body.maxDailyDrawdownPercent > 0
         ? body.maxDailyDrawdownPercent
-        : 4.0;
+        : 3.0;
+    const maxPerTradeRiskPercent =
+      typeof body?.maxPerTradeRiskPercent === 'number' && body.maxPerTradeRiskPercent > 0
+        ? Math.min(1.5, body.maxPerTradeRiskPercent)
+        : 1.5;
     const overrides: Record<string, number> =
       body?.marketPrices && typeof body.marketPrices === 'object' ? body.marketPrices : {};
 
@@ -27,6 +31,7 @@ export async function POST(req: Request) {
       balance,
       dailyStartingBalance,
       maxDailyDrawdownPercent,
+      maxPerTradeRiskPercent,
       resolvePrice: (symbol: CurrencyPair) => {
         const clientSpot = overrides[symbol];
         if (typeof clientSpot === 'number' && clientSpot > 0) return clientSpot;
@@ -50,6 +55,11 @@ export async function POST(req: Request) {
       brokerReports.push(report);
     }
 
+    if (result.drawdownBreached) {
+      deterministicRiskFirewall.tripCircuitBreaker(
+        `Daily drawdown (${result.drawdownPercent.toFixed(2)}%) breached ${maxDailyDrawdownPercent}% hard ceiling.`
+      );
+    }
     deterministicRiskFirewall.updateEquityTelemetry(result.updatedEquity, dailyStartingBalance);
 
     return NextResponse.json({
@@ -59,6 +69,8 @@ export async function POST(req: Request) {
       closedEvents: result.closedEvents,
       updatedBalance: result.updatedBalance,
       updatedEquity: result.updatedEquity,
+      updatedMarginUsed: result.updatedMarginUsed,
+      updatedFreeMargin: result.updatedFreeMargin,
       drawdownPercent: result.drawdownPercent,
       drawdownBreached: result.drawdownBreached,
       brokerReports,

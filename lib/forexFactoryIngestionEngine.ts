@@ -1,4 +1,5 @@
 import { MacroIndicator } from './types';
+import { getRelativeDateIso, resolveDynamicMacroDate } from './dateHelpers';
 
 // ============================================================================
 // 🏛️ FOREX FACTORY CALENDAR REAL-TIME INGESTION & SCRAPING ENGINE
@@ -383,7 +384,8 @@ export class ForexFactoryIngestionEngine {
    * Standardize Forex Factory event into the unified canonical MacroIndicator schema
    */
   public normalizeForexFactoryItem(raw: ForexFactoryRawItem): MacroIndicator {
-    const eventDate = new Date(raw.date);
+    const resolvedDateStr = resolveDynamicMacroDate(raw.date);
+    const eventDate = new Date(resolvedDateStr);
     const isValidDate = !isNaN(eventDate.getTime());
     const safeDate = isValidDate ? eventDate : new Date();
 
@@ -637,7 +639,7 @@ export class ForexFactoryIngestionEngine {
       highImpactCount: cached.filter(e => e.impact === 'HIGH').length,
       mediumImpactCount: cached.filter(e => e.impact === 'MEDIUM').length,
       lowImpactCount: cached.filter(e => e.impact === 'LOW').length,
-      currentTradingDate: '2026-11-16',
+      currentTradingDate: getRelativeDateIso(0),
       sourceStatus: this.highFrequencyModeActive ? 'ONLINE_ACTIVE' : 'CDN_FALLBACK_ACTIVE',
       activeHeaderUserAgent: ROTATING_USER_AGENTS[this.userAgentIndex % ROTATING_USER_AGENTS.length],
     };

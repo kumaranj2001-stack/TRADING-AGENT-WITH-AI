@@ -162,16 +162,16 @@ export const CryptoOnChainDesk: React.FC<Props> = ({ symbol, crypto, onRefreshCr
               <span>Dune-Style SQL Query Over Raw Decoded Smart Contract Logs</span>
             </h4>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-terminal-900 border border-terminal-border text-slate-300">
-                {sqlResult.rows.length} rows
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                {sqlResult.rows.length} rows • {sqlResult.columns.length} cols
               </span>
               <button
                 type="button"
-                onClick={() => runSql()}
+                onClick={() => runSql(sqlInput)}
                 disabled={isRunningSql}
-                className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white text-xs font-mono font-bold"
+                className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white text-xs font-mono font-bold transition-colors"
               >
-                {isRunningSql ? 'Running...' : `Execute SQL (${sqlResult.executionTimeMs}ms)`}
+                {isRunningSql ? 'Executing SQL...' : `Execute SQL (${sqlResult.executionTimeMs}ms)`}
               </button>
             </div>
           </div>

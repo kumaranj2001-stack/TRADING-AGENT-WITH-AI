@@ -90,6 +90,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
   const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const hoverOpenTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastClosedAtRef = useRef<number>(0);
+  const prevOpenRef = useRef<boolean>(isOpen);
 
   const closeDrawerCleanly = () => {
     if (closeTimeoutRef.current) {
@@ -105,8 +106,13 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
     onClose();
   };
 
-  // Clear stale hover timers whenever drawer open state changes
+  // Clear stale hover timers & unpin whenever drawer closes via any trigger (hamburger, Escape, route change, X)
   useEffect(() => {
+    if (prevOpenRef.current && !isOpen) {
+      lastClosedAtRef.current = Date.now();
+      setIsPinned(false);
+    }
+    prevOpenRef.current = isOpen;
     if (closeTimeoutRef.current) {
       clearTimeout(closeTimeoutRef.current);
       closeTimeoutRef.current = null;
@@ -156,7 +162,9 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
   };
 
   const handleEdgeProximityEnter = () => {
-    if (Date.now() - lastClosedAtRef.current < 700) return;
+    if (isOpen) return;
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
+    if (Date.now() - lastClosedAtRef.current < 1500) return;
     if (closeTimeoutRef.current) {
       clearTimeout(closeTimeoutRef.current);
       closeTimeoutRef.current = null;
@@ -167,7 +175,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
     hoverOpenTimeoutRef.current = setTimeout(() => {
       hoverOpenTimeoutRef.current = null;
       if (onOpen) onOpen();
-    }, 180);
+    }, 350);
   };
 
   const handleEdgeProximityLeave = () => {
@@ -194,7 +202,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40',
       action: () => {
         setActiveTab('ecosystem');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -211,7 +219,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
       action: () => {
         setActiveTab('terminal');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -228,7 +236,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
       action: () => {
         setActiveTab('knowledge');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -245,7 +253,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('vision-atlas');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -262,7 +270,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('agent');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -279,14 +287,14 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30',
       action: () => {
         setActiveTab('debate');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
     {
       id: 'roles',
       number: '06',
-      label: 'Role',
+      label: 'Role Architecture',
       description: '8-Role Governance & Architecture',
       icon: Layers,
       color: 'text-rose-400',
@@ -296,7 +304,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-rose-500/20 text-rose-400 border-rose-500/30',
       action: () => {
         setActiveTab('roles');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -313,7 +321,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
       action: () => {
         setActiveTab('journals');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -330,7 +338,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-red-500/20 text-red-400 border-red-500/30',
       action: () => {
         setActiveTab('wire');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -347,7 +355,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('order-flow');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -364,7 +372,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
       action: () => {
         setActiveTab('calendar');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -381,7 +389,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('macro-intelligence');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -398,7 +406,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
       action: () => {
         setActiveTab('scanner');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -415,7 +423,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
       action: () => {
         setActiveTab('var');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -432,7 +440,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
       action: () => {
         setActiveTab('firebase');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -449,7 +457,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('scalping');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -466,7 +474,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
       action: () => {
         setActiveTab('institutional-execution');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -483,7 +491,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
       action: () => {
         setActiveTab('institutional-microstructure');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -500,7 +508,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('institutional-macro');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -517,7 +525,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
       action: () => {
         setActiveTab('institutional-pine-screener');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -534,7 +542,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30',
       action: () => {
         setActiveTab('institutional-options');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -551,7 +559,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
       action: () => {
         setActiveTab('institutional-crypto');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -568,7 +576,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
       action: () => {
         setActiveTab('institutional-alt-data');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -585,7 +593,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
       action: () => {
         setActiveTab('institutional-quant-bots');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -602,7 +610,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
       action: () => {
         setActiveTab('institutional-risk-audit');
-        onClose();
+        closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -645,7 +653,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
         <div 
           onMouseEnter={handleMouseEnterDrawer}
           onMouseLeave={handleMouseLeaveDrawer}
-          className={`fixed inset-y-0 left-0 max-w-[85vw] w-72 sm:w-80 bg-terminal-900 border-r border-terminal-border shadow-2xl flex flex-col z-[1010] transform transition-transform duration-300 ease-out select-none ${
+          className={`fixed inset-y-0 left-0 max-w-[92vw] w-80 sm:w-[22rem] bg-terminal-900 border-r border-terminal-border shadow-2xl flex flex-col z-[1010] transform transition-transform duration-300 ease-out select-none ${
             isOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >

@@ -83,7 +83,7 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
           </div>
           <div className="min-w-0">
             <h3 className="font-bold text-white text-sm sm:text-base truncate">
-              11 // MULTI-ASSET OPPORTUNITY SCANNER & CONFLUENCE HUNTER
+              12 // MULTI-ASSET OPPORTUNITY SCANNER & CONFLUENCE HUNTER
             </h3>
             <p className="text-[11px] text-slate-400 font-mono truncate">
               Continuous scanning across Forex, Precious Metals, Energy & Indian Markets

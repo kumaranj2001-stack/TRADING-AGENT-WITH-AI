@@ -589,11 +589,11 @@ export class OrderFlowEngine {
         let bidVol = Math.floor(baseVol * (isBull ? 0.38 : 0.62));
 
         const isNearClose = Math.abs(p - c.close) < effectiveStep * 1.5;
-        const isImbalanceBuy = isBull && isNearClose && askVol >= bidVol * 2.8;
-        const isImbalanceSell = !isBull && isNearClose && bidVol >= askVol * 2.8;
-
-        if (isImbalanceBuy) askVol = Math.floor(bidVol * 3.2);
-        if (isImbalanceSell) bidVol = Math.floor(askVol * 3.2);
+        if (isBull && isNearClose && stepIter > 0) {
+          askVol = Math.max(askVol, Math.floor((levels[levels.length - 1]?.bidVolume || bidVol) * 3.1));
+        } else if (!isBull && isNearClose) {
+          bidVol = Math.max(bidVol, Math.floor(askVol * 3.1));
+        }
 
         const lvlTotal = bidVol + askVol;
         const lvlDelta = askVol - bidVol;
@@ -612,10 +612,10 @@ export class OrderFlowEngine {
           totalVolume: lvlTotal,
           delta: lvlDelta,
           isPointOfControl: false,
-          bidImbalance: isImbalanceSell,
-          askImbalance: isImbalanceBuy,
-          isImbalanceBuy,
-          isImbalanceSell,
+          bidImbalance: false,
+          askImbalance: false,
+          isImbalanceBuy: false,
+          isImbalanceSell: false,
         });
 
         // Add to session profile map
@@ -624,6 +624,18 @@ export class OrderFlowEngine {
         prevBin.sell += bidVol;
         prevBin.total += lvlTotal;
         profileMap.set(p, prevBin);
+      }
+
+      // True Diagonal Footprint Imbalance: Ask[i] / Bid[i-1] (ascending levels) and Bid[i] / Ask[i+1]
+      for (let i = 0; i < levels.length; i++) {
+        const lowerBid = i > 0 ? levels[i - 1].bidVolume : 0;
+        const upperAsk = i + 1 < levels.length ? levels[i + 1].askVolume : 0;
+        const diagBuy = i > 0 && levels[i].askVolume >= lowerBid * 2.8;
+        const diagSell = i + 1 < levels.length && levels[i].bidVolume >= upperAsk * 2.8;
+        levels[i].askImbalance = diagBuy;
+        levels[i].isImbalanceBuy = diagBuy;
+        levels[i].bidImbalance = diagSell;
+        levels[i].isImbalanceSell = diagSell;
       }
 
       // Mark POC

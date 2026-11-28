@@ -1,4 +1,5 @@
 import { Candle, CurrencyPair, CurrencyStrength, IndianMarketAsset, IndianMarketMetrics, MacroIndicator, MarketSegment, MetalCommodityAsset, TimeFrame } from './types';
+import { resolveDynamicMacroDate } from './dateHelpers';
 
 export const FOREX_PAIRS: CurrencyPair[] = [
   'EUR/USD', 'GBP/USD', 'USD/JPY', 'AUD/USD', 'USD/CAD', 'USD/CHF', 'NZD/USD', 'EUR/GBP'
@@ -308,7 +309,7 @@ export const INDIAN_MARKET_TELEMETRY: IndianMarketMetrics = {
   tradingSession: 'REGULAR_NSE',
 };
 
-export const MACRO_ECONOMIC_CALENDAR: MacroIndicator[] = [
+const SEEDED_MACRO_ECONOMIC_CALENDAR: MacroIndicator[] = [
   {
     name: 'Fed FOMC Interest Rate Decision & Powell Presser',
     region: 'USD',
@@ -544,6 +545,13 @@ export const MACRO_ECONOMIC_CALENDAR: MacroIndicator[] = [
     timestamp: 1796531400000,
   },
 ];
+
+export const MACRO_ECONOMIC_CALENDAR: MacroIndicator[] = SEEDED_MACRO_ECONOMIC_CALENDAR.map(
+  (item) => ({
+    ...item,
+    date: resolveDynamicMacroDate(item.date),
+  })
+);
 
 export const CURRENCY_STRENGTH_INDEX: CurrencyStrength[] = [
   { currency: 'USD', score: 7.8, trend: 'STRENGTHENING' },

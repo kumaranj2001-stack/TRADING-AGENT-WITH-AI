@@ -101,6 +101,35 @@ export const TechnicalScreenerDesk: React.FC<Props> = ({
               </div>
             ))}
           </div>
+          {screener.pineCompiler.plots.length > 0 && (
+            <div className="bg-terminal-900 p-2.5 rounded-lg border border-terminal-border space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                <span className="text-cyan-300 font-bold">
+                  {screener.pineCompiler.title} — Compiled Series Preview ({screener.pineCompiler.plots.map((p) => p.name).join(' • ')})
+                </span>
+                <span className="text-slate-400">
+                  {screener.pineCompiler.plots[0]?.series?.length || 0} Bars Plotted
+                </span>
+              </div>
+              <svg viewBox="0 0 360 64" className="w-full h-14" preserveAspectRatio="none">
+                {screener.pineCompiler.plots.map((plot, idx) => {
+                  const vals = plot.series && plot.series.length >= 2 ? plot.series : [plot.latestValue, plot.latestValue];
+                  const minV = Math.min(...vals);
+                  const maxV = Math.max(...vals);
+                  const span = Math.max(1e-6, maxV - minV);
+                  const d = vals
+                    .map((v, k) => {
+                      const x = ((k / Math.max(1, vals.length - 1)) * 360).toFixed(1);
+                      const y = (58 - ((v - minV) / span) * 52).toFixed(1);
+                      return `${k === 0 ? 'M' : 'L'} ${x} ${y}`;
+                    })
+                    .join(' ');
+                  const colors = ['#22d3ee', '#34d399', '#f59e0b', '#c084fc'];
+                  return <path key={plot.name} d={d} fill="none" stroke={colors[idx % colors.length]} strokeWidth="1.8" />;
+                })}
+              </svg>
+            </div>
+          )}
           <div className="text-[11px] font-mono text-slate-300">
             Status: {screener.pineCompiler.compiledOk ? 'COMPILED OK' : 'CHECK ERRORS'} • Crossover Signals Triggered: {screener.pineCompiler.signals.length}
             {screener.pineCompiler.errors.length > 0 && (

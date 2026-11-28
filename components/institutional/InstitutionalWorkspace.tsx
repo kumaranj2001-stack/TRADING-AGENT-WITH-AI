@@ -29,18 +29,19 @@ export interface InstitutionalWorkspaceProps {
   onSelectPair?: (pair: CurrencyPair) => void;
   onSyncToDebate?: (scenarioNote: string) => void;
   onBackToTerminal?: () => void;
+  onSectionChange?: (section: InstitutionalSuiteSection) => void;
 }
 
 const SECTION_TABS: Array<{ id: InstitutionalSuiteSection; label: string; tag: string }> = [
-  { id: 'execution', label: '01. FIX / MT5 DOM & SmartRouter', tag: 'EXECUTION' },
-  { id: 'microstructure', label: '02. Footprint, TPO & Bookmap', tag: 'ORDER FLOW' },
-  { id: 'macro', label: '03. Macro, Bonds, Supply Chain & Ratio', tag: 'FUNDAMENTAL' },
-  { id: 'screener', label: '04. Pine v5, Holly AI, RVOL & Squawk', tag: 'SCREENER' },
-  { id: 'options', label: '05. Options Surface, GEX & Dark Pool', tag: 'OPTIONS' },
-  { id: 'crypto', label: '06. Crypto On-Chain & Dune SQL', tag: 'CRYPTO' },
-  { id: 'alt-data', label: '07. Alt Data & RavenPack Taxonomy', tag: 'ALT ALPHA' },
-  { id: 'quant', label: '08. Tick Backtest, Symphonies & Bots', tag: 'QUANT LAB' },
-  { id: 'risk', label: '09. MAE/MFE, Tilt, DARWIN & ZuluGuard', tag: 'RISK AUDIT' },
+  { id: 'execution', label: '16. FIX Bridge & DOM', tag: 'EXECUTION' },
+  { id: 'microstructure', label: '17. Footprint, TPO & Bookmap', tag: 'ORDER FLOW' },
+  { id: 'macro', label: '18. Macro, Bonds & Supply Chain', tag: 'FUNDAMENTAL' },
+  { id: 'screener', label: '19. Pine v5, Holly AI & RVOL', tag: 'SCREENER' },
+  { id: 'options', label: '20. Options Surface, GEX & Dark Pool', tag: 'OPTIONS' },
+  { id: 'crypto', label: '21. Crypto On-Chain & Dune SQL', tag: 'CRYPTO' },
+  { id: 'alt-data', label: '22. Alt Data & RavenPack', tag: 'ALT ALPHA' },
+  { id: 'quant', label: '23. Quant Lab, Tick Backtest & Bots', tag: 'QUANT LAB' },
+  { id: 'risk', label: '24. MAE/MFE, DARWIN & Audit', tag: 'RISK AUDIT' },
 ];
 
 export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
@@ -50,6 +51,7 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
   onSelectPair,
   onSyncToDebate,
   onBackToTerminal,
+  onSectionChange,
 }) => {
   const [section, setSection] = useState<InstitutionalSuiteSection>(initialSection);
   const [symbol, setSymbol] = useState<string>(selectedPair);
@@ -70,6 +72,14 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
+
+  const handleSelectSection = useCallback(
+    (next: InstitutionalSuiteSection) => {
+      setSection(next);
+      onSectionChange?.(next);
+    },
+    [onSectionChange]
+  );
 
   const handleSymbolSwitch = useCallback(
     (nextSym: string) => {
@@ -321,7 +331,7 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
             <button
               type="button"
               key={t.id}
-              onClick={() => setSection(t.id)}
+              onClick={() => handleSelectSection(t.id)}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-mono border transition-all flex items-center gap-1.5 shrink-0 ${
                 section === t.id
                   ? 'bg-gradient-to-r from-cyan-600/30 to-indigo-600/30 text-white border-cyan-400 font-bold shadow-sm'

@@ -97,7 +97,7 @@ export const ExecutionMicrostructureDesk: React.FC<Props> = ({
               {execution.slippageEstimate.totalSlippageBps} bps (${execution.slippageEstimate.estimatedCostUsd})
             </div>
             <div className="text-[11px] font-mono text-slate-400 mt-1">
-              Spread Walk {execution.slippageEstimate.spreadWalkBps} + Impact {execution.slippageEstimate.marketImpactBps} bps
+              Spread Walk {execution.slippageEstimate.spreadWalkBps} + Impact {execution.slippageEstimate.marketImpactBps} + Latency {execution.slippageEstimate.latencySlippageBps} + Adverse {execution.slippageEstimate.adverseSelectionBps} = {execution.slippageEstimate.totalSlippageBps} bps
             </div>
           </div>
           <div className="bg-terminal-950 border border-terminal-border rounded-lg p-3">

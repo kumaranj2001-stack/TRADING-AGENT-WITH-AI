@@ -306,7 +306,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Right: Swarm Synchronizer, Risk Settings, and Dark/Light Mode */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center flex-wrap justify-end gap-1.5 sm:gap-2 min-w-0">
             <button
               onClick={onTriggerAnalysis}
               disabled={isAnalyzing}

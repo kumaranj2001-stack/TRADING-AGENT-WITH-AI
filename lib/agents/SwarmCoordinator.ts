@@ -771,15 +771,15 @@ export class SwarmCoordinator {
 
     const riskGovernanceGatekeeper = automatedSignalValidationModule.evaluateRiskGovernance({
       symbol: pair,
-      accountEquity: 100000,
+      accountEquity: risk.accountHealth?.equity || 25000,
       riskRewardRatio: finalRiskReward,
       monteCarloWinProbability: overallConfidence,
       proposedStopLoss: finalStopLoss,
       currentPrice,
       direction: calcDirection,
-      maxDrawdownLimitPercent: 2.0,
-      minAllowedRiskReward: 2.0,
-      minAllowedWinProbability: 68,
+      maxDrawdownLimitPercent: 3.0,
+      minAllowedRiskReward: 3.0,
+      minAllowedWinProbability: 70,
     });
 
     // 🌐 Real-Time Telemetry Bridge & Strict Trend Gate Verification:
@@ -854,9 +854,13 @@ export class SwarmCoordinator {
     const hardGateBlocked =
       failSafePauseActive ||
       activeDirection === 'HOLD' ||
-      overallConfidence < 68 ||
+      overallConfidence < 70 ||
+      finalRiskReward < 3.0 ||
+      (exhaustiveCorpus.institutionalGrading?.dialecticalFriction ?? 0) > 15 ||
+      (exhaustiveCorpus.institutionalGrading?.agreeDeskCount ?? 0) < 5 ||
       risk.verdict === 'VETOED' ||
       !riskWorkflowCompleted ||
+      !riskGovernanceGatekeeper.passed ||
       chiefReviewerAudit.status === 'VETOED' ||
       !preExecutionFilter.allowed;
 
@@ -873,8 +877,6 @@ export class SwarmCoordinator {
       finalLots = 0;
       unifiedDecision.direction = 'HOLD';
       unifiedDecision.recommendedAction = `VETOED / NO TRADE on ${pair} @ ${currentPrice} (Risk/Confidence Gate Enforced)`;
-    } else if (!capitalPreservationGate.passed || !entryProximityFilter.passed || !riskGovernanceGatekeeper.passed) {
-      finalLots = Math.max(0.01, Math.min(0.02, finalLots));
     } else if (chiefReviewerAudit.contradictionResolution.resolutionAction === 'REDUCE_SIZE_50_PERCENT') {
       finalLots = Math.max(0.01, Number((finalLots * 0.50).toFixed(2)));
     } else if (preExecutionFilter.action === 'ADJUST_SIZING') {
@@ -899,7 +901,7 @@ export class SwarmCoordinator {
         : !executionAuthorized
         ? ('FAIL_SAFE_PAUSED' as const)
         : (finalLots <= 0.02 ? ('DYNAMIC_TIER_APPROVED' as const) : ('CLEARED_FOR_EXECUTION' as const)),
-      zeroVetoAllocationLots: finalLots,
+      zeroVetoAllocationLots: hardGateBlocked ? 0 : finalLots,
       hardcodedStopLoss: finalStopLoss,
       hardcodedTakeProfit: finalTakeProfit,
       riskRewardRatio: existingLatched?.anchoredRiskReward || finalRiskReward,
@@ -1654,18 +1656,18 @@ export class SwarmCoordinator {
       agentName: risk.agentName,
       avatarColor: 'text-emerald-400 bg-emerald-950/60 border-emerald-800',
       content: directive === 'STRATEGIC_EXIT'
-        ? `CHIEF RISK OFFICER BINDING VERDICT: HARD RISK VETO ENFORCED (NO_TRADE): Injected scenario "${scenarioContext?.prompt || 'Stress Event'}" breaches risk governance or confidence floor (<68%). Dialectical pressure comparison: Buy Channel ${buySideChannelWeight}% vs Sell Channel ${sellSideChannelWeight}%. Opposing arguments (${techOpposeRule.id} WR: ${techOpposeRule.expectedWinRate}%) block entry at 0 lots.`
+        ? `CHIEF RISK OFFICER BINDING VERDICT: HARD RISK VETO ENFORCED (NO_TRADE): Injected scenario "${scenarioContext?.prompt || 'Stress Event'}" breaches risk governance, R:R (<1:3), or confidence floor (<70%). Dialectical pressure comparison: Buy Channel ${buySideChannelWeight}% vs Sell Channel ${sellSideChannelWeight}%. Opposing arguments (${techOpposeRule.id} WR: ${techOpposeRule.expectedWinRate}%) block entry at 0 lots.`
         : directive === 'MODIFY_POSITION'
         ? `CHIEF RISK OFFICER BINDING VERDICT: Scenario cross-examination concluded. Dialectical channel weights: Buy-Side ${buySideChannelWeight}% vs Sell-Side ${sellSideChannelWeight}%. Opposing risk ${techOpposeRule.id} arbitrated with dynamic risk mitigation. SETUP APPROVED WITH RISK-ADJUSTED PARAMETERS:
 • Definitive Bias: ${dominantSide} (${confluenceGrade} Grade, ${debatedConfidence}% Confidence)
 • Dialectical Pressure: Buy Channel ${buySideChannelWeight}% | Sell Channel ${sellSideChannelWeight}%
 • Risk-Adjusted Sizing: ${debatedPositionSize} Standard Lots (reduced from ${baselinePositionSize} lots, R:R ${debatedRiskReward}:1)
-• Zero-Loss Protocol: 1:1 Breakeven Ratchet ARMED. Stop Loss positioned ${dominantSide === 'SELL' ? 'ABOVE' : 'BELOW'} entry; Target positioned ${dominantSide === 'SELL' ? 'BELOW' : 'ABOVE'} entry.`
-        : `CHIEF RISK OFFICER BINDING VERDICT: 24/7 AUTONOMOUS MONITORING ACTIVE. Unlimited Profit Potential Authorized (Uncapped Runner Mode) with Zero-Loss Exposure Protocol across all 8 specialist agents:
+• Trailing Breakeven Protection: 1:1 Breakeven Ratchet ARMED. Stop Loss positioned ${dominantSide === 'SELL' ? 'ABOVE' : 'BELOW'} entry; Target positioned ${dominantSide === 'SELL' ? 'BELOW' : 'ABOVE'} entry.`
+        : `CHIEF RISK OFFICER BINDING VERDICT: 24/7 AUTONOMOUS MONITORING ACTIVE. Structure-Anchored Runner Mode with Deterministic Risk Firewall across all 8 specialist agents:
 • Definitive Bias: ${dominantSide} (${confluenceGrade} Grade, ${debatedConfidence}% Confidence)
 • Dialectical Pressure: Buy Channel ${buySideChannelWeight}% | Sell Channel ${sellSideChannelWeight}%
-• Zero-Loss Protocol: Automated 1:1 Breakeven Ratchet ARMED. Stop automatically ratchets to entry + 1 pip spread buffer at 1:1 R:R distance, completely eliminating downside risk while letting profits run uncapped
-• Mathematical Edge: ${debatedRiskReward}:1 R:R, ${debatedPositionSize} Standard Lots (proportional sizing, max drawdown <= 2.0%)
+• Trailing Breakeven Protocol: Automated 1:1 Breakeven Ratchet ARMED (+1 pip buffer at 1:1 R:R); hard 1.5% trade / 3.0% daily drawdown caps remain enforced
+• Mathematical Edge: ${debatedRiskReward}:1 R:R, ${debatedPositionSize} Standard Lots (proportional sizing, max per-trade risk <= 1.5%)
 • Stream Latency: ${streamLatencyMs}ms (${failSafePauseActive ? 'STALE DATA PAUSED' : 'LIVE STREAM VERIFIED'}).`,
       sentiment: directive === 'STRATEGIC_EXIT' ? 'CAUTION' : (dominantSide === 'BUY' ? 'BULLISH' : 'BEARISH'),
       timestamp: '00:20s',
@@ -1692,13 +1694,13 @@ export class SwarmCoordinator {
       : `Dialectical review confirmed that active 1.5x ATR structural buffers safely absorb scenario condition "${scenarioContext?.prompt || 'Baseline'}". Baseline parameters remain valid with ${debatedRiskReward}:1 R:R profile. Maintain active position.`;
 
     const swarmSignOff = {
-      technicalAnalyst: `Marcus Vance: ${directive === 'STRATEGIC_EXIT' ? 'Structural invalidation breached. Counter-trend order blocks now dominate chart geometry.' : directive === 'MODIFY_POSITION' ? 'Chart structure resilient but dynamic stop tightening is required.' : 'Primary SMC order block absorbs volatility; multi-tier Fibonacci projections set for unlimited runner upside.'}`,
-      fundamentalAnalyst: `Dr. Julian Sterling: ${directive === 'STRATEGIC_EXIT' ? 'Macro thesis inverted under scenario stress; policy spread margin compressed.' : directive === 'MODIFY_POSITION' ? 'Macro drift detected; scaling position size down preserves safe-haven margin.' : 'Macro expansion confirms institutional runway for high-gain multi-tier targets.'}`,
+      technicalAnalyst: `Marcus Vance: ${directive === 'STRATEGIC_EXIT' ? 'Structural invalidation breached. Counter-trend order blocks now dominate chart geometry.' : directive === 'MODIFY_POSITION' ? 'Chart structure resilient but dynamic stop tightening is required.' : 'Primary SMC order block absorbs volatility; multi-tier Fibonacci projections set toward opposing liquidity pools.'}`,
+      fundamentalAnalyst: `Dr. Julian Sterling: ${directive === 'STRATEGIC_EXIT' ? 'Macro thesis inverted under scenario stress; policy spread margin compressed.' : directive === 'MODIFY_POSITION' ? 'Macro drift detected; scaling position size down preserves safe-haven margin.' : 'Macro expansion confirms institutional runway for multi-tier liquidity targets.'}`,
       newsAnalyst: `Alexander Wright: ${directive === 'STRATEGIC_EXIT' ? 'Speed-wires confirm rapid sentiment breakdown across 38 tracked financial outlets and central banks.' : directive === 'MODIFY_POSITION' ? 'Elevated wire headline clustering warrants defensive risk hedging.' : '24/7 continuous news-wire monitoring active with instant fail-safe exit armed.'}`,
-      forexAnalyst: `Elena Rostova: ${directive === 'STRATEGIC_EXIT' ? 'Currency strength index broke key support with rapid liquidity evacuation.' : directive === 'MODIFY_POSITION' ? 'Intermarket cross-asset correlation softening; defensive posture validated.' : 'Order book depth and intermarket liquidity support uninhibited trend continuation.'}`,
+      forexAnalyst: `Elena Rostova: ${directive === 'STRATEGIC_EXIT' ? 'Currency strength index broke key support with rapid liquidity evacuation.' : directive === 'MODIFY_POSITION' ? 'Intermarket cross-asset correlation softening; defensive posture validated.' : 'Order book depth and intermarket liquidity support structured trend continuation.'}`,
       orderFlowAnalyst: `Kaelen Voss: ${directive === 'STRATEGIC_EXIT' ? 'CVD absorption breached; delta selling pressure exhausted resting bid walls.' : directive === 'MODIFY_POSITION' ? 'Footprint imbalance thinning; tighten stops behind immediate POC level.' : '3:1 diagonal footprint imbalance locked; CVD absorption confirms trapped counter-trend participants.'}`,
       candlestickPatternAnalyst: `Kenji Takahashi: ${directive === 'STRATEGIC_EXIT' ? 'Defining candle boundary breached; structural invalidation triggered on execution candle.' : directive === 'MODIFY_POSITION' ? 'Candle wick elongation requires tightening SL to defining candle boundary.' : `Pattern ${candlestick.detectedPattern.replace(/_/g, ' ')} verified with ${candlestick.volumeConfirmation.volumeMultiplier}x volume confirmation; structural invalidation anchored to ${candlestick.definingCandleBoundary.suggestedStopLoss}.`}`,
-      chiefRiskOfficer: `Sarah Stirling (CRO): Final Binding Arbitration — ${directive.replace('_', ' ')}. 24/7 autonomous monitoring & zero-loss exposure ratchet enforced. 1:1 Breakeven locked, structural stop active, and uncapped runner mode engaged.`,
+      chiefRiskOfficer: `Sarah Stirling (CRO): Final Binding Arbitration — ${directive.replace('_', ' ')}. 1:1 trailing breakeven ratchet, structural stop loss, 1.5% trade cap, and 3.0% daily drawdown firewall enforced.`,
     };
 
     const maxLossCalc = Number((Math.abs(price - debatedStopLoss) / pipMultiplier * debatedPositionSize * 10).toFixed(2));

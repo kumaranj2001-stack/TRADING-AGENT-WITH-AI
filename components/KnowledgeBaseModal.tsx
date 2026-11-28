@@ -109,7 +109,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h3 className="font-bold text-white text-sm sm:text-base truncate">
-                10 // INSTITUTIONAL KNOWLEDGE BASE (1,170+ QUANTITATIVE MODELS)
+                02 // INSTITUTIONAL KNOWLEDGE BASE (1,170+ QUANTITATIVE MODELS)
               </h3>
               <span className="hidden sm:inline px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
                 {allRules.length} VERIFIED MODELS (525+ TECH + 525+ FUND + 120+ CANDLESTICK)

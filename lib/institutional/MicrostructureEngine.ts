@@ -83,12 +83,17 @@ export class MicrostructureEngine {
     const maxTotal = Math.max(...raw.map((r) => r.bidVol + r.askVol), 1);
     const totalAll = raw.reduce((a, r) => a + r.bidVol + r.askVol, 0);
 
-    return raw.map((r) => {
+    return raw.map((r, idx) => {
       const totalVol = r.bidVol + r.askVol;
       const delta = r.askVol - r.bidVol;
       const deltaPct = Number(((delta / Math.max(1, totalVol)) * 100).toFixed(1));
+      // True Diagonal Imbalance: compare Ask[price_i] against Bid[price_{i-1}] (below) & Bid[price_i] against Ask[price_{i+1}] (above)
+      const lowerRow = raw[idx + 1]; // raw is descending in price
+      const upperRow = raw[idx - 1];
+      const diagAskRatio = lowerRow ? r.askVol / Math.max(1, lowerRow.bidVol) : 0;
+      const diagBidRatio = upperRow ? r.bidVol / Math.max(1, upperRow.askVol) : 0;
       const imbalance: VolumetricFootprintRow['imbalance'] =
-        r.askVol >= r.bidVol * 1.85 ? 'ASK_IMBALANCE' : r.bidVol >= r.askVol * 1.85 ? 'BID_IMBALANCE' : 'NONE';
+        diagAskRatio >= 2.8 ? 'ASK_IMBALANCE' : diagBidRatio >= 2.8 ? 'BID_IMBALANCE' : 'NONE';
       return {
         price: r.price,
         bidVol: r.bidVol,

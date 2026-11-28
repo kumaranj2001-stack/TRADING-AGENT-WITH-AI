@@ -161,9 +161,13 @@ export class BrowserStorageManager {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.RISK_CONFIG) || localStorage.getItem(LEGACY_STORAGE_KEYS.RISK_CONFIG);
       if (data) {
+        const parsed = JSON.parse(data);
         return {
           ...DEFAULT_RISK_CONFIG,
-          ...JSON.parse(data),
+          ...parsed,
+          maxRiskPerTradePercent: Math.min(1.5, Math.max(0.2, Number(parsed.maxRiskPerTradePercent || 1.5))),
+          maxDailyDrawdownPercent: Math.min(3.0, Math.max(1.0, Number(parsed.maxDailyDrawdownPercent || 3.0))),
+          minRiskRewardRatio: Math.max(3.0, Number(parsed.minRiskRewardRatio || 3.0)),
         };
       }
     } catch (e) {

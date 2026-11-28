@@ -9,7 +9,8 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const symbol = searchParams.get('symbol') || 'XAU/USD';
   const timeframe = (searchParams.get('timeframe') as TimeFrame) || '1h';
-  const drawdownHardLimitPct = Number(searchParams.get('drawdownHardLimitPct') || 6.0);
+  const rawLimit = searchParams.get('drawdownHardLimitPct');
+  const drawdownHardLimitPct = rawLimit ? Number(rawLimit) : undefined;
 
   return NextResponse.json({
     success: true,
@@ -32,12 +33,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, monteCarloEquity });
     }
 
+    const drawdownHardLimitPct =
+      typeof body?.drawdownHardLimitPct === 'number' && Number.isFinite(body.drawdownHardLimitPct)
+        ? body.drawdownHardLimitPct
+        : undefined;
+
     return NextResponse.json({
       success: true,
       data: journalRiskAuditEngine.getSnapshot({
         symbol: body?.symbol || 'XAU/USD',
         timeframe: (body?.timeframe as TimeFrame) || '1h',
-        drawdownHardLimitPct: Number(body?.drawdownHardLimitPct || 6.0),
+        drawdownHardLimitPct,
         targetVaRPct: Number(body?.targetVaRPct || 10.0),
       }),
     });

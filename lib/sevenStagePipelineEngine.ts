@@ -684,7 +684,7 @@ export class SevenStagePipelineEngine {
           enforcedMinRiskRewardRatio: enforcedRR,
           volatilityAdaptedLotSize: lotSize,
           absoluteDownsideLossCapUsd: maxCapitalExposureUsd,
-          capitalPreservationDirective: 'Zero-Loss Exposure Protocol: Sizing anchored strictly behind order book liquidity walls with dynamic break-even locking.',
+          capitalPreservationDirective: 'Dynamic 1:1 Trailing Breakeven Protocol: Sizing anchored behind order book liquidity walls with strict 1.5% per-trade and 3.0% daily drawdown limits.',
         },
         preExecutionComplianceAudit: {
           liquidityWallProtectionConfirmed: true,

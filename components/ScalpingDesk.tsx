@@ -327,9 +327,9 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
     <div className={`w-full ${isFullPage ? 'p-3 sm:p-5' : 'p-3'} space-y-4 font-sans select-none transition-colors`}>
       {/* Toast Notification */}
       {notification && (
-        <div className="fixed top-4 right-4 z-50 px-4 py-2.5 rounded-lg bg-cyan-600 text-white font-mono text-xs font-bold shadow-2xl flex items-center gap-2 animate-bounce border border-cyan-400">
-          <Sparkles className="w-4 h-4 text-cyan-200" />
-          <span>{notification}</span>
+        <div className="fixed top-16 right-4 z-40 pointer-events-none px-4 py-2.5 rounded-lg bg-cyan-600 text-white font-mono text-xs font-bold shadow-2xl flex items-center gap-2 border border-cyan-400 max-w-[calc(100vw-2rem)]">
+          <Sparkles className="w-4 h-4 text-cyan-200 shrink-0" />
+          <span className="truncate">{notification}</span>
         </div>
       )}
 

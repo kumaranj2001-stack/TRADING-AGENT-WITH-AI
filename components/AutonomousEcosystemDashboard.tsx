@@ -346,7 +346,12 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
           <p className="text-[11px] text-slate-400 mt-1">Self-Evolution & SFT Pipeline</p>
           <div className="mt-2.5 pt-2 border-t border-purple-900/30 flex items-center justify-between text-[10px] font-mono">
             <span className="text-slate-400">Episodes / Batches:</span>
-            <span className="text-purple-300 font-semibold">{telemetry?.layer4MemoryReflection?.totalEpisodicTradesLogged || 1} Snapshots</span>
+            <span className="text-purple-300 font-semibold">
+              {(() => {
+                const snapCount = telemetry?.layer4MemoryReflection?.totalEpisodicTradesLogged ?? 1;
+                return `${snapCount} ${snapCount === 1 ? 'Snapshot' : 'Snapshots'}`;
+              })()}
+            </span>
           </div>
         </div>
 
@@ -770,21 +775,27 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1 font-mono text-xs">
-              <span className="text-slate-400">Daily Drawdown Cap</span>
-              <div className="text-lg font-bold text-white">3.0% Max Loss</div>
-              <span className="text-[11px] text-emerald-400">Current: {telemetry?.layer5DeterministicGovernance?.firewall?.dailyDrawdownPercent || 0.0}%</span>
+              <span className="text-slate-400">Unified Ledger Equity / Balance</span>
+              <div className="text-lg font-bold text-white">
+                ${(telemetry?.layer5DeterministicGovernance?.ledger?.equity ?? 25000).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+              </div>
+              <span className="text-[11px] text-cyan-300">
+                Free Margin: ${(telemetry?.layer5DeterministicGovernance?.ledger?.freeMargin ?? 25000).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+              </span>
             </div>
 
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1 font-mono text-xs">
-              <span className="text-slate-400">Weekly Drawdown Cap</span>
-              <div className="text-lg font-bold text-white">6.0% Max Loss</div>
-              <span className="text-[11px] text-emerald-400">Current: {telemetry?.layer5DeterministicGovernance?.firewall?.weeklyDrawdownPercent || 0.0}%</span>
+              <span className="text-slate-400">Daily Drawdown Cap</span>
+              <div className="text-lg font-bold text-white">3.0% Max Loss</div>
+              <span className="text-[11px] text-emerald-400">
+                Current: {(telemetry?.layer5DeterministicGovernance?.ledger?.currentDrawdownPercent ?? telemetry?.layer5DeterministicGovernance?.firewall?.dailyDrawdownPercent ?? 0).toFixed(2)}%
+              </span>
             </div>
 
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1 font-mono text-xs">
               <span className="text-slate-400">Per-Trade NAV Risk Ceiling</span>
               <div className="text-lg font-bold text-white">1.5% Hard Cap</div>
-              <span className="text-[11px] text-cyan-300">Enforced Pre-Routing</span>
+              <span className="text-[11px] text-cyan-300">Used Margin: ${(telemetry?.layer5DeterministicGovernance?.ledger?.marginUsed ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
             </div>
 
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1 font-mono text-xs">
@@ -792,7 +803,7 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
               <div className={`text-lg font-bold ${isKillSwitchTripped ? 'text-rose-400 animate-pulse' : 'text-emerald-400'}`}>
                 {isKillSwitchTripped ? 'TRIGGERED (HALT)' : 'ARMED & HEALTHY'}
               </div>
-              <span className="text-[11px] text-slate-400">Auto-Flatten on Anomaly</span>
+              <span className="text-[11px] text-slate-400">Auto-Flatten on SL / 1.5% / 3.0%</span>
             </div>
           </div>
         </div>

@@ -260,10 +260,10 @@ body {
   color: #0f172a;
 }
 
-/* Field Labels & Uppercase Structural Headers */
-.light span[class*="uppercase"]:not([class~="bg-emerald-700"]):not([class~="bg-emerald-600"]):not([class~="bg-amber-600"]):not([class~="bg-sky-600"]):not([class~="bg-rose-700"]):not([class~="bg-rose-600"]),
+/* Field Labels & Uppercase Structural Headers (never override solid badges or button labels) */
+.light span[class*="uppercase"]:not(button *):not([class~="bg-emerald-700"]):not([class~="bg-emerald-600"]):not([class~="bg-emerald-500"]):not([class~="bg-amber-700"]):not([class~="bg-amber-600"]):not([class~="bg-cyan-600"]):not([class~="bg-indigo-600"]):not([class~="bg-sky-600"]):not([class~="bg-rose-700"]):not([class~="bg-rose-600"]):not([class~="bg-purple-600"]):not([class~="bg-slate-800"]),
 .light label[class*="uppercase"],
-.light div[class*="uppercase"]:not([class~="bg-emerald-700"]):not([class~="bg-emerald-600"]):not([class~="bg-amber-600"]):not([class~="bg-sky-600"]):not([class~="bg-rose-700"]):not([class~="bg-rose-600"]) {
+.light div[class*="uppercase"]:not(button *):not([class~="bg-emerald-700"]):not([class~="bg-emerald-600"]):not([class~="bg-emerald-500"]):not([class~="bg-amber-700"]):not([class~="bg-amber-600"]):not([class~="bg-cyan-600"]):not([class~="bg-indigo-600"]):not([class~="bg-sky-600"]):not([class~="bg-rose-700"]):not([class~="bg-rose-600"]):not([class~="bg-purple-600"]) {
   color: #334155 !important;
   font-weight: 700 !important;
   letter-spacing: 0.03em;
@@ -725,11 +725,23 @@ body {
 .light [class~="bg-emerald-700"],
 .light [class~="bg-emerald-700"] *,
 .light span[class~="bg-emerald-700"],
+.light [class~="bg-emerald-600"],
+.light [class~="bg-emerald-600"] *,
+.light span[class~="bg-emerald-600"],
 .light [role="dialog"] button span[class~="bg-emerald-700"],
 .light [class~="bg-amber-600"],
 .light [class~="bg-amber-600"] *,
 .light span[class~="bg-amber-600"],
 .light [role="dialog"] button span[class~="bg-amber-600"],
+.light [class~="bg-cyan-600"],
+.light [class~="bg-cyan-600"] *,
+.light span[class~="bg-cyan-600"],
+.light [class~="bg-indigo-600"],
+.light [class~="bg-indigo-600"] *,
+.light [class~="bg-rose-600"],
+.light [class~="bg-rose-600"] *,
+.light [class~="bg-rose-700"],
+.light [class~="bg-rose-700"] *,
 .light [class~="bg-sky-600"],
 .light [class~="bg-sky-600"] *,
 .light span[class~="bg-sky-600"] {
@@ -811,10 +823,10 @@ body {
   animation: slideRightSmooth 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Edge Hover Proximity Trigger Strip (starts below sticky header so it never interferes with hamburger) */
+/* Edge Hover Proximity Trigger Strip (starts well below header so it never interferes with hamburger) */
 .nav-proximity-trigger {
   position: fixed;
-  top: 72px;
+  top: 132px;
   left: 0;
   bottom: 0;
   width: 8px;

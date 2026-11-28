@@ -1,5 +1,6 @@
 import { MacroIndicator } from './types';
 import { timezoneDstEngine } from './timezoneDstEngine';
+import { resolveDynamicMacroDate } from './dateHelpers';
 
 // ============================================================================
 // 📊 INVESTING.COM & DAILYFX GLOBAL ECONOMIC CALENDAR INGESTION ENGINE
@@ -467,7 +468,8 @@ export class InvestingCalendarIngestionEngine {
   }
 
   public normalizeInvestingItem(raw: InvestingRawCalendarItem): MacroIndicator {
-    const tz = timezoneDstEngine.parseAndConvert(raw.scheduledUtcIso);
+    const resolvedIso = resolveDynamicMacroDate(raw.scheduledUtcIso);
+    const tz = timezoneDstEngine.parseAndConvert(resolvedIso);
     const nowMs = Date.now();
     const secondsUntil = Math.round((tz.epochMs - nowMs) / 1000);
 

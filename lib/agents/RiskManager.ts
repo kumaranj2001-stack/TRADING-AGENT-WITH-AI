@@ -29,9 +29,9 @@ export interface RiskManagerConfig {
 export const DEFAULT_RISK_CONFIG: RiskManagerConfig = {
   accountBalance: 25000,
   maxRiskPerTradePercent: 1.5,
-  maxDailyDrawdownPercent: 4.0,
+  maxDailyDrawdownPercent: 3.0,
   currentDailyDrawdownPercent: 0.8,
-  minRiskRewardRatio: 1.5,
+  minRiskRewardRatio: 3.0,
   maxLeverage: 30,
 };
 
@@ -266,24 +266,24 @@ export class RiskManagerAgent extends BaseAgent {
       (fundamental.macroRegime && (fundamental.macroRegime.includes('Expansion') || fundamental.macroRegime.includes('Tightening'))) ||
       pair === 'XAU/USD' || pair === 'WTI_CRUDE';
 
-    // Strictly align take profit distance to the nearest verified analytical zone
+    // Strictly align take profit distance to verified analytical zone (preserving >=1:3 potential when structure permits)
     let targetDistance: number;
     if (proposedAction === 'BUY' && technical.keyResistance && technical.keyResistance > currentPrice) {
       const analyticalZoneDist = technical.keyResistance - currentPrice;
-      if (analyticalZoneDist >= stopDistance * 1.3 && analyticalZoneDist <= stopDistance * 2.4) {
+      if (analyticalZoneDist >= stopDistance * 1.3 && analyticalZoneDist <= stopDistance * 4.5) {
         targetDistance = Number(analyticalZoneDist.toFixed(decimals));
       } else {
-        targetDistance = Number((stopDistance * (isHighConvictionMacro ? 2.0 : 1.75)).toFixed(decimals));
+        targetDistance = Number((stopDistance * (isHighConvictionMacro ? 3.2 : 3.0)).toFixed(decimals));
       }
     } else if (proposedAction === 'SELL' && technical.keySupport && technical.keySupport < currentPrice) {
       const analyticalZoneDist = currentPrice - technical.keySupport;
-      if (analyticalZoneDist >= stopDistance * 1.3 && analyticalZoneDist <= stopDistance * 2.4) {
+      if (analyticalZoneDist >= stopDistance * 1.3 && analyticalZoneDist <= stopDistance * 4.5) {
         targetDistance = Number(analyticalZoneDist.toFixed(decimals));
       } else {
-        targetDistance = Number((stopDistance * (isHighConvictionMacro ? 2.0 : 1.75)).toFixed(decimals));
+        targetDistance = Number((stopDistance * (isHighConvictionMacro ? 3.2 : 3.0)).toFixed(decimals));
       }
     } else {
-      targetDistance = Number((stopDistance * (isHighConvictionMacro ? 2.0 : 1.75)).toFixed(decimals));
+      targetDistance = Number((stopDistance * (isHighConvictionMacro ? 3.2 : 3.0)).toFixed(decimals));
     }
 
     // Ensure target distance is reasonably bounded (close proximity to entry, minimum 8 pips)
@@ -293,9 +293,9 @@ export class RiskManagerAgent extends BaseAgent {
       `Realistic Analytical Zone Target: Target positioned in close proximity to entry at ${(targetDistance / pipMultiplier).toFixed(1)} pips (${(targetDistance / stopDistance).toFixed(1)}:1 R:R) aligned with immediate analytical zone for timely, high-fidelity execution.`
     );
 
-    // Strict Real-Time Loss Exposure Elimination Protocol (1:1 Breakeven Ratchet)
+    // Dynamic Trailing Breakeven Protection Protocol (1:1 Breakeven Ratchet)
     adjustmentsMade.push(
-      `Zero-Loss Exposure Protocol: Automated 1:1 Breakeven Ratchet ARMED. Stop loss ratchets to breakeven (+1 pip buffer) after +5 to +10 pips in profit, eliminating downside risk entirely while letting profits run uncapped.`
+      `1:1 Trailing Breakeven Protection ARMED: Stop loss trails toward entry (+1 pip buffer) after +1R move to reduce open exposure; market gap & slippage risk still applies.`
     );
 
     let calculatedTakeProfit1: number;
@@ -336,8 +336,8 @@ export class RiskManagerAgent extends BaseAgent {
       calculatedTakeProfit2 = Number((currentPrice + targetDistance * 1.4).toFixed(decimals));
     }
 
-    // Conditional Execution: Strict Verification of Confidence Threshold
-    const VERIFIED_CONFIDENCE_THRESHOLD = 68;
+    // Conditional Execution: Strict Verification of Confidence Threshold (70%)
+    const VERIFIED_CONFIDENCE_THRESHOLD = 70;
     if (overallConfidenceScore < VERIFIED_CONFIDENCE_THRESHOLD && proposedAction !== 'NO_TRADE') {
       vetoReasons.push(
         `Confidence threshold verification failed: Swarm consensus confidence (${overallConfidenceScore}%) falls below verified institutional threshold (${VERIFIED_CONFIDENCE_THRESHOLD}%). Trade execution blocked by Risk Governance.`
@@ -427,29 +427,34 @@ export class RiskManagerAgent extends BaseAgent {
     if (isVetoTriggered) {
       lotSize = 0;
     } else if (assignedGrade === 'E' || assignedGrade === 'F') {
-      lotSize = Math.max(0.01, Math.min(0.02, lotSize));
+      lotSize = 0;
     }
-    const riskPercent = isVetoTriggered ? 0 : dynamicSizing.riskPercent;
-    const dollarRisk = isVetoTriggered ? 0 : dynamicSizing.dollarRisk;
-    const units = isVetoTriggered ? 0 : Math.round(lotSize * 100000);
-    const projectedGainUsd = isVetoTriggered
+    const riskPercent = isVetoTriggered
       ? 0
-      : Number((dollarRisk * Math.max(dynamicSizing.targetRR, riskRewardRatio)).toFixed(2));
+      : Number(Math.min(this.config.maxRiskPerTradePercent, dynamicSizing.riskPercent).toFixed(2));
+    const dollarRisk = isVetoTriggered
+      ? 0
+      : Number(((this.config.accountBalance * riskPercent) / 100).toFixed(2));
+    const units = isVetoTriggered || lotSize === 0 ? 0 : Math.round(lotSize * 100000);
+    const projectedGainUsd = isVetoTriggered || lotSize === 0
+      ? 0
+      : Number((dollarRisk * riskRewardRatio).toFixed(2));
 
     // 6. Monte Carlo Simulation Engine (1,000 runs projection)
+    const simRiskDollar = dollarRisk > 0 ? dollarRisk : Number(((this.config.accountBalance * this.config.maxRiskPerTradePercent) / 100).toFixed(2));
     const monteCarlo: MonteCarloProjection = {
       simulationsCount: 1000,
       projectedProfitProbability: calculatedWinProb,
-      var95Usd: Number((dynamicSizing.dollarRisk * 1.15).toFixed(2)),
-      var99Usd: Number((dynamicSizing.dollarRisk * 1.35).toFixed(2)),
-      expectedDrawdownPercent: Number((dynamicSizing.riskPercent * 1.2).toFixed(2)),
+      var95Usd: Number((simRiskDollar * 1.15).toFixed(2)),
+      var99Usd: Number((simRiskDollar * 1.35).toFixed(2)),
+      expectedDrawdownPercent: Number(((riskPercent || this.config.maxRiskPerTradePercent) * 1.2).toFixed(2)),
       sharpeRatio: Number((1.8 + (calculatedWinProb / 100) * 0.85).toFixed(2)),
     };
 
     // Enforce Hard Risk Governance Vetoes:
-    // Drawdown breaches, sub-threshold confidence (<68%), thin liquidity, or deadlocked HOLD consensus block execution cleanly.
+    // Drawdown breaches, sub-threshold confidence (<70%), R:R < 3.0, thin liquidity, or deadlocked HOLD consensus block execution cleanly.
     let verdict: RiskVerdict = 'APPROVED';
-    if (isVetoTriggered) {
+    if (isVetoTriggered || lotSize === 0) {
       verdict = 'VETOED';
       proposedAction = 'NO_TRADE';
       adjustmentsMade.push(
@@ -462,10 +467,10 @@ export class RiskManagerAgent extends BaseAgent {
     const startingBalance = this.config.accountBalance;
     const marginPerLot = 100000 / this.config.maxLeverage;
     const marginUsed = Number((lotSize * marginPerLot).toFixed(2));
-    const freeMargin = startingBalance - marginUsed;
+    const freeMargin = Math.max(0, Number((startingBalance - marginUsed).toFixed(2)));
 
-    const reasoning = isVetoTriggered
-      ? `TRADE VETOED BY RISK GOVERNANCE: Hard safety thresholds violated (${vetoReasons.join('; ')}). Position sizing locked to 0 lots to preserve capital.`
+    const reasoning = verdict === 'VETOED'
+      ? `TRADE VETOED BY RISK GOVERNANCE: Hard safety thresholds violated (${vetoReasons.join('; ') || 'Sub-threshold setup'}). Position sizing locked to 0 lots to preserve capital.`
       : verdict === 'MODIFIED'
       ? `PROPOSAL APPROVED WITH RESTRICTIONS (GRADE ${assignedGrade}): Setup validated with risk curtailment. Modifications: ${adjustmentsMade.join('; ')}. Maximum downside capped at $${dollarRisk.toFixed(2)} (${riskPercent.toFixed(2)}% equity). Allocated ${lotSize} lots with hard stop at ${calculatedStopLoss} (${proposedAction === 'SELL' ? 'above entry' : 'below entry'}), targeting ${calculatedTakeProfit1} (${proposedAction === 'SELL' ? 'below entry' : 'above entry'}).`
       : `PROPOSAL FULLY APPROVED (GRADE ${assignedGrade}): Solid 5-agent confluence, verified liquidity session, and strict ${riskRewardRatio}:1 Risk/Reward profile. Allocated ${lotSize} lots with hard stop at ${calculatedStopLoss} (${proposedAction === 'SELL' ? 'above entry' : 'below entry'}) targeting ${calculatedTakeProfit1} (${proposedAction === 'SELL' ? 'below entry' : 'above entry'}).`;
@@ -483,8 +488,8 @@ export class RiskManagerAgent extends BaseAgent {
         stopLoss: calculatedStopLoss,
         takeProfit1: calculatedTakeProfit1,
         takeProfit2: calculatedTakeProfit2,
-        riskRewardRatio: Math.max(dynamicSizing.targetRR, riskRewardRatio),
-        positionSizeLots: lotSize, // Never 0! Always >= 0.01 lots
+        riskRewardRatio,
+        positionSizeLots: lotSize,
         positionUnits: units,
         maxLossUsd: dollarRisk,
         projectedGainUsd,

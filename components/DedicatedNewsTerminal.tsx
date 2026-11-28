@@ -193,7 +193,7 @@ export const DedicatedNewsTerminal: React.FC<DedicatedNewsTerminalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="font-bold text-white text-base sm:text-lg tracking-wide truncate">
-                  QRI NEWS TERMINAL // REAL-TIME 38-SOURCE WIRE & MEMORY ENGINE
+                  08 // QRI NEWS TERMINAL // REAL-TIME 38-SOURCE WIRE & MEMORY ENGINE
                 </h2>
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shrink-0 font-bold flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>

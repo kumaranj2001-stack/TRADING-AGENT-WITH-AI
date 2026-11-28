@@ -546,10 +546,10 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
         animation: false,
         layout: {
           padding: {
-            top: 20,
-            right: 8,
-            bottom: 14,
-            left: 10,
+            top: 24,
+            right: 20,
+            bottom: 16,
+            left: 12,
           },
         },
         interaction: {
@@ -573,13 +573,15 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
             ticks: {
               color: isLight ? '#475569' : '#64748b',
               font: { family: 'JetBrains Mono, monospace', size: 9 },
-              maxTicksLimit: 9,
+              maxTicksLimit: 8,
+              autoSkipPadding: 14,
+              maxRotation: 0,
             },
           },
           y: {
             position: 'right',
             afterFit: (axis) => {
-              axis.width = Math.max(axis.width, 68);
+              axis.width = Math.max(axis.width, 76);
             },
             grid: { color: isLight ? 'rgba(203,213,225,0.4)' : 'rgba(30,41,59,0.5)' },
             ticks: {

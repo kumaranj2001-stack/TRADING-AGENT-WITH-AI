@@ -15,12 +15,13 @@ import { dynamicTieredSourceDirectory } from './dynamicTieredSourceDirectory';
 import { eventDrivenRiskProtocols } from './eventDrivenRiskProtocols';
 import { eventDrivenMacroTelemetryEngine } from './eventDrivenMacroTelemetryEngine';
 import { deterministicEntityExtractor } from './deterministicEntityExtractor';
+import { resolveDynamicMacroDate } from './dateHelpers';
 
 // ============================================================================
-// 09 // HIGH-IMPACT MACROECONOMIC CATALYSTS CATALOG
+// 11 // HIGH-IMPACT MACROECONOMIC CATALYSTS CATALOG
 // ============================================================================
 
-export const HIGH_IMPACT_MACRO_CATALYSTS: MacroCatalystEvent[] = [
+const SEEDED_HIGH_IMPACT_MACRO_CATALYSTS: MacroCatalystEvent[] = [
   {
     id: 'fomc-rate-decision',
     title: 'Fed FOMC Interest Rate Decision & Powell Monetary Policy Presser',
@@ -301,6 +302,13 @@ export const HIGH_IMPACT_MACRO_CATALYSTS: MacroCatalystEvent[] = [
   },
 ];
 
+export const HIGH_IMPACT_MACRO_CATALYSTS: MacroCatalystEvent[] = SEEDED_HIGH_IMPACT_MACRO_CATALYSTS.map(
+  (catalyst) => ({
+    ...catalyst,
+    date: resolveDynamicMacroDate(catalyst.date),
+  })
+);
+
 // ============================================================================
 // EVENT-DRIVEN MACRO SYNTHESIS & EXECUTION ENGINE
 // ============================================================================
@@ -318,13 +326,17 @@ export class EventDrivenMacroIntelligenceEngine {
   }
 
   /**
-   * Return all supported catalysts
+   * Return all supported catalysts with runtime-anchored dynamic dates
    */
   public getCatalysts(category?: MacroCatalystCategory | 'ALL'): MacroCatalystEvent[] {
+    const resolved = SEEDED_HIGH_IMPACT_MACRO_CATALYSTS.map((catalyst) => ({
+      ...catalyst,
+      date: resolveDynamicMacroDate(catalyst.date),
+    }));
     if (!category || category === 'ALL') {
-      return HIGH_IMPACT_MACRO_CATALYSTS;
+      return resolved;
     }
-    return HIGH_IMPACT_MACRO_CATALYSTS.filter(c => c.category === category);
+    return resolved.filter(c => c.category === category);
   }
 
   /**

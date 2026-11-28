@@ -687,7 +687,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-bold text-white tracking-wide flex items-center gap-2">
-                <span>MULTI-AGENT TRADING RESEARCH ENGINE</span>
+                <span>04 // MULTI-AGENT TRADING RESEARCH ENGINE</span>
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                   SINGLE-ASSET LIVE AI
                 </span>

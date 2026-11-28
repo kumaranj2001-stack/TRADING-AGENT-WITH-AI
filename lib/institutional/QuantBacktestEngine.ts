@@ -1,6 +1,7 @@
 import type { TimeFrame } from '../types';
 import type { QuantBacktestSnapshot } from './types';
 import { executionBridgeEngine } from './ExecutionBridgeEngine';
+import { unifiedLedgerService } from '../ledger/UnifiedLedgerService';
 import { resolveInstitutionalAssetContext, seededRange } from './helpers';
 
 const DEFAULT_POWER_SCRIPT = `// MultiCharts PowerLanguage / QuantConnect C# Hybrid Momentum
@@ -15,8 +16,18 @@ export class QuantBacktestEngine {
   private static instance: QuantBacktestEngine;
   private webhookDispatchCount = 3;
   private lastMt5BridgeStatus = 'MT5_BRIDGE_READY_0MS';
+  private tickBacktestRuns = 1;
 
   private constructor() {}
+
+  public recordTickBacktestRun(): number {
+    this.tickBacktestRuns += 1;
+    return this.tickBacktestRuns;
+  }
+
+  public getTickBacktestRuns(): number {
+    return this.tickBacktestRuns;
+  }
 
   public static getInstance(): QuantBacktestEngine {
     if (!QuantBacktestEngine.instance) {
@@ -99,13 +110,14 @@ export class QuantBacktestEngine {
     const includeDelisted = params?.includeDelisted ?? true;
     const lookbackMonths = Math.max(3, Math.min(24, params?.lookbackMonths ?? 12));
 
+    const startingCap = unifiedLedgerService.getSnapshot().accountBalance || 25000;
     const equityCurve = Array.from({ length: lookbackMonths }, (_, idx) => {
       const m = `M${idx + 1}`;
       const biasLift = includeDelisted ? 0 : 0.008;
       const port = Number(
-        (100000 * (1 + idx * (0.032 + biasLift + (topN - 2) * 0.002) + seededRange(`${ctx.symbol}:eq:${topN}:${includeDelisted}:${idx}`, -0.015, 0.032))).toFixed(0)
+        (startingCap * (1 + idx * (0.032 + biasLift + (topN - 2) * 0.002) + seededRange(`${ctx.symbol}:eq:${topN}:${includeDelisted}:${idx}`, -0.015, 0.032))).toFixed(0)
       );
-      const bench = Number((100000 * (1 + idx * 0.015 + seededRange(`${ctx.symbol}:bm:${idx}`, -0.01, 0.02))).toFixed(0));
+      const bench = Number((startingCap * (1 + idx * 0.015 + seededRange(`${ctx.symbol}:bm:${idx}`, -0.01, 0.02))).toFixed(0));
       return { date: m, portfolioEquity: port, benchmarkEquity: bench };
     });
 

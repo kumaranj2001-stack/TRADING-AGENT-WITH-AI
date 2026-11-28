@@ -1,7 +1,7 @@
 import { ConfluenceGrade, TierRiskParameter, RiskRatioControllerConfig } from './types';
 
 // ============================================================================
-// RISK RATIO CONTROLLER // DYNAMIC TIERED SIZING & ZERO-VETO ENGINE
+// RISK RATIO CONTROLLER // DETERMINISTIC TIERED SIZING & HARD-VETO ENGINE
 // ============================================================================
 
 export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
@@ -17,9 +17,9 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       defaultLots: 1.00,
       minLots: 0.90,
       maxLots: 1.50,
-      accountRiskPercent: 2.0,
+      accountRiskPercent: 1.5,
       targetRRRatio: 3.5,
-      executionPolicy: 'Unanimous/supermajority alignment (>=80% probability, <10% friction, verified depth wall). Minimum 1:3.5 R:R.',
+      executionPolicy: 'Unanimous/supermajority alignment (>=80% probability, <=10% friction, verified depth wall). Minimum 1:3.5 R:R.',
     },
     'A': {
       grade: 'A',
@@ -73,19 +73,19 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.05,
       maxLots: 0.10,
       accountRiskPercent: 0.5,
-      targetRRRatio: 1.5,
-      executionPolicy: 'Conservative scout volume (0.05 to 0.10 lots). Hard vetoes overridden with conservative positioning.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Conservative scout volume (0.05 to 0.10 lots). Strictly subject to deterministic confidence, R:R, and drawdown gates.',
     },
     'F': {
       grade: 'F',
-      name: 'Grade F (Ultra-Conservative Micro-Volume - Zero Veto)',
+      name: 'Grade F (Blocked Tier — Hard-Veto Gated)',
       minConfidence: 0,
       defaultLots: 0.01,
       minLots: 0.01,
       maxLots: 0.04,
       accountRiskPercent: 0.2,
-      targetRRRatio: 1.2,
-      executionPolicy: 'Minimum conservative exploratory volume (0.01 lots). Decouples trade entry from rigid swarm vetoes.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Sub-threshold setup blocked by deterministic risk firewall unless >=70% confidence and >=1:3 R:R are restored.',
     },
   },
   lastUpdated: new Date().toISOString(),
@@ -118,6 +118,7 @@ export class RiskRatioController {
           this.currentConfig = {
             ...DEFAULT_TIER_RISK_CONFIG,
             ...parsed,
+            zeroVetoEnforced: false,
             tiers: {
               ...DEFAULT_TIER_RISK_CONFIG.tiers,
               ...(parsed.tiers || {}),
@@ -141,17 +142,28 @@ export class RiskRatioController {
   }
 
   public getConfig(): RiskRatioControllerConfig {
-    return { ...this.currentConfig };
+    return { ...this.currentConfig, zeroVetoEnforced: false };
   }
 
   public updateConfig(newConfig: Partial<RiskRatioControllerConfig>): RiskRatioControllerConfig {
+    const mergedTiers = {
+      ...this.currentConfig.tiers,
+      ...(newConfig.tiers || {}),
+    } as RiskRatioControllerConfig['tiers'];
+    (Object.keys(mergedTiers) as ConfluenceGrade[]).forEach((g) => {
+      if (mergedTiers[g]) {
+        mergedTiers[g] = {
+          ...mergedTiers[g],
+          accountRiskPercent: Number(Math.min(1.5, Math.max(0.1, mergedTiers[g].accountRiskPercent)).toFixed(2)),
+        };
+      }
+    });
+
     this.currentConfig = {
       ...this.currentConfig,
       ...newConfig,
-      tiers: {
-        ...this.currentConfig.tiers,
-        ...(newConfig.tiers || {}),
-      },
+      zeroVetoEnforced: false,
+      tiers: mergedTiers,
       lastUpdated: new Date().toISOString(),
     };
     this.saveToStorage();
@@ -159,7 +171,7 @@ export class RiskRatioController {
   }
 
   public resetToDefaults(): RiskRatioControllerConfig {
-    this.currentConfig = { ...DEFAULT_TIER_RISK_CONFIG, lastUpdated: new Date().toISOString() };
+    this.currentConfig = { ...DEFAULT_TIER_RISK_CONFIG, zeroVetoEnforced: false, lastUpdated: new Date().toISOString() };
     this.saveToStorage();
     return this.getConfig();
   }
@@ -245,14 +257,20 @@ export class RiskRatioController {
     policy: string;
     isVetoOverridden: boolean;
   } {
-    // If a circuit breaker was triggered, downscale to Grade E or Grade F conservative volume
-    const effectiveGrade: ConfluenceGrade = isVetoTriggered && (grade === 'A+' || grade === 'A' || grade === 'B')
-      ? 'E'
-      : (isVetoTriggered ? 'F' : grade);
+    const tier = this.getTierParameters(grade);
 
-    const tier = this.getTierParameters(effectiveGrade);
+    if (isVetoTriggered) {
+      return {
+        lotSize: 0,
+        riskPercent: 0,
+        targetRR: tier.targetRRRatio,
+        dollarRisk: 0,
+        policy: 'HARD RISK VETO ENFORCED — 0.00 LOTS BLOCKED',
+        isVetoOverridden: false,
+      };
+    }
 
-    // Dynamic sizing enforced strictly by tier, scaled by volatility multiplier (e.g. lower size during extreme volatility)
+    // Dynamic sizing enforced strictly by tier, scaled by volatility multiplier
     const clampedVol = Math.max(0.5, Math.min(1.5, volatilityMultiplier));
     let lotSize = tier.defaultLots * clampedVol;
 
@@ -260,15 +278,17 @@ export class RiskRatioController {
     lotSize = Math.max(this.currentConfig.minConservativeLots, Math.min(this.currentConfig.maxInstitutionalLots, lotSize));
     lotSize = Number(lotSize.toFixed(2));
 
-    const dollarRisk = Number(((accountBalance * tier.accountRiskPercent) / 100).toFixed(2));
+    // Hard Layer 5 per-trade equity risk ceiling of 1.5%
+    const riskPercent = Number(Math.min(1.5, Math.max(0.1, tier.accountRiskPercent)).toFixed(2));
+    const dollarRisk = Number(((accountBalance * riskPercent) / 100).toFixed(2));
 
     return {
       lotSize,
-      riskPercent: tier.accountRiskPercent,
+      riskPercent,
       targetRR: tier.targetRRRatio,
       dollarRisk,
       policy: tier.executionPolicy,
-      isVetoOverridden: isVetoTriggered,
+      isVetoOverridden: false,
     };
   }
 }

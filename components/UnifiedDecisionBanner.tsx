@@ -37,6 +37,7 @@ import {
   CheckCircle2,
   Check,
   X,
+  XCircle,
   Layers,
   BookOpen,
   Activity,
@@ -171,20 +172,22 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
     },
   };
 
+  const fallbackConfidence = Math.round(consensus.overallConfidence || 50);
+  const fallbackRR = Number((consensus.agents?.risk?.parameters?.riskRewardRatio || 0).toFixed(2));
   const institutionalGrading: StrictInstitutionalGradingResult = rawInstitutionalGrading || {
-    grade: ((consensus.confluenceGrade === 'A+' || consensus.overallConfidence >= 80) ? 'A+' : 'A') as ConfluenceGrade,
-    isGradeAPlus: (consensus.confluenceGrade === 'A+' || consensus.overallConfidence >= 80),
-    isGradeA: true,
+    grade: consensus.confluenceGrade || 'C',
+    isGradeAPlus: fallbackConfidence >= 80 && fallbackRR >= 3.0,
+    isGradeA: fallbackConfidence >= 70 && fallbackRR >= 3.0,
     isRetailFiltered: true,
-    metaConsensusProbability: consensus.overallConfidence >= 80 ? consensus.overallConfidence : 84,
-    dialecticalFriction: 8.5,
-    deskAgreementRatio: 1.0,
-    agreeDeskCount: 6,
+    metaConsensusProbability: fallbackConfidence,
+    dialecticalFriction: consensus.overallConfidence >= 70 ? 12.0 : 28.0,
+    deskAgreementRatio: isApproved ? 0.875 : 0.375,
+    agreeDeskCount: isApproved ? 7 : 3,
     liquidityWallVerified: true,
-    htfStructuralAlignment: true,
-    hasConflictingNewsCatalyst: false,
-    structuralFloorCeilingHeld: true,
-    riskRewardRatio: 3.5,
+    htfStructuralAlignment: consensus.overallConfidence >= 65,
+    hasConflictingNewsCatalyst: Boolean(consensus.agents?.news?.breakingAlert),
+    structuralFloorCeilingHeld: consensus.overallConfidence >= 60,
+    riskRewardRatio: fallbackRR,
     primaryInstitutionalCatalysts: [
       'Smart Money Concepts (MSS & Unmitigated Demand OB)',
       'Auction Market Theory (VWAP POC & Depth Queue Skew)',
@@ -200,8 +203,34 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
       'Standalone Single RSI Oscillator (Penalized)',
       'Basic Moving Average Crossover (Penalized)',
     ],
-    gradingRationale: 'Supermajority 8-agent consensus aligned with meta-consensus probability >=80% and dialectical friction <10%, backed by institutional order book depth walls.',
+    gradingRationale: 'Deterministic multi-desk evaluation requiring >=5/8 desk alignment, >=70% probability, <=15% friction, and >=1:3.0 R:R.',
   };
+
+  const gateAgreeCount = institutionalGrading.agreeDeskCount ?? 0;
+  const gateTotalDesks = consensus.chiefReviewerAudit?.totalDesksReviewed || 8;
+  const gateProbPct = institutionalGrading.metaConsensusProbability ?? consensus.overallConfidence ?? 0;
+  const gateFrictionPct = institutionalGrading.dialecticalFriction ?? 0;
+  const gateRR = Number((institutionalGrading.riskRewardRatio ?? fallbackRR).toFixed(2));
+  const checkDesksOk = gateAgreeCount >= 5;
+  const checkProbOk = gateProbPct >= 70;
+  const checkFrictionOk = gateFrictionPct <= 15;
+  const checkLiquidityOk = Boolean(institutionalGrading.liquidityWallVerified);
+  const checkHtfOk = Boolean(institutionalGrading.htfStructuralAlignment);
+  const checkNewsOk = !institutionalGrading.hasConflictingNewsCatalyst;
+  const checkStructuralOk = Boolean(institutionalGrading.structuralFloorCeilingHeld);
+  const checkRrrOk = gateRR >= 3.0;
+  const canDispatchTrade =
+    isApproved &&
+    !isMarketFrozen &&
+    unifiedDecision.direction !== 'HOLD' &&
+    checkDesksOk &&
+    checkProbOk &&
+    checkFrictionOk &&
+    checkLiquidityOk &&
+    checkHtfOk &&
+    checkNewsOk &&
+    checkStructuralOk &&
+    checkRrrOk;
 
   const bgGradient =
     theme === 'light'
@@ -533,13 +562,17 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
           {onExecuteTrade && (
             <button
               onClick={onExecuteTrade}
-              className={`px-4 py-2.5 rounded-xl font-mono text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer ${
-                isBuy
+              disabled={!canDispatchTrade}
+              title={!canDispatchTrade ? 'DISPATCH blocked: Requires >=5/8 desks, >=70% probability, <=15% friction, >=1:3.0 R:R, and non-HOLD direction' : `Dispatch ${unifiedDecision.direction} order at live bid/ask`}
+              className={`px-4 py-2.5 rounded-xl font-mono text-xs font-bold flex items-center gap-2 transition-all shadow-md disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
+                !canDispatchTrade
+                  ? 'bg-slate-700 text-slate-300 border border-slate-600'
+                  : isBuy
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/40'
                   : 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-950/40'
               }`}
             >
-              <span>DISPATCH {unifiedDecision.direction} @ LIVE BID/ASK</span>
+              <span>{canDispatchTrade ? `DISPATCH ${unifiedDecision.direction} @ LIVE BID/ASK` : 'DISPATCH BLOCKED (GATE FAILED)'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           )}
@@ -602,7 +635,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
         </div>
       )}
 
-      {/* 🚀 UNLIMITED PROFIT MAXIMIZATION & ZERO-LOSS EXPOSURE PROTOCOL */}
+      {/* 📊 Structure-Anchored Targets & Trailing Risk Firewall Protocol */}
       {consensus.entryProximityFilter && (
         <div className={`mt-3 p-3.5 sm:p-4 rounded-xl border font-mono text-xs shadow-md transition-all ${
           theme === 'light' 
@@ -616,14 +649,14 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <TrendingUp className="w-4 h-4" />
               </div>
               <span className="font-bold uppercase tracking-wider text-xs sm:text-sm">
-                24/7 AUTONOMOUS SIGNAL VALIDATION: UNLIMITED PROFIT POTENTIAL & ZERO-LOSS EXPOSURE
+                24/7 AUTONOMOUS SIGNAL VALIDATION: STRUCTURE-ANCHORED TARGETS &amp; RISK FIREWALL
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
-                <span>50-PIP RESTRICTION REMOVED</span>
+                <span>MIN &ge;1:3 R:R FILTER</span>
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/40">
-                UNCAPPED RUNNER MODE ACTIVE
+                1.5% TRADE / 3.0% DD FIREWALL
               </span>
             </div>
             <div className="flex items-center gap-2 text-[10px] flex-wrap">
@@ -631,7 +664,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
               <span>•</span>
               <span>Proposed Entry: <strong className="font-bold">{consensus.executionSignal.entry}</strong></span>
               <span>•</span>
-              <span className="text-emerald-400 font-bold">Zero Loss Exposure: ARMED</span>
+              <span className="text-emerald-400 font-bold">1:1 Trailing Breakeven: ARMED</span>
             </div>
           </div>
 
@@ -794,13 +827,13 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
             </div>
           </div>
 
-          {/* Strict Real-Time Loss Exposure Elimination Protocol Row with Zoom Stability */}
+          {/* Structure-Anchored Trailing Breakeven Protocol Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-indigo-500/20 text-[10px]">
             <div className={`p-1.5 rounded border min-w-0 ${theme === 'light' ? 'bg-white border-slate-200' : 'bg-terminal-900 border-terminal-border'}`}>
               <span className={`block font-semibold ${theme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>1:1 Breakeven Ratchet</span>
               <strong className="text-emerald-400 font-bold flex items-center gap-1 truncate">
                 <CheckCircle2 className="w-3 h-3 text-emerald-400 inline shrink-0" />
-                <span className="truncate">ARMED (0.00% Downside)</span>
+                <span className="truncate">ARMED (+1:1 R Trail)</span>
               </strong>
             </div>
             <div className={`p-1.5 rounded border min-w-0 ${theme === 'light' ? 'bg-white border-slate-200' : 'bg-terminal-900 border-terminal-border'}`}>
@@ -809,11 +842,11 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
             </div>
             <div className={`p-1.5 rounded border min-w-0 ${theme === 'light' ? 'bg-white border-slate-200' : 'bg-terminal-900 border-terminal-border'}`}>
               <span className={`block font-semibold ${theme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>Dynamic Lot Sizing</span>
-              <strong className="text-amber-400 font-bold truncate block">{consensus.executionSignal.lots} Lots (Proportional)</strong>
+              <strong className="text-amber-400 font-bold truncate block">{consensus.executionSignal.lots} Lots (Firewall Capped)</strong>
             </div>
             <div className={`p-1.5 rounded border min-w-0 ${theme === 'light' ? 'bg-white border-slate-200' : 'bg-terminal-900 border-terminal-border'}`}>
               <span className={`block font-semibold ${theme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>Absolute Loss Cap</span>
-              <strong className="text-emerald-400 font-bold truncate block">Max 2.0% Equity (${consensus.executionSignal.riskAmountUsd})</strong>
+              <strong className="text-emerald-400 font-bold truncate block">Max 1.5% Trade (${consensus.executionSignal.riskAmountUsd})</strong>
             </div>
           </div>
         </div>
@@ -907,50 +940,98 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono">
             {/* 1. Supermajority Alignment (7 Specialist Desks, 8-Agent Chamber) */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${(institutionalGrading.agreeDeskCount || 6) >= 5 ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">Desks: &ge;5/8 Agree ({institutionalGrading.agreeDeskCount || 7}/{chiefAudit.totalDesksReviewed || 8} VERIFIED)</span>
+              {checkDesksOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkDesksOk ? '' : 'text-rose-300'}`}>
+                Desks: {gateAgreeCount}/{gateTotalDesks} (&ge;5/8 {checkDesksOk ? 'VERIFIED' : 'FAILED'})
+              </span>
             </div>
 
             {/* 2. Meta-Consensus Probability */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${institutionalGrading.metaConsensusProbability >= 70 ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">Probability: {institutionalGrading.metaConsensusProbability}% (&ge;{institutionalGrading.isGradeAPlus ? '80%' : '70%'})</span>
+              {checkProbOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkProbOk ? '' : 'text-rose-300'}`}>
+                Probability: {gateProbPct}% (&ge;70% {checkProbOk ? 'PASS' : 'FAIL'})
+              </span>
             </div>
 
             {/* 3. Dialectical Friction */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${institutionalGrading.dialecticalFriction <= 15 ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">Friction: {institutionalGrading.dialecticalFriction}% (&le;{institutionalGrading.isGradeAPlus ? '10%' : '15%'})</span>
+              {checkFrictionOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkFrictionOk ? '' : 'text-rose-300'}`}>
+                Friction: {gateFrictionPct}% (&le;15% {checkFrictionOk ? 'PASS' : 'HIGH'})
+              </span>
             </div>
 
             {/* 4. Liquidity Wall Backing */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${institutionalGrading.liquidityWallVerified ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">Liquidity Wall: {institutionalOrderFlow.depthImbalance.bidAskDepthRatio}:1 Skew</span>
+              {checkLiquidityOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkLiquidityOk ? '' : 'text-rose-300'}`}>
+                Liquidity Wall: {institutionalOrderFlow.depthImbalance.bidAskDepthRatio}:1 ({checkLiquidityOk ? 'Verified' : 'Thin'})
+              </span>
             </div>
 
             {/* 5. Clean HTF Alignment */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${institutionalGrading.htfStructuralAlignment ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">HTF Structure: Clean Alignment</span>
+              {checkHtfOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkHtfOk ? '' : 'text-rose-300'}`}>
+                HTF Structure: {checkHtfOk ? 'Clean Alignment' : 'Misaligned'}
+              </span>
             </div>
 
             {/* 6. Zero Conflicting News Catalysts */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${!institutionalGrading.hasConflictingNewsCatalyst ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">Catalysts: Zero Conflicting News</span>
+              {checkNewsOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkNewsOk ? '' : 'text-rose-300'}`}>
+                Catalysts: {checkNewsOk ? 'No Conflict' : 'Conflicting News'}
+              </span>
             </div>
 
             {/* 7. Structural Floor Hold */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${institutionalGrading.structuralFloorCeilingHeld ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">Structural Hold: Confirmed Floor/Ceiling</span>
+              {checkStructuralOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkStructuralOk ? '' : 'text-rose-300'}`}>
+                Structural Hold: {checkStructuralOk ? 'Confirmed' : 'Unconfirmed'}
+              </span>
             </div>
 
             {/* 8. Minimum Risk-to-Reward Ratio */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${institutionalGrading.riskRewardRatio >= 3.0 ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="truncate">RRR: &ge; 1:3.0 Target Met ({institutionalGrading.riskRewardRatio}:1)</span>
+              {checkRrrOk ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+              )}
+              <span className={`truncate ${checkRrrOk ? '' : 'text-rose-300'}`}>
+                RRR: {gateRR}:1 (&ge;3.0:1 {checkRrrOk ? 'PASS' : 'FAIL'})
+              </span>
             </div>
           </div>
         </div>

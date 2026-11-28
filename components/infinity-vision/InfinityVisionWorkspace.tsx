@@ -431,6 +431,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
         askPrice={askPrice}
         spreadPts={spreadPts}
         dateStr={new Date(liveTimestamp).toLocaleString('en-US', {
+          timeZone: 'UTC',
           day: '2-digit',
           month: 'short',
           hour: '2-digit',

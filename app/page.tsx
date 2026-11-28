@@ -615,12 +615,15 @@ export default function Home() {
           };
         });
 
-        // 🛡️ Hard Automated Stop-Loss, Take-Profit & Account Max Daily Drawdown Flattening (ALL Execution Modes)
+        // 🛡️ Hard Automated Stop-Loss, Take-Profit, 1.5% Per-Trade & 3.0% Max Daily Drawdown Flattening (ALL Execution Modes)
+        const activeMaxDrawdown = Math.min(3.0, riskConfigRef.current.maxDailyDrawdownPercent || 3.0);
+        const activeMaxTradeRisk = Math.min(1.5, riskConfigRef.current.maxRiskPerTradePercent || 1.5);
         const enforcement = unifiedLedgerService.evaluateAndEnforcePositions({
           positions: updatedPositions,
           balance: prev.balance,
           dailyStartingBalance: prev.dailyStartingBalance || prev.balance,
-          maxDailyDrawdownPercent: riskConfigRef.current.maxDailyDrawdownPercent || 4.0,
+          maxDailyDrawdownPercent: activeMaxDrawdown,
+          maxPerTradeRiskPercent: activeMaxTradeRisk,
           resolvePrice: (sym) => sym === selectedPair ? event.livePrice : LiveMarketFeedManager.getCanonicalPrice(sym),
         });
 
@@ -632,7 +635,9 @@ export default function Home() {
                 ev.reason,
                 [
                   ev.reason === 'MAX_DRAWDOWN_FLATTEN'
-                    ? `Account Drawdown ${enforcement.drawdownPercent}% breached hard cap ${riskConfigRef.current.maxDailyDrawdownPercent}%`
+                    ? `Account Drawdown ${enforcement.drawdownPercent}% breached hard cap ${activeMaxDrawdown}%`
+                    : ev.reason === 'MAX_PER_TRADE_RISK_FLATTEN'
+                    ? `Position loss breached immutable ${activeMaxTradeRisk}% per-trade risk ceiling`
                     : `${ev.reason} triggered automatically at ${ev.exitPrice}`,
                 ],
                 ev.exitPrice
@@ -649,7 +654,8 @@ export default function Home() {
                 positions: updatedPositions,
                 balance: prev.balance,
                 dailyStartingBalance: prev.dailyStartingBalance || prev.balance,
-                maxDailyDrawdownPercent: riskConfigRef.current.maxDailyDrawdownPercent || 4.0,
+                maxDailyDrawdownPercent: activeMaxDrawdown,
+                maxPerTradeRiskPercent: activeMaxTradeRisk,
               }),
             }).catch(() => {});
           }
@@ -1049,17 +1055,31 @@ export default function Home() {
 
     const marginUsedForTrade = (executionLots * 100000) / 30;
     const updatedPositions = [newPosition, ...portfolio.positions];
-    const newMarginUsed = portfolio.marginUsed + marginUsedForTrade;
+    const openPnlAfterOpen = updatedPositions.reduce((s, p) => s + (p.pnl || 0), 0);
+    const updatedEquity = Number((portfolio.balance + openPnlAfterOpen).toFixed(2));
+    const newMarginUsed = Number((portfolio.marginUsed + marginUsedForTrade).toFixed(2));
+    const updatedFreeMargin = Math.max(0, Number((updatedEquity - newMarginUsed).toFixed(2)));
 
-    const updatedPortfolio = {
+    const updatedPortfolio: PortfolioState = {
       ...portfolio,
+      equity: updatedEquity,
       positions: updatedPositions,
       marginUsed: newMarginUsed,
-      freeMargin: Math.max(0, portfolio.balance - newMarginUsed),
+      freeMargin: updatedFreeMargin,
     };
 
     setPortfolio(updatedPortfolio);
+    const activeDdCap = Math.min(3.0, riskConfigRef.current.maxDailyDrawdownPercent || 3.0);
+    unifiedLedgerService.syncPortfolioState(updatedPortfolio, activeDdCap);
     BrowserStorageManager.savePortfolio(updatedPortfolio);
+    fetch('/api/ledger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        portfolio: updatedPortfolio,
+        maxDailyDrawdownPercent: activeDdCap,
+      }),
+    }).catch(() => {});
 
     // 📓 Persistent Trading Journal: Auto-log entry credentials, stop-loss ratios & trade parameters
     JournalStorageManager.recordTradeOpen(newPosition, consensus, executionMode);
@@ -1220,11 +1240,21 @@ export default function Home() {
 
   return (
     <div className={`min-h-screen flex flex-col transition-colors duration-200 ${theme === 'light' ? 'bg-slate-50 text-slate-900' : 'bg-terminal-950 text-slate-100'} selection:bg-cyan-500/30 selection:text-cyan-200`}>
-      {/* Toast Notification */}
+      {/* Toast Notification (pointer-events-none wrapper so background controls stay clickable) */}
       {notification && (
-        <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 px-4 py-2.5 rounded-lg bg-emerald-600 text-white font-mono text-xs font-semibold shadow-2xl flex items-center gap-2 border border-emerald-400 animate-fade-in max-w-[90vw]">
-          <span className="w-2 h-2 rounded-full bg-white animate-ping shrink-0"></span>
-          <span className="truncate">{notification}</span>
+        <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-[60] pointer-events-none max-w-[calc(100vw-2rem)]">
+          <div className="pointer-events-auto px-4 py-2.5 rounded-lg bg-emerald-600 text-white font-mono text-xs font-semibold shadow-2xl flex items-center gap-2 border border-emerald-400 animate-fade-in">
+            <span className="w-2 h-2 rounded-full bg-white animate-ping shrink-0"></span>
+            <span className="truncate">{notification}</span>
+            <button
+              type="button"
+              onClick={() => setNotification(null)}
+              className="ml-1 text-white/80 hover:text-white font-bold px-1"
+              aria-label="Dismiss notification"
+            >
+              ×
+            </button>
+          </div>
         </div>
       )}
 
@@ -1632,6 +1662,20 @@ export default function Home() {
               showNotification('INSTITUTIONAL CONFLUENCE INJECTED: Live institutional brief routed into 8-Agent Debate.');
             }}
             onBackToTerminal={() => setActiveTab('terminal')}
+            onSectionChange={(nextSection) => {
+              const mapSectionToTab: Record<InstitutionalSuiteSection, NavigationTab> = {
+                execution: 'institutional-suite',
+                microstructure: 'institutional-microstructure',
+                macro: 'institutional-macro',
+                screener: 'institutional-pine-screener',
+                options: 'institutional-options',
+                crypto: 'institutional-crypto',
+                'alt-data': 'institutional-alt-data',
+                quant: 'institutional-quant-bots',
+                risk: 'institutional-risk-audit',
+              };
+              setActiveTab(mapSectionToTab[nextSection] || 'institutional-suite');
+            }}
           />
         )}
       </main>
@@ -1642,14 +1686,37 @@ export default function Home() {
         onClose={() => setIsSettingsOpen(false)}
         config={riskConfig}
         onSaveConfig={(newCfg) => {
-          setRiskConfig(newCfg);
-          BrowserStorageManager.saveRiskConfig(newCfg);
+          const clampedCfg: RiskManagerConfig = {
+            ...newCfg,
+            maxRiskPerTradePercent: Math.min(1.5, Math.max(0.2, newCfg.maxRiskPerTradePercent)),
+            maxDailyDrawdownPercent: Math.min(3.0, Math.max(1.0, newCfg.maxDailyDrawdownPercent)),
+            minRiskRewardRatio: Math.max(3.0, newCfg.minRiskRewardRatio),
+          };
+          setRiskConfig(clampedCfg);
+          BrowserStorageManager.saveRiskConfig(clampedCfg);
           setPortfolio(prev => {
-            const updated = { ...prev, balance: newCfg.accountBalance };
+            const openPnl = prev.positions.reduce((s, p) => s + (p.pnl || 0), 0);
+            const nextEq = Number((clampedCfg.accountBalance + openPnl).toFixed(2));
+            const updated: PortfolioState = {
+              ...prev,
+              balance: clampedCfg.accountBalance,
+              dailyStartingBalance: clampedCfg.accountBalance,
+              equity: nextEq,
+              freeMargin: Math.max(0, Number((nextEq - prev.marginUsed).toFixed(2))),
+            };
+            unifiedLedgerService.syncPortfolioState(updated, clampedCfg.maxDailyDrawdownPercent);
             BrowserStorageManager.savePortfolio(updated);
+            fetch('/api/ledger', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                portfolio: updated,
+                maxDailyDrawdownPercent: clampedCfg.maxDailyDrawdownPercent,
+              }),
+            }).catch(() => {});
             return updated;
           });
-          showNotification('Risk parameters & capital balance updated and synced to Firebase Cloud.');
+          showNotification('Risk parameters & unified capital ledger synchronized.');
         }}
       />
 

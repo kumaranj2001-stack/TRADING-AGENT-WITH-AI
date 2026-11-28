@@ -93,7 +93,7 @@ export class TechnicalScreenerEngine {
       const line = rawLine.replace(/\s+\/\/.*$/, '').trim();
       if (!line) continue;
 
-      const indMatch = line.match(/^(?:indicator|study)\(\s*["']([^"']+)["']/);
+      const indMatch = line.match(/^(?:indicator|study)\(\s*(?:title\s*=\s*)?["']([^"']+)["']/);
       if (indMatch) {
         title = indMatch[1];
         continue;

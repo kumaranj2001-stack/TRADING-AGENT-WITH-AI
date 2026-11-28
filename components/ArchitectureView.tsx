@@ -27,7 +27,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ onBackToTerm
         <div className="flex items-center justify-between flex-wrap gap-2">
           <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
             <Cpu className="w-5 h-5 text-cyan-400" />
-            <span>07 // 5-LAYER FULLY AUTONOMOUS AI ECOSYSTEM & SWARM ARCHITECTURE</span>
+            <span>06 // ROLE ARCHITECTURE &amp; 5-LAYER AUTONOMOUS AI ECOSYSTEM</span>
           </h2>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded text-[11px] font-mono bg-cyan-500/20 text-cyan-400 border border-cyan-500/40">
@@ -171,9 +171,9 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ onBackToTerm
           </div>
           <ul className="text-xs text-slate-300 font-sans space-y-1.5 list-disc pl-4">
             <li><strong>Absolute Veto Authority:</strong> Automatically rejects setups where technical, fundamental, and news signals contradict.</li>
-            <li><strong>Mathematical Expectancy:</strong> Enforces minimum 1:1.8 Risk-to-Reward ratio with hard volatility-insulated stop losses.</li>
+            <li><strong>Mathematical Expectancy:</strong> Enforces minimum 1:3.0 Risk-to-Reward ratio with hard volatility-insulated stop losses.</li>
             <li><strong>1,000-Path Monte Carlo Engine:</strong> Simulates 1,000 stochastic price paths to calculate 95% Value-at-Risk (VaR) and win probability.</li>
-            <li><strong>Circuit Breaker Protection:</strong> Imposes hard daily drawdown ceilings (e.g. 4.0%) to prevent emotional drawdown expansion.</li>
+            <li><strong>Circuit Breaker Protection:</strong> Imposes hard daily drawdown ceilings (e.g. 3.0%) to prevent emotional drawdown expansion.</li>
           </ul>
         </div>
       </div>

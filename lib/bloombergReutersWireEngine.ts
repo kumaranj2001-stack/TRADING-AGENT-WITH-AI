@@ -1,5 +1,6 @@
 import { MacroIndicator } from './types';
 import { timezoneDstEngine } from './timezoneDstEngine';
+import { resolveDynamicMacroDate } from './dateHelpers';
 
 // ============================================================================
 // ⚡ BLOOMBERG TERMINAL & REUTERS INSTITUTIONAL SPEED-WIRE MIRROR
@@ -178,7 +179,8 @@ export class BloombergReutersWireEngine {
   }
 
   public normalizeWireItem(raw: SpeedWireDispatchItem): MacroIndicator {
-    const tz = timezoneDstEngine.parseAndConvert(raw.scheduledUtcIso);
+    const resolvedIso = resolveDynamicMacroDate(raw.scheduledUtcIso);
+    const tz = timezoneDstEngine.parseAndConvert(resolvedIso);
     const nowMs = Date.now();
     const secondsUntil = Math.round((tz.epochMs - nowMs) / 1000);
 

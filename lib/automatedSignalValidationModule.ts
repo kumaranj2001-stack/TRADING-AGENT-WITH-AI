@@ -35,11 +35,10 @@ export class AutomatedSignalValidationModule {
   }
 
   /**
-   * Evaluates the Unlimited Profit Maximization Engine & Entry Proximity Filter.
+   * Evaluates the Dynamic Runner Execution Engine & Entry Proximity Filter.
    * Calculates absolute variance between proposed entry and live bid/ask price.
-   * REMOVED the artificial 50-pip profit cap to allow unlimited profit potential (+100, +250, +500+ pips).
-   * Enforces 10-pip minimum structural entry buffer to avoid noisy slippage friction,
-   * while uncapping upside with dynamic trailing stops and multi-tier expansion targets.
+   * Replaces fixed 50-pip target truncation with structure-anchored multi-tier targets and dynamic trailing stops,
+   * while maintaining mandatory hard Stop Loss and drawdown governance.
    */
   public evaluateEntryProximityBand(params: {
     symbol: CurrencyPair;

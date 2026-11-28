@@ -5,6 +5,7 @@ import { unifiedLedgerService } from '../ledger/UnifiedLedgerService';
 
 export class JournalRiskAuditEngine {
   private static instance: JournalRiskAuditEngine;
+  private persistedZuluGuardStopPct: number = 6.0;
 
   private constructor() {}
 
@@ -56,6 +57,12 @@ export class JournalRiskAuditEngine {
     };
   }
 
+  public setZuluGuardStop(drawdownHardLimitPct: number): number {
+    this.persistedZuluGuardStopPct = Number(Math.max(1.0, Math.min(20.0, drawdownHardLimitPct)).toFixed(2));
+    unifiedLedgerService.setZuluGuardHardStop(this.persistedZuluGuardStopPct);
+    return this.persistedZuluGuardStopPct;
+  }
+
   public getSnapshot(params?: {
     symbol?: string;
     timeframe?: TimeFrame;
@@ -64,7 +71,10 @@ export class JournalRiskAuditEngine {
   }): JournalRiskAuditSnapshot {
     const ctx = resolveInstitutionalAssetContext(params?.symbol || 'XAU/USD', params?.timeframe || '1h');
     const ledger = unifiedLedgerService.getSnapshot();
-    const drawdownHardLimitPct = params?.drawdownHardLimitPct ?? ledger.maxAllowedDrawdownPercent ?? 6.0;
+    if (typeof params?.drawdownHardLimitPct === 'number' && Number.isFinite(params.drawdownHardLimitPct)) {
+      this.setZuluGuardStop(params.drawdownHardLimitPct);
+    }
+    const drawdownHardLimitPct = this.persistedZuluGuardStopPct || ledger.zuluGuardHardStopPct || 6.0;
     const targetAnnualizedVaRPct = params?.targetVaRPct ?? 10.0;
 
     const liveClosedTrades = (ledger.closedTrades || []).slice(0, 6).map((t) => ({
@@ -90,7 +100,8 @@ export class JournalRiskAuditEngine {
 
     const avgMaeR = Number((trades.reduce((a, t) => a + Math.abs(t.maeR), 0) / trades.length).toFixed(2));
     const avgMfeR = Number((trades.reduce((a, t) => a + t.mfeR, 0) / trades.length).toFixed(2));
-    const totalRealizedR = trades.reduce((a, t) => a + Math.max(0, t.realizedR), 0);
+    // Sum(Realized R) / Sum(MFE R) across all trades including losses
+    const totalRealizedR = trades.reduce((a, t) => a + t.realizedR, 0);
     const totalMfeR = trades.reduce((a, t) => a + t.mfeR, 0);
 
     const rawMonths = [

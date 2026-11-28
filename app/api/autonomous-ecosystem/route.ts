@@ -29,6 +29,8 @@ export async function GET() {
     const firewallTelemetry = deterministicRiskFirewall.getSecurityTelemetry();
     const killSwitchStatus = hardwareKillSwitch.getStatus();
     const episodicCount = episodicMemoryStore.getAllSnapshots().length;
+    const { unifiedLedgerService } = await import('@/lib/ledger/UnifiedLedgerService');
+    const unifiedLedger = unifiedLedgerService.getSnapshot();
 
     return NextResponse.json({
       status: 'ONLINE',
@@ -57,8 +59,13 @@ export async function GET() {
         sampleDPOTrajectories: recentDPO,
       },
       layer5DeterministicGovernance: {
-        firewall: firewallTelemetry,
+        firewall: {
+          ...firewallTelemetry,
+          dailyDrawdownPercent: Math.max(firewallTelemetry.dailyDrawdownPercent, unifiedLedger.currentDrawdownPercent),
+          circuitBreakerTripped: unifiedLedger.circuitBreakerTripped || firewallTelemetry.firewallStatus !== 'ACTIVE_ARMED',
+        },
         killSwitch: killSwitchStatus,
+        ledger: unifiedLedger,
       },
     });
   } catch (err: any) {

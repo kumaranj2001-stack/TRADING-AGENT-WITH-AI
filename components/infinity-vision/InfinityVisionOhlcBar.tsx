@@ -67,7 +67,7 @@ export const InfinityVisionOhlcBar: React.FC<InfinityVisionOhlcBarProps> = ({
     return val.toFixed(decimalCount);
   };
 
-  const formattedDate = dateStr || new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' UTC';
+  const formattedDate = dateStr || new Date().toLocaleTimeString('en-US', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' UTC';
 
   return (
     <div className={`w-full px-3 sm:px-4 py-1.5 border-b text-[11px] font-mono flex flex-wrap items-center justify-between gap-x-3 sm:gap-x-4 gap-y-1.5 select-none transition-colors min-w-0 ${

@@ -55,10 +55,22 @@ export const BacktestView: React.FC<BacktestViewProps> = ({ defaultPair = 'EUR/U
   const [summary, setSummary] = useState<BacktestSummary | null>(null);
   const [scenarios, setScenarios] = useState<BacktestScenarioItem[]>([]);
   const [equityCurve, setEquityCurve] = useState<EquityCurvePoint[]>([]);
+  const [startingBalance, setStartingBalance] = useState<number>(25000);
 
   useEffect(() => {
     setSelectedPair(defaultPair);
   }, [defaultPair]);
+
+  useEffect(() => {
+    fetch('/api/ledger', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.ledger?.accountBalance) {
+          setStartingBalance(Number(data.ledger.accountBalance));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const runBacktest = async () => {
     setIsRunning(true);
@@ -87,7 +99,7 @@ export const BacktestView: React.FC<BacktestViewProps> = ({ defaultPair = 'EUR/U
         <div>
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <History className="w-5 h-5 text-amber-400" />
-            <span>03 // HISTORICAL OHLCV CANDLE REPLAY BACKTESTER</span>
+            <span>BACKTEST // HISTORICAL OHLCV CANDLE REPLAY BACKTESTER</span>
           </h2>
           <p className="text-xs text-slate-400 font-mono mt-0.5">
             Causal bar-by-bar OHLCV candle replay with spread deductions, intra-bar SL/TP execution, RiskManager vetoes & Unified Ledger sync.
@@ -186,7 +198,7 @@ export const BacktestView: React.FC<BacktestViewProps> = ({ defaultPair = 'EUR/U
       {equityCurve.length > 1 && (
         <div className="bg-terminal-950 border border-terminal-border rounded-lg p-3 font-mono text-xs">
           <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
-            <span>CAUSAL REPLAY EQUITY CURVE ($25,000 START)</span>
+            <span>CAUSAL REPLAY EQUITY CURVE (${startingBalance.toLocaleString()} START)</span>
             <span className="text-cyan-300 font-bold">Final Equity: ${equityCurve[equityCurve.length - 1].equity.toLocaleString()}</span>
           </div>
           <div className="flex items-end gap-1.5 h-16">
@@ -200,7 +212,7 @@ export const BacktestView: React.FC<BacktestViewProps> = ({ defaultPair = 'EUR/U
                   <div
                     key={pt.step}
                     title={`Step ${pt.step} (${pt.barTime}): $${pt.equity} (DD: ${pt.drawdownPct}%)`}
-                    className={`flex-1 rounded-t transition-all ${pt.equity >= 25000 ? 'bg-emerald-500/70' : 'bg-rose-500/70'}`}
+                    className={`flex-1 rounded-t transition-all ${pt.equity >= startingBalance ? 'bg-emerald-500/70' : 'bg-rose-500/70'}`}
                     style={{ height: `${h}%` }}
                   />
                 );

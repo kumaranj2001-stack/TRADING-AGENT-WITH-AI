@@ -38,8 +38,13 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
   const [topNRotation, setTopNRotation] = useState<number>(quant.aflArrayBacktest.topNRotation || 4);
   const [lookbackMonths, setLookbackMonths] = useState<number>(12);
   const [isRunningBacktest, setIsRunningBacktest] = useState<boolean>(false);
+  const [tickRunCount, setTickRunCount] = useState<number>(1);
   const [isRunningFormula, setIsRunningFormula] = useState<boolean>(false);
+  const [formulaFlash, setFormulaFlash] = useState<string | null>(null);
   const [isDispatchingWebhook, setIsDispatchingWebhook] = useState<boolean>(false);
+  const [isTighteningZulu, setIsTighteningZulu] = useState<boolean>(false);
+  const [zuluStatusNote, setZuluStatusNote] = useState<string | null>(null);
+  const [localZuluHardLimitPct, setLocalZuluHardLimitPct] = useState<number>(riskAudit.zuluGuardProtection.hardStopLimitPct);
   const [mcResult, setMcResult] = useState(riskAudit.monteCarloEquity);
 
   useEffect(() => {
@@ -50,6 +55,7 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
     setIncludeDelisted(quant.eventDrivenTickBacktest.universeMode === 'SURVIVORSHIP_FREE_WITH_DELISTED');
     setTopNRotation(quant.aflArrayBacktest.topNRotation || 4);
     setMcResult(riskAudit.monteCarloEquity);
+    setLocalZuluHardLimitPct(riskAudit.zuluGuardProtection.hardStopLimitPct);
   }, [symbol, quant, riskAudit]);
 
   const handleRunTickBacktest = async () => {
@@ -62,6 +68,7 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
         topNRotation,
         lookbackMonths,
       });
+      setTickRunCount((c) => c + 1);
     } finally {
       setIsRunningBacktest(false);
     }
@@ -69,6 +76,7 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
 
   const handleRunFormula = async () => {
     setIsRunningFormula(true);
+    setFormulaFlash(null);
     try {
       await onRefreshQuant({
         action: 'RUN_FORMULA',
@@ -76,6 +84,7 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
         script: formulaScript,
         language: formulaLanguage,
       });
+      setFormulaFlash(`Formula compiled & backtested @ ${new Date().toLocaleTimeString()}`);
     } finally {
       setIsRunningFormula(false);
     }
@@ -93,6 +102,18 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
       });
     } finally {
       setIsDispatchingWebhook(false);
+    }
+  };
+
+  const handleTightenZuluGuard = async (targetLimitPct = 5.0) => {
+    setIsTighteningZulu(true);
+    setLocalZuluHardLimitPct(targetLimitPct);
+    setZuluStatusNote(`ZuluGuard Hard Stop updating to -${targetLimitPct.toFixed(1)}%...`);
+    try {
+      await onRefreshRisk({ symbol, drawdownHardLimitPct: targetLimitPct });
+      setZuluStatusNote(`ZuluGuard Hard Stop active at -${targetLimitPct.toFixed(1)}% (${new Date().toLocaleTimeString()})`);
+    } finally {
+      setIsTighteningZulu(false);
     }
   };
 
@@ -183,16 +204,21 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Activity className="w-4 h-4 text-emerald-400" />
-                <span>Survivorship-Free Event-Driven Tick Backtester & AFL Array Rotation</span>
+                <span>Survivorship-Free Event-Driven Tick Backtester &amp; AFL Array Rotation</span>
               </h3>
-              <button
-                type="button"
-                onClick={handleRunTickBacktest}
-                disabled={isRunningBacktest}
-                className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white text-xs font-mono font-bold"
-              >
-                {isRunningBacktest ? 'Running Tick Sim...' : 'Run Tick Backtest'}
-              </button>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  Run #{tickRunCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRunTickBacktest}
+                  disabled={isRunningBacktest}
+                  className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white text-xs font-mono font-bold transition-colors"
+                >
+                  {isRunningBacktest ? 'Running Tick Sim...' : 'Run Tick Backtest'}
+                </button>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
               <button
@@ -432,14 +458,31 @@ export const AltDataQuantRiskDesk: React.FC<Props> = ({
       </div>
 
       <div className="bg-terminal-950 border border-terminal-border rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-        <span className="text-slate-300">
-          SHA-256 Audit Chain Head: <strong className="text-cyan-300">{riskAudit.verifiedTrackRecord.hashChainHead}</strong>
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-slate-300">
+            SHA-256 Audit Chain Head: <strong className="text-cyan-300">{riskAudit.verifiedTrackRecord.hashChainHead}</strong>
+          </span>
+          {zuluStatusNote && (
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px]">
+              {zuluStatusNote}
+            </span>
+          )}
+        </div>
         <button
-          onClick={() => onRefreshRisk({ symbol, drawdownHardLimitPct: 5.0 })}
-          className="px-2.5 py-1 rounded bg-amber-600/20 text-amber-300 border border-amber-500/40 font-bold"
+          type="button"
+          disabled={isTighteningZulu}
+          onClick={() => handleTightenZuluGuard(5.0)}
+          className={`px-2.5 py-1 rounded border font-bold transition-colors ${
+            localZuluHardLimitPct <= 5.0
+              ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40'
+              : 'bg-amber-600/20 text-amber-300 border-amber-500/40 hover:bg-amber-600/30'
+          }`}
         >
-          Tighten ZuluGuard Stop to -5.0%
+          {isTighteningZulu
+            ? 'Applying -5.0% Stop...'
+            : localZuluHardLimitPct <= 5.0
+            ? `ZuluGuard Active @ -${localZuluHardLimitPct.toFixed(1)}% Cap`
+            : 'Tighten ZuluGuard Stop to -5.0%'}
         </button>
       </div>
     </div>

@@ -88,7 +88,7 @@ service cloud.firestore {
           </div>
           <div>
             <h2 className="font-mono text-base font-bold text-white flex items-center gap-2">
-              09 // FIREBASE FIRESTORE REALTIME SYNC & DIAGNOSTIC
+              14 // FIREBASE FIRESTORE REALTIME SYNC & DIAGNOSTIC
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">
                 Cloud Live
               </span>

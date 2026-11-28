@@ -265,7 +265,7 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
 
   return (
     <div className="space-y-4 animate-fade-in w-full">
-      {/* 09 // Top Institutional Header */}
+      {/* 11 // Top Institutional Header */}
       <div className="p-4 sm:p-5 rounded-2xl bg-terminal-900 border border-terminal-border shadow-xl flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-tr from-cyan-600 via-indigo-600 to-purple-600 border border-cyan-400/40 flex items-center justify-center text-white shadow-lg shadow-cyan-500/20 shrink-0">
@@ -274,7 +274,7 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-base sm:text-lg font-bold text-white tracking-wide truncate">
-                09 // QRI TRADER // EVENT-DRIVEN MACRO INTELLIGENCE & EXECUTION ENGINE
+                11 // QRI TRADER // EVENT-DRIVEN MACRO INTELLIGENCE & EXECUTION ENGINE
               </h1>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold flex items-center gap-1">
                 <Radio className="w-2.5 h-2.5 text-cyan-400 animate-ping" />

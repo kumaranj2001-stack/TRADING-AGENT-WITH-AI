@@ -11,7 +11,7 @@ export interface RiskEnforcementEvent {
   exitPrice: number;
   stopLoss: number;
   takeProfit: number;
-  reason: 'STOP_LOSS_HIT' | 'TAKE_PROFIT_HIT' | 'MAX_DRAWDOWN_FLATTEN';
+  reason: 'STOP_LOSS_HIT' | 'TAKE_PROFIT_HIT' | 'MAX_DRAWDOWN_FLATTEN' | 'MAX_PER_TRADE_RISK_FLATTEN';
   realizedPnlUsd: number;
   timestamp: number;
 }
@@ -41,6 +41,7 @@ export interface UnifiedLedgerState {
   unrealizedPnlUsd: number;
   currentDrawdownPercent: number;
   maxAllowedDrawdownPercent: number;
+  zuluGuardHardStopPct: number;
   circuitBreakerTripped: boolean;
   closedTrades: TradeHistoryItem[];
   lastBacktestRun: UnifiedBacktestRecord | null;
@@ -54,6 +55,8 @@ export interface UnifiedLedgerState {
  */
 export class UnifiedLedgerService {
   private static instance: UnifiedLedgerService;
+  public static readonly DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT = 3.0;
+  public static readonly MAX_PER_TRADE_RISK_PERCENT = 1.5;
 
   private state: UnifiedLedgerState = {
     accountBalance: 25000,
@@ -64,7 +67,8 @@ export class UnifiedLedgerService {
     realizedPnlUsd: 0,
     unrealizedPnlUsd: 0,
     currentDrawdownPercent: 0,
-    maxAllowedDrawdownPercent: 4.0,
+    maxAllowedDrawdownPercent: UnifiedLedgerService.DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+    zuluGuardHardStopPct: 6.0,
     circuitBreakerTripped: false,
     closedTrades: [],
     lastBacktestRun: null,
@@ -81,6 +85,12 @@ export class UnifiedLedgerService {
     return UnifiedLedgerService.instance;
   }
 
+  public setZuluGuardHardStop(hardStopPct: number): void {
+    const normalized = Number(Math.max(1.0, Math.min(20.0, hardStopPct)).toFixed(2));
+    this.state.zuluGuardHardStopPct = normalized;
+    this.state.lastUpdated = Date.now();
+  }
+
   public computePositionPnlUsd(symbol: CurrencyPair, side: 'BUY' | 'SELL', lots: number, entryPrice: number, exitOrCurrentPrice: number): number {
     const pipVal = PIP_VALUES[symbol] || (symbol === 'XAU/USD' ? 0.1 : symbol.includes('JPY') ? 0.01 : 0.0001);
     const pipDiff = side === 'BUY' ? (exitOrCurrentPrice - entryPrice) / pipVal : (entryPrice - exitOrCurrentPrice) / pipVal;
@@ -88,20 +98,24 @@ export class UnifiedLedgerService {
     return Number((pipDiff * pipDollarPerStdLot * lots).toFixed(2));
   }
 
-  public syncPortfolioState(portfolio: PortfolioState, maxAllowedDrawdownPercent = 4.0): void {
+  public syncPortfolioState(
+    portfolio: PortfolioState,
+    maxAllowedDrawdownPercent = UnifiedLedgerService.DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
+  ): void {
     const unrealized = (portfolio.positions || []).reduce((sum, p) => sum + (p.pnl || 0), 0);
     const realized = (portfolio.tradeHistory || []).reduce((sum, t) => sum + (t.pnl || 0), 0);
     const equity = Number((portfolio.balance + unrealized).toFixed(2));
     const startBal = portfolio.dailyStartingBalance || portfolio.balance || 25000;
     const ddPct = Number(Math.max(0, ((startBal - equity) / Math.max(1, startBal)) * 100).toFixed(2));
+    const marginUsed = Number((portfolio.marginUsed || 0).toFixed(2));
 
     this.state = {
       ...this.state,
       accountBalance: Number(portfolio.balance.toFixed(2)),
       equity,
       dailyStartingBalance: startBal,
-      marginUsed: Number(portfolio.marginUsed.toFixed(2)),
-      freeMargin: Number(Math.max(0, equity - portfolio.marginUsed).toFixed(2)),
+      marginUsed,
+      freeMargin: Number(Math.max(0, equity - marginUsed).toFixed(2)),
       realizedPnlUsd: Number(realized.toFixed(2)),
       unrealizedPnlUsd: Number(unrealized.toFixed(2)),
       currentDrawdownPercent: ddPct,
@@ -126,20 +140,32 @@ export class UnifiedLedgerService {
     positions: Position[];
     balance: number;
     dailyStartingBalance: number;
-    maxDailyDrawdownPercent: number;
+    maxDailyDrawdownPercent?: number;
+    maxPerTradeRiskPercent?: number;
     resolvePrice: (symbol: CurrencyPair) => number;
   }): {
     remainingPositions: Position[];
     closedEvents: RiskEnforcementEvent[];
     updatedBalance: number;
     updatedEquity: number;
+    updatedMarginUsed: number;
+    updatedFreeMargin: number;
     drawdownPercent: number;
     drawdownBreached: boolean;
   } {
-    const { positions, balance, dailyStartingBalance, maxDailyDrawdownPercent, resolvePrice } = params;
+    const {
+      positions,
+      balance,
+      dailyStartingBalance,
+      maxDailyDrawdownPercent = UnifiedLedgerService.DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+      maxPerTradeRiskPercent = UnifiedLedgerService.MAX_PER_TRADE_RISK_PERCENT,
+      resolvePrice,
+    } = params;
     const closedEvents: RiskEnforcementEvent[] = [];
     const surviving: Position[] = [];
     let runningBalance = balance;
+    const startBal = dailyStartingBalance || balance || 25000;
+    const maxSingleTradeLossUsd = Number(((startBal * maxPerTradeRiskPercent) / 100).toFixed(2));
 
     for (const pos of positions) {
       const livePx = resolvePrice(pos.symbol) || pos.currentPrice;
@@ -152,8 +178,11 @@ export class UnifiedLedgerService {
         ((pos.type === 'BUY' && livePx >= pos.takeProfit) ||
           (pos.type === 'SELL' && livePx <= pos.takeProfit));
 
-      if (slHit || tpHit) {
-        const execExit = slHit ? pos.stopLoss : pos.takeProfit;
+      const mtmPnl = this.computePositionPnlUsd(pos.symbol, pos.type, pos.lots, pos.entryPrice, livePx);
+      const perTradeRiskBreached = mtmPnl <= -maxSingleTradeLossUsd && maxSingleTradeLossUsd > 0;
+
+      if (slHit || tpHit || perTradeRiskBreached) {
+        const execExit = slHit ? pos.stopLoss : tpHit ? pos.takeProfit : livePx;
         const realized = this.computePositionPnlUsd(pos.symbol, pos.type, pos.lots, pos.entryPrice, execExit);
         runningBalance = Number((runningBalance + realized).toFixed(2));
         const ev: RiskEnforcementEvent = {
@@ -165,26 +194,28 @@ export class UnifiedLedgerService {
           exitPrice: execExit,
           stopLoss: pos.stopLoss,
           takeProfit: pos.takeProfit,
-          reason: slHit ? 'STOP_LOSS_HIT' : 'TAKE_PROFIT_HIT',
+          reason: slHit
+            ? 'STOP_LOSS_HIT'
+            : tpHit
+            ? 'TAKE_PROFIT_HIT'
+            : 'MAX_PER_TRADE_RISK_FLATTEN',
           realizedPnlUsd: realized,
           timestamp: Date.now(),
         };
         closedEvents.push(ev);
         this.state.enforcementEvents = [ev, ...this.state.enforcementEvents].slice(0, 50);
       } else {
-        const openPnl = this.computePositionPnlUsd(pos.symbol, pos.type, pos.lots, pos.entryPrice, livePx);
         surviving.push({
           ...pos,
           currentPrice: livePx,
-          pnl: openPnl,
-          pnlPercent: Number(((openPnl / Math.max(1, pos.lots * 1000)) * 100).toFixed(2)),
+          pnl: mtmPnl,
+          pnlPercent: Number(((mtmPnl / Math.max(1, pos.lots * 1000)) * 100).toFixed(2)),
         });
       }
     }
 
     const survivingOpenPnl = surviving.reduce((sum, p) => sum + p.pnl, 0);
     let updatedEquity = Number((runningBalance + survivingOpenPnl).toFixed(2));
-    const startBal = dailyStartingBalance || balance || 25000;
     const drawdownPercent = Number(Math.max(0, ((startBal - updatedEquity) / Math.max(1, startBal)) * 100).toFixed(2));
     const drawdownBreached = drawdownPercent >= maxDailyDrawdownPercent;
 
@@ -214,8 +245,15 @@ export class UnifiedLedgerService {
       updatedEquity = runningBalance;
     }
 
+    const updatedMarginUsed = Number(
+      remainingPositions.reduce((sum, pos) => sum + (pos.lots * 100000) / 30, 0).toFixed(2)
+    );
+    const updatedFreeMargin = Number(Math.max(0, updatedEquity - updatedMarginUsed).toFixed(2));
+
     this.state.accountBalance = runningBalance;
     this.state.equity = updatedEquity;
+    this.state.marginUsed = updatedMarginUsed;
+    this.state.freeMargin = updatedFreeMargin;
     this.state.currentDrawdownPercent = drawdownPercent;
     this.state.maxAllowedDrawdownPercent = maxDailyDrawdownPercent;
     this.state.circuitBreakerTripped = drawdownBreached;
@@ -226,6 +264,8 @@ export class UnifiedLedgerService {
       closedEvents,
       updatedBalance: runningBalance,
       updatedEquity,
+      updatedMarginUsed,
+      updatedFreeMargin,
       drawdownPercent,
       drawdownBreached,
     };

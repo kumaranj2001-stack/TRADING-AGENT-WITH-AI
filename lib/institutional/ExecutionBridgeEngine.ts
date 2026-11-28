@@ -138,13 +138,17 @@ export class ExecutionBridgeEngine {
     }
 
     const avgBookPx = filled > 0 ? weightedCost / filled : spotPrice;
-    const spreadWalkBps = Math.min(18, Math.abs((avgBookPx - spotPrice) / Math.max(1e-8, spotPrice)) * 10000);
+    const spreadWalkBps = Number(
+      Math.min(18, Math.abs((avgBookPx - spotPrice) / Math.max(1e-8, spotPrice)) * 10000).toFixed(2)
+    );
     const marketImpactBps = Number((0.28 * Math.sqrt(Math.max(0.05, normalizedLots))).toFixed(2));
     const latencySlippageBps = 0.18;
     const avgImbalance =
       book.slice(0, 3).reduce((acc, l) => acc + Math.abs(l.imbalanceRatio), 0) / Math.max(1, Math.min(3, book.length));
-    const adverseSelectionBps = avgImbalance * 0.45;
-    const totalSlippageBps = spreadWalkBps + marketImpactBps + latencySlippageBps + adverseSelectionBps;
+    const adverseSelectionBps = Number((avgImbalance * 0.45).toFixed(2));
+    const totalSlippageBps = Number(
+      (spreadWalkBps + marketImpactBps + latencySlippageBps + adverseSelectionBps).toFixed(2)
+    );
     const directionSign = side === 'BUY' ? 1 : -1;
     const expectedFillPrice = Number(
       (spotPrice * (1 + directionSign * (totalSlippageBps / 10000))).toFixed(decimals)
@@ -157,11 +161,11 @@ export class ExecutionBridgeEngine {
       side,
       midPrice: spotPrice,
       expectedFillPrice,
-      spreadWalkBps: Number(spreadWalkBps.toFixed(2)),
+      spreadWalkBps,
       marketImpactBps,
       latencySlippageBps,
-      adverseSelectionBps: Number(adverseSelectionBps.toFixed(2)),
-      totalSlippageBps: Number(totalSlippageBps.toFixed(2)),
+      adverseSelectionBps,
+      totalSlippageBps,
       estimatedCostUsd,
     };
   }

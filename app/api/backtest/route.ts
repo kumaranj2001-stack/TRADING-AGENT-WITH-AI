@@ -31,11 +31,12 @@ export async function POST(req: NextRequest) {
     const coordinator = new SwarmCoordinator();
     const riskManager = new RiskManager(DEFAULT_RISK_CONFIG);
 
+    const initialEquity = unifiedLedgerService.getSnapshot().accountBalance;
     const replay = runHistoricalCandleReplay(
       pair,
       timeframe,
       candles,
-      25000,
+      initialEquity,
       ({ historySlice, currentEquity, currentDrawdownPct, spreadPips }) => {
         const consensus = coordinator.runConsensus(pair, timeframe, historySlice);
         const barClose = historySlice[historySlice.length - 1].close;

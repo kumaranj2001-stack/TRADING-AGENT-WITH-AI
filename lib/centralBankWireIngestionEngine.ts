@@ -1,5 +1,6 @@
 import { MacroIndicator } from './types';
 import { timezoneDstEngine } from './timezoneDstEngine';
+import { resolveDynamicMacroDate } from './dateHelpers';
 
 // ============================================================================
 // 🏛️ CENTRAL BANKS & OFFICIAL STATISTICAL BUREAUS DIRECT INGESTION ENGINE
@@ -236,7 +237,8 @@ export class CentralBankWireIngestionEngine {
   }
 
   public normalizeDispatchItem(raw: CentralBankDispatchItem): MacroIndicator {
-    const tz = timezoneDstEngine.parseAndConvert(raw.scheduledUtcIso);
+    const resolvedIso = resolveDynamicMacroDate(raw.scheduledUtcIso);
+    const tz = timezoneDstEngine.parseAndConvert(resolvedIso);
     const nowMs = Date.now();
     const secondsUntil = Math.round((tz.epochMs - nowMs) / 1000);
 

@@ -677,11 +677,11 @@ export class ScalpingEngine {
       const spreadFee = Number((spreadCostPips * lots * 4 + 0.5).toFixed(2));
       const net = Number((pnl - spreadFee).toFixed(2));
 
-      if (outcome === 'TP_HIT') {
+      if (net > 0) {
         wins++;
-        grossWin += pnl;
-      } else {
-        grossLoss += Math.abs(pnl);
+        grossWin += net;
+      } else if (net < 0) {
+        grossLoss += Math.abs(net);
       }
 
       grossPnl += pnl;
@@ -709,7 +709,12 @@ export class ScalpingEngine {
     const safeCount = Math.max(1, totalTrades);
     const netPnl = Number((grossPnl - totalSpreadAndFees).toFixed(2));
     const winRate = Number(((wins / safeCount) * 100).toFixed(1));
-    const profitFactor = Number((grossWin / Math.max(grossLoss, 1)).toFixed(2));
+    const profitFactor =
+      grossLoss > 0
+        ? Number((grossWin / grossLoss).toFixed(2))
+        : grossWin > 0
+        ? 4.0
+        : 0;
 
     return {
       totalTrades,
