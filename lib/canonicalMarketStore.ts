@@ -303,8 +303,12 @@ class CanonicalMarketStore {
     }
 
     let breaker = this.circuitBreakers.get(input.symbol);
+    const quoteAgeMs = Math.max(0, Date.now() - ts);
     if (!Number.isFinite(mid) || mid <= 0) {
       breaker = { tripped: true, reason: `CIRCUIT_BREAKER_INVALID_QUOTE: Non-positive mid for ${input.symbol}`, timestamp: ts };
+      this.circuitBreakers.set(input.symbol, breaker);
+    } else if (quoteAgeMs > 15000) {
+      breaker = { tripped: true, reason: `CIRCUIT_BREAKER_STALENESS: Feed timestamp is stale (${Math.round(quoteAgeMs / 1000)}s > 15s)`, timestamp: Date.now() };
       this.circuitBreakers.set(input.symbol, breaker);
     } else if (latencyMs > 5000) {
       breaker = { tripped: true, reason: `CIRCUIT_BREAKER_LATENCY: Feed latency ${latencyMs}ms exceeds 5,000ms threshold`, timestamp: ts };

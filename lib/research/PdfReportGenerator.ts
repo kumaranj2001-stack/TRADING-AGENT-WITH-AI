@@ -454,8 +454,8 @@ export class PdfReportGenerator {
     <div>
       <div class="header-bar">
         <div>
-          <div class="brand-title">02 // FUNDAMENTAL ANALYSIS & VALUATION (25% WEIGHT)</div>
-          <div class="brand-subtitle">MULTIPLES • REVENUE/EARNINGS GROWTH • MARGINS • BALANCE SHEET • MOAT</div>
+          <div class="brand-title">02 // ${assetClass === 'EQUITY' || assetClass === 'INDIAN_MARKET' ? 'FUNDAMENTAL ANALYSIS &amp; VALUATION' : 'MACRO FUNDAMENTALS &amp; CROSS-ASSET DRIVERS'} (25% WEIGHT)</div>
+          <div class="brand-subtitle">${assetClass === 'EQUITY' || assetClass === 'INDIAN_MARKET' ? 'MULTIPLES • REVENUE/EARNINGS GROWTH • MARGINS • BALANCE SHEET • MOAT' : 'CENTRAL BANK POLICY • REAL YIELDS • SUPPLY/DEMAND • MACRO FLOWS'}</div>
         </div>
         <div class="page-number">PAGE 3 OF 6</div>
       </div>
@@ -464,23 +464,32 @@ export class PdfReportGenerator {
         <div class="card">
           <div class="card-title">Fundamental Sub-Scores (${fundamental.totalScore}/100)</div>
           <div style="space-y: 6px;">
-            <div>Valuation Multiples (${fundamental.subScores.valuation}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.valuation / 20) * 100}%;"></div></div></div>
-            <div>Growth YoY & CAGR (${fundamental.subScores.growth}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.growth / 20) * 100}%;"></div></div></div>
-            <div>Profitability Margins (${fundamental.subScores.profitability}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.profitability / 20) * 100}%;"></div></div></div>
-            <div>Financial Health & FCF (${fundamental.subScores.financialHealth}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.financialHealth / 20) * 100}%;"></div></div></div>
-            <div>Economic Moat Strength (${fundamental.subScores.moatStrength}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.moatStrength / 20) * 100}%;"></div></div></div>
+            <div>Valuation / Macro Regime (${fundamental.subScores.valuation}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.valuation / 20) * 100}%;"></div></div></div>
+            <div>Growth / Policy Momentum (${fundamental.subScores.growth}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.growth / 20) * 100}%;"></div></div></div>
+            <div>Margins / Carry Yield (${fundamental.subScores.profitability}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.profitability / 20) * 100}%;"></div></div></div>
+            <div>Balance Sheet / Liquidity (${fundamental.subScores.financialHealth}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.financialHealth / 20) * 100}%;"></div></div></div>
+            <div>Structural Edge / Moat (${fundamental.subScores.moatStrength}/20):<div class="bar-container"><div class="bar-fill" style="width: ${(fundamental.subScores.moatStrength / 20) * 100}%;"></div></div></div>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title">Key Valuation & Operational Ratios</div>
+          <div class="card-title">${assetClass === 'EQUITY' || assetClass === 'INDIAN_MARKET' ? 'Key Valuation &amp; Operational Ratios' : 'Macro Rate, Supply &amp; Cross-Asset Drivers'}</div>
           <table>
+            ${assetClass === 'EQUITY' || assetClass === 'INDIAN_MARKET' ? `
             <tr><td>Forward P/E Ratio:</td><td class="font-mono text-right">${fundamental.assetSpecificMetrics.forwardPE ?? 'N/A'}x</td></tr>
             <tr><td>PEG Ratio:</td><td class="font-mono text-right">${fundamental.assetSpecificMetrics.pegRatio ?? 'N/A'}x</td></tr>
             <tr><td>EV / EBITDA:</td><td class="font-mono text-right">${fundamental.assetSpecificMetrics.evToEbitda ?? 'N/A'}x</td></tr>
             <tr><td>Operating Margin:</td><td class="font-mono text-right text-emerald">${fundamental.assetSpecificMetrics.operatingMarginPercent ?? 'N/A'}%</td></tr>
             <tr><td>Return on Invested Capital (ROIC):</td><td class="font-mono text-right text-emerald">${fundamental.assetSpecificMetrics.roic ?? 'N/A'}%</td></tr>
             <tr><td>Debt-to-Equity Ratio:</td><td class="font-mono text-right">${fundamental.assetSpecificMetrics.debtToEquity ?? 'N/A'}</td></tr>
+            ` : `
+            <tr><td>Central Bank Benchmark Rate:</td><td class="font-mono text-right">${brief.macro.policyInterestRate}% (${brief.macro.centralBankStance})</td></tr>
+            <tr><td>10Y Real Yield Environment:</td><td class="font-mono text-right">${brief.macro.realYield10Y}%</td></tr>
+            <tr><td>DXY Macro Anchor:</td><td class="font-mono text-right">${brief.macro.dxyIndex}</td></tr>
+            <tr><td>Realized 30D Volatility:</td><td class="font-mono text-right">${brief.volatility.historicalVol30d}% (Beta ${brief.volatility.betaVsBenchmark})</td></tr>
+            <tr><td>Composite Regime Score:</td><td class="font-mono text-right text-emerald">${fundamental.totalScore}/100</td></tr>
+            <tr><td>Macro Sensitivity Tier:</td><td class="font-mono text-right">${fundamental.assetSpecificMetrics.moatRating}</td></tr>
+            `}
           </table>
         </div>
       </div>

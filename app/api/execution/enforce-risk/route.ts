@@ -3,6 +3,7 @@ import { unifiedLedgerService } from '@/lib/ledger/UnifiedLedgerService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { institutionalBrokerBridge } from '@/lib/execution/InstitutionalBrokerBridge';
 import { deterministicRiskFirewall } from '@/lib/governance/DeterministicRiskFirewall';
+import { hardwareKillSwitch } from '@/lib/governance/HardwareKillSwitch';
 import { PIP_VALUES } from '@/lib/marketData';
 import type { CurrencyPair, Position } from '@/lib/types';
 
@@ -56,9 +57,9 @@ export async function POST(req: Request) {
     }
 
     if (result.drawdownBreached) {
-      deterministicRiskFirewall.tripCircuitBreaker(
-        `Daily drawdown (${result.drawdownPercent.toFixed(2)}%) breached ${maxDailyDrawdownPercent}% hard ceiling.`
-      );
+      const breachMsg = `Daily drawdown (${result.drawdownPercent.toFixed(2)}%) breached ${maxDailyDrawdownPercent}% hard ceiling.`;
+      deterministicRiskFirewall.tripCircuitBreaker(breachMsg);
+      await hardwareKillSwitch.triggerKillSwitch('DRAWDOWN_CIRCUIT_BREAKER', breachMsg);
     }
     deterministicRiskFirewall.updateEquityTelemetry(result.updatedEquity, dailyStartingBalance);
 

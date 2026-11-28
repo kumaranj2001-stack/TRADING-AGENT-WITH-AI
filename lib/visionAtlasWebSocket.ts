@@ -162,7 +162,7 @@ export class VisionAtlasWebSocketClient {
       this.eventSource.onopen = () => {
         if (this.isDestroyed) return;
         this.reconnectAttempts = 0;
-        this.latencyMs = Math.floor(8 + Math.random() * 8); // 8ms - 16ms high-speed streaming
+        this.latencyMs = LiveMarketFeedManager.getWebSocketTelemetry().latencyMs || 10;
         this.currentProvider = 'OANDA_V20_STREAMING';
         this.updateStatus('LIVE_STREAMING');
       };

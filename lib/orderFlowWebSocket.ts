@@ -72,7 +72,7 @@ export class IsolatedOrderFlowWebSocketClient {
     setTimeout(() => {
       if (this.isDestroyed) return;
       this.reconnectAttempts = 0;
-      this.latencyMs = Math.floor(12 + Math.random() * 14); // 12ms - 26ms institutional latency
+      this.latencyMs = LiveMarketFeedManager.getWebSocketTelemetry().latencyMs || 14;
       this.updateStatus('LIVE', this.latencyMs);
       this.startStreaming();
       this.startHeartbeat();

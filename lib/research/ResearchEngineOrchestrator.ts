@@ -191,7 +191,7 @@ export class ResearchEngineOrchestrator {
     // -------------------------------------------------------------
     // PHASE 3: SYNTHESIS & REPORTING
     // -------------------------------------------------------------
-    const compositeScore = Math.min(100, Math.max(0, Math.round(
+    let compositeScore = Math.min(100, Math.max(0, Math.round(
       weightsBreakdown.reduce((sum, w) => sum + w.scoreWeighted, 0)
     )));
 
@@ -239,19 +239,38 @@ export class ResearchEngineOrchestrator {
     );
     if (canonSig && canonSig.symbol === resolvedSym) {
       if (canonSig.haltedByCircuitBreaker) {
+        compositeScore = Math.min(compositeScore, 20);
         grade = 'F';
         signal = 'AVOID';
         gradeDescription = `CIRCUIT BREAKER HALT: ${canonSig.invalidationReason || 'Feed staleness/drift detected.'}`;
       } else if (canonSig.direction === 'HOLD') {
+        compositeScore = Math.min(compositeScore, Math.round(canonSig.probability));
         grade = canonSig.grade === 'F' ? 'F' : canonSig.grade === 'D' ? 'D' : 'C';
         signal = 'NEUTRAL_CAUTION';
         gradeDescription = canonSig.invalidationReason || gradeDescription;
       } else {
+        compositeScore = Math.min(100, Math.max(0, Math.round(canonSig.probability)));
         grade = canonSig.grade === 'E' ? 'D' : (canonSig.grade as DefinitiveGrade);
         signal =
           canonSig.direction === 'BUY'
             ? (canonSig.probability >= 85 ? 'STRONG_BUY' : 'BUY')
             : (canonSig.probability >= 75 ? 'AVOID' : 'CAUTION');
+        if (techRes.status === 'SUCCESS' && techRes.tradePlan && canonSig.entry > 0) {
+          techRes.tradePlan.entryZone = {
+            ...techRes.tradePlan.entryZone,
+            min: canonSig.entry,
+            max: canonSig.entry,
+          };
+          techRes.tradePlan.stopLoss = {
+            ...techRes.tradePlan.stopLoss,
+            price: canonSig.stopLoss,
+          };
+          techRes.tradePlan.target1 = {
+            ...techRes.tradePlan.target1,
+            price: canonSig.takeProfit,
+            riskRewardRatio: canonSig.rrRatio,
+          };
+        }
       }
     }
 
@@ -302,7 +321,7 @@ export class ResearchEngineOrchestrator {
       { agent: 'Thesis', category: 'Timing', score: subVal(thesisOk, thesisRes.subScores?.timing), maxScore: 20, label: 'Execution Window Timing', interpretation: 'Optimal alignment with multi-timeframe cycles' },
       { agent: 'Thesis', category: 'Asymmetry', score: subVal(thesisOk, thesisRes.subScores?.asymmetry), maxScore: 20, label: 'Upside-to-Downside Asymmetry', interpretation: 'Skewed upside potential relative to defined risk' },
       { agent: 'Thesis', category: 'Edge', score: subVal(thesisOk, thesisRes.subScores?.edge), maxScore: 20, label: 'Proprietary Market Edge', interpretation: 'Synthesized confluence across all disciplines' },
-      { agent: 'Thesis', category: 'Conviction', score: subVal(thesisOk, thesisRes.subScores?.conviction), maxScore: 20, label: 'Overall Swarm Conviction', interpretation: 'Zero-veto consensus clearance' },
+      { agent: 'Thesis', category: 'Conviction', score: subVal(thesisOk, thesisRes.subScores?.conviction), maxScore: 20, label: 'Overall Swarm Conviction', interpretation: 'Deterministic risk firewall clearance' },
     ];
 
     const reportSnapshot: ResearchReportSnapshot = {

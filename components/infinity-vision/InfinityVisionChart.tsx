@@ -185,7 +185,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
         high,
         low,
         close,
-        volume: 1200 + Math.floor(Math.random() * 2000),
+        volume: Math.round(1400 + Math.abs(Math.sin(i * 1.3)) * 1800),
       });
       cur = close;
     }

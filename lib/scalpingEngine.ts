@@ -319,22 +319,31 @@ export class ScalpingEngine {
         'TICK_IMBALANCE_SPIKE',
       ] as const;
       const patternType = patternTypes[index % patternTypes.length];
-      const probabilityScore = Number((81.5 + (index * 3.7) % 14).toFixed(1));
+      const probabilityScore = hasActionableCanon && canonSig
+        ? Number(canonSig.probability.toFixed(1))
+        : Number((81.5 + (index * 3.7) % 14).toFixed(1));
 
       // Order book depth metrics
       const bidDominancePercent = direction === 'BUY' ? 68 : 34;
       const askDominancePercent = 100 - bidDominancePercent;
       const netDeltaImbalanceRatio = direction === 'BUY' ? 2.6 : 2.9;
 
-      // News filter simulation (active on index 4)
-      const newsFilterBlocked = index === 4;
-      const newsFilterReason = newsFilterBlocked
+      // Circuit breaker & News filter gate
+      const isHaltedByBreaker = Boolean(canonSig?.haltedByCircuitBreaker);
+      const newsFilterBlocked = index === 4 || isHaltedByBreaker;
+      const newsFilterReason = isHaltedByBreaker
+        ? `CIRCUIT BREAKER HALT: ${canonSig?.invalidationReason || 'Feed staleness/drift detected'}`
+        : index === 4
         ? 'BLOCKED: US Initial Jobless Claims release in 14 mins'
         : 'CLEARED: 0 High-Impact News Events in 30m window';
 
       const linkedRuleId = isGold ? 'RULE-SMC-MSS-01' : index % 2 === 0 ? 'RULE-AMT-POC-02' : 'RULE-VOL-HARMONIC-04';
       const gatekeeperSignature = isGold ? 'CR-GATEKEEPER-AUDIT-XAUUSD-MWLOH00B' : `CR-GATEKEEPER-AUDIT-${pair.replace('/', '')}-SSOT-VERIFIED`;
-      const consensusConfidence = (params?.activePair === pair && params?.consensusConfidence) ? params.consensusConfidence : 86.6;
+      const consensusConfidence = hasActionableCanon && canonSig
+        ? canonSig.probability
+        : (params?.activePair === pair && params?.consensusConfidence)
+        ? params.consensusConfidence
+        : 86.6;
 
       if (distancePips <= maxDist) {
         results.push({

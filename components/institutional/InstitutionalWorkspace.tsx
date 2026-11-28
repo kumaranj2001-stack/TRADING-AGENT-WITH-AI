@@ -243,7 +243,17 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
             <div className="flex items-center gap-2">
               <Cpu className="w-5 h-5 text-cyan-400 shrink-0" />
               <h2 className="text-sm sm:text-lg font-bold text-white tracking-wide break-words">
-                QRI INSTITUTIONAL EXECUTION, DERIVATIVES, ON-CHAIN & RISK SUITE
+                {({
+                  execution: '16 // FIX BRIDGE, L2 DOM, MT5 GA & SMART ROUTER',
+                  microstructure: '17 // FOOTPRINT, TPO PROFILE, BOOKMAP & ICEBERGS',
+                  macro: '18 // MACRO BONDS, SUPPLY CHAIN, STARMINE & RATIO DESK',
+                  screener: '19 // PINE SCRIPT V5, HOLLY AI, RVOL & SQUAWK DESK',
+                  options: '20 // OPTIONS VOL SURFACE, ZERO GAMMA & DARK POOL',
+                  crypto: '21 // CRYPTO ON-CHAIN, SMART MONEY & DUNE SQL',
+                  'alt-data': '22 // ALT DATA, SATELLITE PARKING & RAVENPACK NLP',
+                  quant: '23 // QUANT LAB, TICK BACKTEST & MT5 WEBHOOK BOTS',
+                  risk: '24 // MAE/MFE, TILT METER, DARWIN VAR & ZULUGUARD AUDIT',
+                } as Record<InstitutionalSuiteSection, string>)[section] || '16 // QRI INSTITUTIONAL SUITE'}
               </h2>
             </div>
             <p className="text-[11px] sm:text-xs font-mono text-slate-400 mt-0.5 break-words">

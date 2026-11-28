@@ -257,7 +257,7 @@ export const TechnicalScreenerDesk: React.FC<Props> = ({
         </div>
 
         <div className="xl:col-span-4 bg-terminal-950 border border-terminal-border rounded-xl p-4 space-y-2">
-          <h4 className="text-xs font-bold text-white uppercase font-mono">Intraday S&P 500 Sector Heatmap & Insider Form 4</h4>
+          <h4 className="text-xs font-bold text-white uppercase font-mono">Cross-Market Equity &amp; Macro Sector Heatmap</h4>
           <div className="grid grid-cols-2 gap-1.5">
             {screener.sp500SectorHeatmap.map((sec) => (
               <div

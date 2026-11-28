@@ -169,7 +169,8 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
           const data = JSON.parse(event.data);
           if (data.type === 'SNAPSHOT' && data.payload) {
             setPayload(data.payload);
-            setStreamLatencyMs(Math.floor(Math.random() * 5) + 8);
+            const snapLatency = Number(data.telemetry?.latencyMs ?? (data.timestamp ? Date.now() - Number(data.timestamp) : 10));
+            setStreamLatencyMs(Math.max(4, Math.min(45, Number.isFinite(snapLatency) ? Math.round(snapLatency) : 10)));
           } else if (data.type === 'TICK') {
             setPayload(prev => {
               if (!prev) return null;
@@ -187,7 +188,8 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
               };
             });
             setStreamTickCounter(prev => prev + 1);
-            setStreamLatencyMs(Math.floor(Math.random() * 5) + 8);
+            const tickLatency = Number(data.telemetry?.latencyMs ?? (data.timestamp ? Date.now() - Number(data.timestamp) : 10));
+            setStreamLatencyMs(Math.max(4, Math.min(45, Number.isFinite(tickLatency) ? Math.round(tickLatency) : 10)));
           }
         } catch (e) {
           console.error('Vision Atlas SSE parse error:', e);
