@@ -100,10 +100,13 @@ export const PortfolioPanel: React.FC<PortfolioPanelProps> = ({
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
             Active Market Positions ({portfolio.positions.length})
           </h4>
-          <div className="flex items-center gap-2 text-xs font-mono">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
             <span className="px-2.5 py-1 rounded bg-indigo-950/70 border border-indigo-500/40 text-indigo-300 flex items-center gap-1.5 shadow-sm">
               <Zap className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
               <span>SECOND-BY-SECOND DUAL MONITORING: ACTIVE</span>
+            </span>
+            <span className="px-2 py-1 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold">
+              EXIT SLA &le; 250ms FAST-PATH
             </span>
             {executionMode === 'FULL_AUTOPILOT' && (
               <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold">

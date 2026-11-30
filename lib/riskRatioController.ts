@@ -12,80 +12,80 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
   tiers: {
     'A+': {
       grade: 'A+',
-      name: 'Grade A+ (Institutional High-Conviction Core)',
+      name: 'Grade A+ (Executable High-Conviction Core)',
       minConfidence: 80,
-      defaultLots: 1.00,
-      minLots: 0.90,
-      maxLots: 1.50,
+      defaultLots: 0.05,
+      minLots: 0.04,
+      maxLots: 0.05,
       accountRiskPercent: 1.5,
-      targetRRRatio: 3.5,
-      executionPolicy: 'Unanimous/supermajority alignment (>=80% probability, <=10% friction, verified depth wall). Minimum 1:3.5 R:R.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'High conviction fractional allocation (0.04–0.05 lots): MTF aligned, Order Flow verified, >=80% net conviction.',
     },
     'A': {
       grade: 'A',
-      name: 'Grade A (Primary Institutional Setup)',
+      name: 'Grade A (Primary Institutional Fractional Setup)',
       minConfidence: 70,
-      defaultLots: 0.75,
-      minLots: 0.60,
-      maxLots: 0.85,
-      accountRiskPercent: 1.5,
-      targetRRRatio: 3.0,
-      executionPolicy: 'Supermajority alignment (70-79% probability, <15% friction, structural hold). Mandatory minimum 1:3 R:R.',
+      defaultLots: 0.04,
+      minLots: 0.03,
+      maxLots: 0.05,
+      accountRiskPercent: 1.2,
+      targetRRRatio: 2.5,
+      executionPolicy: 'Primary tiered allocation (0.03–0.05 lots): MTF aligned, Order Flow confirmed, 70–79% net conviction.',
     },
     'B': {
       grade: 'B',
-      name: 'Grade B (Standard Multi-Desk Confluence)',
+      name: 'Grade B (Executable Tiered Confluence)',
       minConfidence: 58,
-      defaultLots: 0.50,
-      minLots: 0.40,
-      maxLots: 0.55,
-      accountRiskPercent: 1.2,
-      targetRRRatio: 2.4,
-      executionPolicy: 'Balanced institutional volume (0.40 to 0.55 lots). Robust statistical probability with risk cap.',
+      defaultLots: 0.03,
+      minLots: 0.02,
+      maxLots: 0.04,
+      accountRiskPercent: 0.9,
+      targetRRRatio: 2.0,
+      executionPolicy: 'Tiered fractional volume (0.02–0.04 lots) absorbing bounded sub-module downgrades while preserving positive expectancy.',
     },
     'C': {
       grade: 'C',
-      name: 'Grade C (Controlled Regime Position)',
-      minConfidence: 46,
-      defaultLots: 0.30,
-      minLots: 0.25,
-      maxLots: 0.35,
-      accountRiskPercent: 1.0,
-      targetRRRatio: 2.0,
-      executionPolicy: 'Controlled risk tier (0.25 to 0.35 lots) for moderate directional bias under range conditions.',
+      name: 'Grade C (Controlled Fractional Position)',
+      minConfidence: 48,
+      defaultLots: 0.02,
+      minLots: 0.01,
+      maxLots: 0.03,
+      accountRiskPercent: 0.6,
+      targetRRRatio: 1.7,
+      executionPolicy: 'Controlled fractional sizing (0.01–0.03 lots) for aligned MTF + Order Flow setups clearing pre-trade guards.',
     },
     'D': {
       grade: 'D',
-      name: 'Grade D (Secondary Momentum Allocation)',
-      minConfidence: 34,
-      defaultLots: 0.18,
-      minLots: 0.15,
-      maxLots: 0.20,
-      accountRiskPercent: 0.8,
-      targetRRRatio: 1.8,
-      executionPolicy: 'Defensive allocation (0.15 to 0.20 lots). Dynamic trailing stop protection enforced.',
+      name: 'Grade D (Micro-Fractional Scout Allocation)',
+      minConfidence: 38,
+      defaultLots: 0.01,
+      minLots: 0.01,
+      maxLots: 0.02,
+      accountRiskPercent: 0.4,
+      targetRRRatio: 1.5,
+      executionPolicy: 'Micro-fractional scout sizing (0.01–0.02 lots) when MTF, Order Flow, Spread, and News gates clear cleanly.',
     },
     'E': {
       grade: 'E',
-      name: 'Grade E (Conservative Scout Allocation)',
-      minConfidence: 20,
-      defaultLots: 0.08,
-      minLots: 0.05,
-      maxLots: 0.10,
-      accountRiskPercent: 0.5,
-      targetRRRatio: 3.0,
-      executionPolicy: 'Conservative scout volume (0.05 to 0.10 lots). Strictly subject to deterministic confidence, R:R, and drawdown gates.',
+      name: 'Grade E (Minimal Fractional Probe)',
+      minConfidence: 28,
+      defaultLots: 0.01,
+      minLots: 0.01,
+      maxLots: 0.01,
+      accountRiskPercent: 0.25,
+      targetRRRatio: 1.5,
+      executionPolicy: 'Minimal 0.01 fractional probe when safety gates clear; downgraded by bounded penalty weight.',
     },
     'F': {
       grade: 'F',
-      name: 'Grade F (Blocked Tier — Hard-Veto Gated)',
+      name: 'Grade F (Blocked Safety Gate Tier)',
       minConfidence: 0,
-      defaultLots: 0.01,
-      minLots: 0.01,
-      maxLots: 0.04,
-      accountRiskPercent: 0.2,
-      targetRRRatio: 3.0,
-      executionPolicy: 'Sub-threshold setup blocked by deterministic risk firewall unless >=70% confidence and >=1:3 R:R are restored.',
+      defaultLots: 0.00,
+      minLots: 0.00,
+      maxLots: 0.00,
+      accountRiskPercent: 0.0,
+      targetRRRatio: 1.5,
+      executionPolicy: 'Execution halted (0.00 lots) by circuit breaker, spread slippage ceiling, news blackout, or drawdown guard.',
     },
   },
   lastUpdated: new Date().toISOString(),
@@ -196,15 +196,14 @@ export class RiskRatioController {
   ): ConfluenceGrade {
     const agreeDesks = options?.agreeDeskCount ?? 5;
     const friction = options?.dialecticalFriction ?? 8.0;
-    const rrr = options?.riskRewardRatio ?? 3.2;
+    const rrr = options?.riskRewardRatio ?? 2.2;
+    const effectiveConfidence = hasDivergence ? Math.max(0, confidence - 6) : confidence;
 
-    if (hasDivergence && confidence < 50) return 'E';
-
-    // Strict Grade A+ Setup Calibration
+    // Tiered Grade A+ Setup Calibration (bounded confluence scaling)
     if (
-      confidence >= 80 &&
+      effectiveConfidence >= 80 &&
       agreeDesks >= 4 &&
-      friction < 10.0 &&
+      friction < 12.0 &&
       (options?.liquidityWallVerified !== false) &&
       (options?.htfStructuralAlignment !== false) &&
       !options?.hasConflictingNews
@@ -212,21 +211,21 @@ export class RiskRatioController {
       return 'A+';
     }
 
-    // Strict Grade A Setup Calibration
+    // Tiered Grade A Setup Calibration
     if (
-      confidence >= 70 &&
-      agreeDesks >= 4 &&
-      friction < 15.0 &&
-      rrr >= 3.0 &&
+      effectiveConfidence >= 68 &&
+      agreeDesks >= 3 &&
+      friction < 18.0 &&
+      rrr >= 1.8 &&
       (options?.structuralFloorCeilingHeld !== false)
     ) {
       return 'A';
     }
 
-    if (confidence >= 58) return 'B';
-    if (confidence >= 46) return 'C';
-    if (confidence >= 34) return 'D';
-    if (confidence >= 20) return 'E';
+    if (effectiveConfidence >= 58) return 'B';
+    if (effectiveConfidence >= 48) return 'C';
+    if (effectiveConfidence >= 38) return 'D';
+    if (effectiveConfidence >= 28) return 'E';
     return 'F';
   }
 
@@ -240,8 +239,8 @@ export class RiskRatioController {
   }
 
   /**
-   * Calculates dynamic lot sizing driven strictly by the assigned confidence grade and volatility.
-   * Eliminates VETOED states by guaranteeing a minimum conservative volume (0.01 lots for Grade F).
+   * Calculates confidence-tiered fractional lot sizing scaled by volatility.
+   * Ensures pre-trade cleared setups scale from 0.01 to 0.05+ lots rather than pinning to 0.
    */
   public calculateDynamicLotSize(
     grade: ConfluenceGrade,
@@ -259,23 +258,27 @@ export class RiskRatioController {
   } {
     const tier = this.getTierParameters(grade);
 
-    if (isVetoTriggered) {
+    if (isVetoTriggered || tier.defaultLots <= 0 || grade === 'F') {
       return {
         lotSize: 0,
         riskPercent: 0,
         targetRR: tier.targetRRRatio,
         dollarRisk: 0,
-        policy: 'HARD RISK VETO ENFORCED — 0.00 LOTS BLOCKED',
+        policy: 'PRE-TRADE SAFETY HALT ENFORCED — 0.00 LOTS BLOCKED',
         isVetoOverridden: false,
       };
     }
 
-    // Dynamic sizing enforced strictly by tier, scaled by volatility multiplier
-    const clampedVol = Math.max(0.5, Math.min(1.5, volatilityMultiplier));
-    let lotSize = tier.defaultLots * clampedVol;
+    // Dynamic fractional sizing enforced by tier, scaled by volatility multiplier & account ratio
+    const clampedVol = Math.max(0.65, Math.min(1.25, volatilityMultiplier));
+    const balanceScale = Math.max(0.8, Math.min(1.5, accountBalance / 25000));
+    let lotSize = tier.defaultLots * clampedVol * (balanceScale >= 1 ? 1 + (balanceScale - 1) * 0.4 : balanceScale);
 
-    // Safety guardrails: clamp between minConservativeLots (0.01) and maxInstitutionalLots (5.0)
-    lotSize = Math.max(this.currentConfig.minConservativeLots, Math.min(this.currentConfig.maxInstitutionalLots, lotSize));
+    // Clamp cleanly between minConservativeLots (0.01) and tier.maxLots so fractional tiers don't pin to 0
+    lotSize = Math.max(
+      this.currentConfig.minConservativeLots,
+      Math.min(tier.maxLots, Math.min(this.currentConfig.maxInstitutionalLots, lotSize))
+    );
     lotSize = Number(lotSize.toFixed(2));
 
     // Hard Layer 5 per-trade equity risk ceiling of 1.5%

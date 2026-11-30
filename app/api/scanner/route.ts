@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SwarmCoordinator } from '@/lib/agents/SwarmCoordinator';
+import { executionPreTradeGuards } from '@/lib/governance/ExecutionPreTradeGuards';
 import { MarketSegment } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -17,6 +18,7 @@ export async function GET(req: NextRequest) {
 
     const coordinator = new SwarmCoordinator();
     const opportunities = coordinator.scanAllOpportunities(segment);
+    const guardsSummary = executionPreTradeGuards.evaluateAllGuards(opportunities[0]?.pair || 'XAU/USD');
 
     return NextResponse.json({
       success: true,
@@ -25,6 +27,7 @@ export async function GET(req: NextRequest) {
         segmentFilter: segment || 'ALL',
         totalPairsScanned: opportunities.length,
         opportunities,
+        guardsSummary,
       },
     });
   } catch (error: any) {

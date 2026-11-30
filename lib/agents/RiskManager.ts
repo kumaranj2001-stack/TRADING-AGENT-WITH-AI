@@ -16,13 +16,14 @@ import { JournalStorageManager } from '../journalStorage';
 import { riskRatioController } from '../riskRatioController';
 import { eventDrivenMacroTelemetryEngine, RiskGovernancePipedTelemetry } from '../eventDrivenMacroTelemetryEngine';
 import { OrderFlowEngine } from '../orderFlowEngine';
+import { executionPreTradeGuards } from '../governance/ExecutionPreTradeGuards';
 
 export interface RiskManagerConfig {
   accountBalance: number;
   maxRiskPerTradePercent: number; // e.g. 1.0 or 1.5%
   maxDailyDrawdownPercent: number; // e.g. 4.0%
   currentDailyDrawdownPercent: number;
-  minRiskRewardRatio: number; // e.g. 1.8
+  minRiskRewardRatio: number; // e.g. 1.5
   maxLeverage: number; // e.g. 30
 }
 
@@ -31,7 +32,7 @@ export const DEFAULT_RISK_CONFIG: RiskManagerConfig = {
   maxRiskPerTradePercent: 1.5,
   maxDailyDrawdownPercent: 3.0,
   currentDailyDrawdownPercent: 0.8,
-  minRiskRewardRatio: 3.0,
+  minRiskRewardRatio: 1.5,
   maxLeverage: 30,
 };
 
@@ -162,10 +163,23 @@ export class RiskManagerAgent extends BaseAgent {
       );
     }
 
-    // 3. Liquidity & Trading Session Verification
+    // 3. Real-Time Dynamic Spread, News Blackout & Trading Session Verification
+    const preTradeGuards = executionPreTradeGuards.evaluateAllGuards(pair);
+    if (!preTradeGuards.spreadGuard.executionAllowed) {
+      vetoReasons.push(preTradeGuards.spreadGuard.reason);
+    } else if (preTradeGuards.spreadGuard.status === 'ELEVATED') {
+      adjustmentsMade.push(
+        `Dynamic Spread Watch: ${preTradeGuards.spreadGuard.reason} Applied defensive fractional sizing.`
+      );
+    }
+
+    if (preTradeGuards.newsGuard.paused) {
+      vetoReasons.push(preTradeGuards.newsGuard.reason);
+    }
+
     if (forex.activeTradingSession.liquidityRating === 'THIN') {
-      vetoReasons.push(
-        `Session liquidity is THIN during ${forex.activeTradingSession.session}. Elevated spread widening and slippage risk preclude safe market execution.`
+      adjustmentsMade.push(
+        `Session liquidity is THIN during ${forex.activeTradingSession.session}. Applied bounded fractional tier dampening instead of hard veto.`
       );
     }
 
@@ -336,11 +350,11 @@ export class RiskManagerAgent extends BaseAgent {
       calculatedTakeProfit2 = Number((currentPrice + targetDistance * 1.4).toFixed(decimals));
     }
 
-    // Conditional Execution: Strict Verification of Confidence Threshold (70%)
-    const VERIFIED_CONFIDENCE_THRESHOLD = 70;
+    // Tiered Conviction Gate: block sub-42% noise setups, while 42%-69% route into fractional tiered sizing
+    const VERIFIED_CONFIDENCE_THRESHOLD = 42;
     if (overallConfidenceScore < VERIFIED_CONFIDENCE_THRESHOLD && proposedAction !== 'NO_TRADE') {
       vetoReasons.push(
-        `Confidence threshold verification failed: Swarm consensus confidence (${overallConfidenceScore}%) falls below verified institutional threshold (${VERIFIED_CONFIDENCE_THRESHOLD}%). Trade execution blocked by Risk Governance.`
+        `Confidence threshold verification failed: Swarm consensus confidence (${overallConfidenceScore}%) falls below minimum tiered floor (${VERIFIED_CONFIDENCE_THRESHOLD}%). Trade execution blocked by Risk Governance.`
       );
     }
 
@@ -365,8 +379,7 @@ export class RiskManagerAgent extends BaseAgent {
       );
     }
 
-    // 5. Dynamic Tiered Sizing & Zero-Veto Decoupling
-    // Derive assigned confidence grade from 5-desk signals
+    // 5. Dynamic Tiered Sizing (Fractional 0.01 - 0.05+ Lots Scaled to Confidence Tiers)
     const overallConfidence = Math.round(
       (technical.confidenceScore * 0.28) +
       (fundamental.confidenceScore * 0.28) +
@@ -375,12 +388,11 @@ export class RiskManagerAgent extends BaseAgent {
     );
 
     const isVetoTriggered = vetoReasons.length > 0;
-    let assignedGrade = riskRatioController.deriveGradeFromConfidence(overallConfidence, isVetoTriggered);
+    let assignedGrade = riskRatioController.deriveGradeFromConfidence(overallConfidence, isVetoTriggered, {
+      riskRewardRatio,
+    });
     const stopDistancePips = stopDistance / pipMultiplier;
 
-    // 🎯 REBALANCE PRIORITY MATRIX: PRIORITIZE STATISTICAL WIN PROBABILITY OVER HIGH R:R
-    // A narrower profit target or conservative risk profile (1.5:1 to 2.4:1 RR) anchored at POC / liquidity
-    // achieves significantly higher Monte Carlo win probability (>70%).
     const isConservativeRR = riskRewardRatio <= 2.4;
     const baseWinProbability = symbolHistory && symbolHistory.trades >= 2 ? symbolHistory.winRate : 65.0;
     const techBoost = technical.confidenceScore >= 70 ? 7.0 : technical.confidenceScore >= 50 ? 3.0 : -4.0;
@@ -393,8 +405,6 @@ export class RiskManagerAgent extends BaseAgent {
       Math.max(48.0, Number((baseWinProbability * 0.35 + techBoost + fundBoost + newsBoost + rrBoost + 30).toFixed(1)))
     );
 
-    // Probability-First Elevation Rule:
-    // If Monte Carlo win probability exceeds 70%, elevate grade classification to Grade A or B
     if (calculatedWinProb >= 70.0 && !isVetoTriggered) {
       if (assignedGrade === 'C' || assignedGrade === 'D' || assignedGrade === 'E' || assignedGrade === 'F') {
         const boostedGrade: ConfluenceGrade = calculatedWinProb >= 76.0 ? 'A' : 'B';
@@ -405,16 +415,18 @@ export class RiskManagerAgent extends BaseAgent {
       }
     }
 
-    // Volatility scaling: higher bandwidth / ATR scales lot size defensively, lower bandwidth normalizes sizing
+    // Volatility & spread defensive scaling (bounded, never forces 0.00 when pre-trade gates pass)
     const bandwidth = technical.indicators?.bollingerBands?.bandwidth || 0.02;
-    const volatilityMultiplier = bandwidth > 0.035 ? 0.75 : bandwidth > 0.025 ? 0.90 : 1.0;
+    let volatilityMultiplier = bandwidth > 0.035 ? 0.75 : bandwidth > 0.025 ? 0.90 : 1.0;
+    if (preTradeGuards.spreadGuard.status === 'ELEVATED') {
+      volatilityMultiplier = Math.max(0.65, Number((volatilityMultiplier * 0.85).toFixed(2)));
+    }
     if (volatilityMultiplier < 1.0) {
       adjustmentsMade.push(
-        `Volatility Scaling: Elevated ATR/Bandwidth (${(bandwidth * 100).toFixed(2)}%) detected. Applied ${(1 - volatilityMultiplier) * 100}% volatility reduction to lot sizing.`
+        `Volatility Scaling: Elevated ATR/Bandwidth or spread detected. Applied ${Math.round((1 - volatilityMultiplier) * 100)}% defensive lot scaling.`
       );
     }
 
-    // Enforce dynamic lot sizing driven strictly by the assigned confidence grade & volatility
     const dynamicSizing = riskRatioController.calculateDynamicLotSize(
       assignedGrade,
       this.config.accountBalance,
@@ -424,10 +436,11 @@ export class RiskManagerAgent extends BaseAgent {
     );
 
     let lotSize = dynamicSizing.lotSize;
-    if (isVetoTriggered) {
+    if (isVetoTriggered || assignedGrade === 'F') {
       lotSize = 0;
-    } else if (assignedGrade === 'E' || assignedGrade === 'F') {
-      lotSize = 0;
+    } else if (lotSize <= 0) {
+      // Guarantee non-zero fractional minimum (0.01) whenever pre-trade safety gates pass
+      lotSize = 0.01;
     }
     const riskPercent = isVetoTriggered
       ? 0

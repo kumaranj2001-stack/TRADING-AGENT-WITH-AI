@@ -50,6 +50,7 @@ import {
   validateDirectionalInvariants,
 } from '../canonicalMarketStore';
 import { liveMarketAnchorConstraintEngine } from '../liveMarketAnchorConstraintEngine';
+import { executionPreTradeGuards } from '../governance/ExecutionPreTradeGuards';
 
 export class SwarmCoordinator {
   private technicalAnalyst: TechnicalAnalystAgent;
@@ -347,45 +348,79 @@ export class SwarmCoordinator {
                       (orderFlowIsSell ? orderFlow.confidenceScore : 0) * 0.8 +
                       (candleIsSell && !candlestick.rejectionStatus.isRejectedNoise ? candlestick.confidenceScore : 0) * 0.9;
 
-    // Detect Momentum-Fundamental Divergence
-    const hasMomentumFundamentalDivergence = 
-      (techIsBuy && fundIsSell && !techIsSell) || 
+    // =========================================================================
+    // ⚖️ TIERED WEIGHTING MODEL & BOUNDED PENALTIES (Replaces Binary Veto Cascade)
+    // Sub-module downgrades apply bounded score penalties rather than forcing perpetual HOLD.
+    // =========================================================================
+    const hasMomentumFundamentalDivergence =
+      (techIsBuy && fundIsSell && !techIsSell) ||
       (techIsSell && fundIsBuy && !techIsBuy) ||
-      (exhaustiveCorpus.debateFrictionIndex > 35.0);
+      exhaustiveCorpus.debateFrictionIndex > 35.0;
 
+    const appliedPenalties: Array<{ module: string; penalty: number; reason: string }> = [];
     let consensusDirection: 'BUY' | 'SELL' | 'HOLD' = 'HOLD';
-    let overallConfidence = 50;
+    let rawWeightedScore = 55;
 
-    if (hasMomentumFundamentalDivergence) {
-      // Divergence detected: Technical momentum contradicts fundamental sentiment.
-      // Suppress directional aggressive execution to prevent false breakout traps!
-      consensusDirection = 'HOLD';
-      overallConfidence = 42;
-    } else if (buyScore > sellScore && buyScore > 120 && techIsBuy && fundIsBuy) {
-      // Both Technical Momentum AND Fundamental Sentiment confirm BUY
+    const scoreSpread = Math.abs(buyScore - sellScore);
+    if (buyScore > sellScore && (scoreSpread >= 12 || buyScore >= 95)) {
       consensusDirection = 'BUY';
-      overallConfidence = Math.min(98, Math.round(buyScore / 3.6) + 4);
-    } else if (sellScore > buyScore && sellScore > 120 && techIsSell && fundIsSell) {
-      // Both Technical Momentum AND Fundamental Sentiment confirm SELL
+      rawWeightedScore = Math.min(96, Math.max(54, Math.round(buyScore / 3.45) + (techIsBuy && fundIsBuy ? 6 : 2)));
+    } else if (sellScore > buyScore && (scoreSpread >= 12 || sellScore >= 95)) {
       consensusDirection = 'SELL';
-      overallConfidence = Math.min(98, Math.round(sellScore / 3.6) + 4);
-    } else if (buyScore > sellScore && buyScore > 135) {
+      rawWeightedScore = Math.min(96, Math.max(54, Math.round(sellScore / 3.45) + (techIsSell && fundIsSell ? 6 : 2)));
+    } else if (buyScore >= sellScore && buyScore >= 75) {
       consensusDirection = 'BUY';
-      overallConfidence = Math.min(92, Math.round(buyScore / 4));
-    } else if (sellScore > buyScore && sellScore > 135) {
+      rawWeightedScore = Math.min(72, Math.max(50, Math.round(buyScore / 3.8) + 4));
+    } else if (sellScore > buyScore && sellScore >= 75) {
       consensusDirection = 'SELL';
-      overallConfidence = Math.min(92, Math.round(sellScore / 4));
+      rawWeightedScore = Math.min(72, Math.max(50, Math.round(sellScore / 3.8) + 4));
     } else {
       consensusDirection = 'HOLD';
-      overallConfidence = 45;
+      rawWeightedScore = 44;
     }
 
-    // Synchronize overall confidence with exhaustive 1,050+ strategy corpus
+    if ((techIsBuy && fundIsSell && !techIsSell) || (techIsSell && fundIsBuy && !techIsBuy)) {
+      appliedPenalties.push({
+        module: 'Momentum-Macro Divergence',
+        penalty: 6,
+        reason: 'Technical momentum opposes macro fundamental cycle (bounded -6% downgrade).',
+      });
+    }
+    if (exhaustiveCorpus.debateFrictionIndex > 35.0) {
+      appliedPenalties.push({
+        module: 'Dialectical Friction',
+        penalty: 5,
+        reason: `Cross-desk debate friction ${exhaustiveCorpus.debateFrictionIndex.toFixed(1)}% (>35%, bounded -5% downgrade).`,
+      });
+    }
+    if (candlestick.rejectionStatus.isRejectedNoise) {
+      appliedPenalties.push({
+        module: 'Candlestick Noise Filter',
+        penalty: 4,
+        reason: `Low volume/wick quality (${candlestick.volumeConfirmation.volumeMultiplier}x, bounded -4% downgrade).`,
+      });
+    }
+
+    // Evaluate real-time Spread, Pre-News Blackout & Exit Latency SLA Guards
+    const preTradeGuards = executionPreTradeGuards.evaluateAllGuards(pair);
+    if (preTradeGuards.spreadGuard.status === 'ELEVATED') {
+      appliedPenalties.push({
+        module: 'Dynamic Spread Watch',
+        penalty: 3,
+        reason: preTradeGuards.spreadGuard.reason,
+      });
+    }
+
+    let boundedPenaltyPoints = Math.min(18, appliedPenalties.reduce((sum, item) => sum + item.penalty, 0));
+    let overallConfidence = Math.max(30, Math.min(96, rawWeightedScore - boundedPenaltyPoints));
+
+    // Synchronize smoothly with exhaustive strategy corpus without hard overriding into deadlock
     if (exhaustiveCorpus.metaConsensusDirection !== 'HOLD') {
-      overallConfidence = Math.min(98, Math.round(overallConfidence * 0.45 + exhaustiveCorpus.metaConsensusScore * 0.55));
+      const blended = Math.round(overallConfidence * 0.55 + exhaustiveCorpus.metaConsensusScore * 0.45);
+      overallConfidence = Math.max(32, Math.min(96, blended));
     }
 
-    // 5. Risk Manager Evaluation & Final Sizing — Strictly Driven by Consensus Direction
+    // 5. Risk Manager Evaluation & Final Sizing — Driven by Tiered Consensus Direction
     const risk = this.riskManager.evaluateTrade(
       pair, 
       currentPrice, 
@@ -396,17 +431,19 @@ export class SwarmCoordinator {
       consensusDirection
     );
 
-    // Prioritize institutional Grade A+ and Grade A setups from exhaustive strategy corpus
     const institutionalGrading = exhaustiveCorpus.institutionalGrading;
     let confluenceGrade: ConfluenceGrade;
-    if (institutionalGrading) {
+    if (institutionalGrading && !hasMomentumFundamentalDivergence) {
       confluenceGrade = institutionalGrading.grade;
-      overallConfidence = institutionalGrading.metaConsensusProbability;
+      overallConfidence = Math.max(overallConfidence, Math.min(96, institutionalGrading.metaConsensusProbability - boundedPenaltyPoints));
     } else {
-      const isVetoOrCaution = risk.verdict === 'DYNAMIC_TIER_APPROVED';
       confluenceGrade = riskRatioController.deriveGradeFromConfidence(
         overallConfidence,
-        hasMomentumFundamentalDivergence || isVetoOrCaution
+        hasMomentumFundamentalDivergence,
+        {
+          dialecticalFriction: exhaustiveCorpus.debateFrictionIndex,
+          riskRewardRatio: risk.parameters?.riskRewardRatio ?? 2.0,
+        }
       );
     }
     const tierParams = riskRatioController.getTierParameters(confluenceGrade);
@@ -442,7 +479,6 @@ export class SwarmCoordinator {
 
     let activeDirection: 'BUY' | 'SELL' | 'HOLD' = consensusDirection;
     if (consensusDirection !== 'HOLD') {
-      // Enforce strict directional consistency: never allow overwhelming cross-desk sell to emit BUY or vice-versa
       const strongBearishPatternVsBuy =
         consensusDirection === 'BUY' &&
         !candlestick.rejectionStatus.isRejectedNoise &&
@@ -455,8 +491,14 @@ export class SwarmCoordinator {
         technical.bias.includes('BUY');
 
       if (strongBearishPatternVsBuy || strongBullishPatternVsSell) {
-        activeDirection = 'HOLD';
-        overallConfidence = Math.min(overallConfidence, 52);
+        // Apply bounded penalty for pattern vs consensus dissent instead of automatic perpetual HOLD
+        appliedPenalties.push({
+          module: 'Candle vs Momentum Conflict',
+          penalty: 6,
+          reason: `Candlestick pattern (${candlestick.detectedPattern}) opposes initial direction; downgraded conviction.`,
+        });
+        boundedPenaltyPoints = Math.min(18, appliedPenalties.reduce((sum, item) => sum + item.penalty, 0));
+        overallConfidence = Math.max(30, rawWeightedScore - boundedPenaltyPoints);
       } else {
         const isOverwhelminglySell =
           (fundamental.bias.includes('SELL') && (news.bias.includes('SELL') || technical.bias.includes('SELL') || orderFlow.bias.includes('SELL'))) ||
@@ -465,10 +507,15 @@ export class SwarmCoordinator {
           (fundamental.bias.includes('BUY') && (news.bias.includes('BUY') || technical.bias.includes('BUY') || orderFlow.bias.includes('BUY'))) ||
           (technical.bias === 'STRONG_BUY' && candlestick.bias.includes('BUY'));
 
-        if (activeDirection === 'BUY' && isOverwhelminglySell && !isOverwhelminglyBuy) {
-          activeDirection = 'HOLD';
-        } else if (activeDirection === 'SELL' && isOverwhelminglyBuy && !isOverwhelminglySell) {
-          activeDirection = 'HOLD';
+        if ((activeDirection === 'BUY' && isOverwhelminglySell && !isOverwhelminglyBuy) ||
+            (activeDirection === 'SELL' && isOverwhelminglyBuy && !isOverwhelminglySell)) {
+          appliedPenalties.push({
+            module: 'Macro-Sentiment Divergence',
+            penalty: 5,
+            reason: 'Cross-desk macro stream leans counter-trend; applied bounded conviction haircut.',
+          });
+          boundedPenaltyPoints = Math.min(18, appliedPenalties.reduce((sum, item) => sum + item.penalty, 0));
+          overallConfidence = Math.max(30, rawWeightedScore - boundedPenaltyPoints);
         }
       }
     }
@@ -521,73 +568,93 @@ export class SwarmCoordinator {
     if (buySideChannelWeight < 12) { buySideChannelWeight = 12.0; sellSideChannelWeight = 88.0; }
     if (buySideChannelWeight > 88) { buySideChannelWeight = 88.0; sellSideChannelWeight = 12.0; }
 
-    // Fail-safe pauses against stale data or circuit breaker: if stream latency exceeds threshold (>1500ms) or breaker tripped
+    // Fail-safe pauses against stale data, circuit breaker, spread slippage or pre-news blackout
     const breakerState = canonicalMarketStore.getCircuitBreakerState(pair);
-    const failSafePauseActive = streamLatencyMs > 1500 || breakerState.tripped;
+    const failSafePauseActive = streamLatencyMs > 1500 || breakerState.tripped || !preTradeGuards.executionAllowed;
 
-    // Strict Multi-Agent Directional Gate BEFORE Signal Emission:
-    // 1. Block on circuit breaker
-    // 2. Never emit BUY when MTF 1m-1h is unanimously BEARISH, bearish candlestick pattern dominates, or Sell Channel > 55%
-    // 3. Symmetrically block SELL when MTF 1m-1h is unanimously BULLISH, bullish candlestick pattern dominates, or Buy Channel > 55%
+    // Mandate Multi-Timeframe Momentum Alignment & Institutional Order Flow Confirmation
+    // prior to validating any directional signal.
     const mtfCheck = macroTelemetryBridge.evaluateMultiTimeframeMomentum(pair, marketCandles);
-    const mtfUnanimousBearish =
-      mtfCheck.m1 === 'BEARISH' &&
-      mtfCheck.m5 === 'BEARISH' &&
-      mtfCheck.m15 === 'BEARISH' &&
-      mtfCheck.h1 === 'BEARISH';
-    const mtfUnanimousBullish =
-      mtfCheck.m1 === 'BULLISH' &&
-      mtfCheck.m5 === 'BULLISH' &&
-      mtfCheck.m15 === 'BULLISH' &&
-      mtfCheck.h1 === 'BULLISH';
+    const mtfFrames = [
+      { label: '1m', dir: mtfCheck.m1 },
+      { label: '5m', dir: mtfCheck.m5 },
+      { label: '15m', dir: mtfCheck.m15 },
+      { label: '1h', dir: mtfCheck.h1 },
+    ];
+    const expectedMtf = activeDirection === 'SELL' ? 'BEARISH' : 'BULLISH';
+    const mtfAlignedFrames =
+      activeDirection === 'HOLD'
+        ? []
+        : mtfFrames.filter((f) => f.dir === expectedMtf).map((f) => f.label);
+    const opposingMtfCount =
+      activeDirection === 'HOLD'
+        ? 0
+        : mtfFrames.filter((f) => f.dir !== expectedMtf && f.dir !== 'NEUTRAL').length;
+    const mtfAligned =
+      activeDirection !== 'HOLD' &&
+      (mtfAlignedFrames.length >= 2 || (mtfCheck.h1 === expectedMtf && mtfCheck.m15 === expectedMtf)) &&
+      opposingMtfCount <= 2;
 
-    const bearishCandlePattern =
-      !candlestick.rejectionStatus.isRejectedNoise &&
-      (/SHOOTING_STAR|BEARISH_ENGULFING|EVENING_STAR|HANGING_MAN|GRAVESTONE/i.test(candlestick.detectedPattern) ||
-        candlestick.bias.includes('SELL'));
-    const bullishCandlePattern =
-      !candlestick.rejectionStatus.isRejectedNoise &&
-      (/HAMMER|BULLISH_ENGULFING|MORNING_STAR|DRAGONFLY/i.test(candlestick.detectedPattern) ||
-        candlestick.bias.includes('BUY'));
+    const hasSweep = Boolean(orderFlow.trappedParticipants?.detected);
+    const hasCvdSignal =
+      orderFlow.cvdMetrics.divergenceType !== 'NONE' ||
+      (activeDirection === 'BUY' && orderFlow.cvdMetrics.trend === 'ACCUMULATING') ||
+      (activeDirection === 'SELL' && orderFlow.cvdMetrics.trend === 'DISTRIBUTING');
+    const hasImbalance = (orderFlow.diagonalImbalances?.ratio ?? 0) >= 1.8;
+    const hasWallSupport =
+      (activeDirection === 'BUY' && orderFlow.restingLiquidityWalls.wallDominance === 'BID_DOMINANT') ||
+      (activeDirection === 'SELL' && orderFlow.restingLiquidityWalls.wallDominance === 'ASK_DOMINANT');
 
-    let gateInvalidationReason: string | undefined = breakerState.tripped ? breakerState.reason : undefined;
+    const orderFlowConfirmed =
+      activeDirection !== 'HOLD' && (hasSweep || hasCvdSignal || hasImbalance || hasWallSupport);
+
+    const orderFlowConfirmationParts: string[] = [];
+    if (hasSweep) orderFlowConfirmationParts.push(`Liquidity Sweep (${orderFlow.trappedParticipants.trappedSide})`);
+    if (orderFlow.cvdMetrics.divergenceType !== 'NONE') orderFlowConfirmationParts.push(`CVD ${orderFlow.cvdMetrics.divergenceType}`);
+    else if (hasCvdSignal) orderFlowConfirmationParts.push(`CVD ${orderFlow.cvdMetrics.trend}`);
+    if (hasImbalance) orderFlowConfirmationParts.push(`${orderFlow.diagonalImbalances.ratio}:1 Imbalance`);
+    if (hasWallSupport) orderFlowConfirmationParts.push(`${orderFlow.restingLiquidityWalls.wallDominance}`);
+    const orderFlowConfirmationNote =
+      orderFlowConfirmationParts.length > 0
+        ? orderFlowConfirmationParts.join(' • ')
+        : 'Awaiting institutional sweep, CVD divergence, or diagonal imbalance.';
+
+    let gateInvalidationReason: string | undefined = breakerState.tripped
+      ? breakerState.reason
+      : preTradeGuards.haltReasons[0];
 
     if (breakerState.tripped || streamLatencyMs > 1500) {
       activeDirection = 'HOLD';
       overallConfidence = Math.min(overallConfidence, 40);
       gateInvalidationReason =
         gateInvalidationReason || `CIRCUIT_BREAKER_LATENCY: Stream latency ${streamLatencyMs}ms > 1500ms`;
-    } else if (
-      activeDirection === 'BUY' &&
-      (mtfUnanimousBearish || bearishCandlePattern || sellSideChannelWeight > 55.0)
-    ) {
-      if (techIsSell && fundIsSell && candlestick.bias.includes('SELL')) {
-        activeDirection = 'SELL';
-        gateInvalidationReason = undefined;
-      } else {
-        activeDirection = 'HOLD';
-        overallConfidence = Math.min(overallConfidence, 54);
-        gateInvalidationReason = `DIRECTIONAL_VETO_BUY: Blocked by ${mtfUnanimousBearish ? 'unanimous 1m-1h BEARISH MTF' : bearishCandlePattern ? `bearish pattern (${candlestick.detectedPattern})` : `Sell Channel dominance (${sellSideChannelWeight}%)`}`;
+    } else if (!preTradeGuards.executionAllowed) {
+      activeDirection = 'HOLD';
+      gateInvalidationReason = preTradeGuards.haltReasons[0] || 'EXECUTION_GUARD_PAUSED';
+    } else if (activeDirection !== 'HOLD' && (!mtfAligned || !orderFlowConfirmed)) {
+      const reasons: string[] = [];
+      if (!mtfAligned) {
+        reasons.push(`MTF momentum alignment < 2 frames (${mtfAlignedFrames.join(',') || 'NONE'})`);
       }
-    } else if (
-      activeDirection === 'SELL' &&
-      (mtfUnanimousBullish || bullishCandlePattern || buySideChannelWeight > 55.0)
-    ) {
-      if (techIsBuy && fundIsBuy && candlestick.bias.includes('BUY')) {
-        activeDirection = 'BUY';
-        gateInvalidationReason = undefined;
-      } else {
-        activeDirection = 'HOLD';
-        overallConfidence = Math.min(overallConfidence, 54);
-        gateInvalidationReason = `DIRECTIONAL_VETO_SELL: Blocked by ${mtfUnanimousBullish ? 'unanimous 1m-1h BULLISH MTF' : bullishCandlePattern ? `bullish pattern (${candlestick.detectedPattern})` : `Buy Channel dominance (${buySideChannelWeight}%)`}`;
+      if (!orderFlowConfirmed) {
+        reasons.push('Institutional Order Flow confirmation (sweep / CVD / imbalance) absent');
       }
+      gateInvalidationReason = `CONFIRMATION_REQUIRED: ${reasons.join(' & ')}`;
     }
 
-    const dynamicPositionLots = activeDirection === 'HOLD'
-      ? 0
-      : risk.parameters.positionSizeLots > 0
-      ? risk.parameters.positionSizeLots
-      : tierParams.defaultLots;
+    const tieredSizing = riskRatioController.calculateDynamicLotSize(
+      confluenceGrade,
+      25000,
+      30,
+      false,
+      1.0
+    );
+    const dynamicPositionLots =
+      activeDirection === 'HOLD' || !mtfAligned || !orderFlowConfirmed || failSafePauseActive
+        ? 0
+        : risk.parameters.positionSizeLots > 0
+        ? risk.parameters.positionSizeLots
+        : tieredSizing.lotSize;
 
     const unifiedDecision: UnifiedDecision = {
       direction: activeDirection,
@@ -778,8 +845,8 @@ export class SwarmCoordinator {
       currentPrice,
       direction: calcDirection,
       maxDrawdownLimitPercent: 3.0,
-      minAllowedRiskReward: 3.0,
-      minAllowedWinProbability: 70,
+      minAllowedRiskReward: 1.5,
+      minAllowedWinProbability: 48,
     });
 
     // 🌐 Real-Time Telemetry Bridge & Strict Trend Gate Verification:
@@ -845,7 +912,6 @@ export class SwarmCoordinator {
     const riskWorkflowCompleted = !!(
       risk &&
       risk.parameters &&
-      risk.parameters.positionSizeLots > 0 &&
       risk.parameters.stopLoss > 0 &&
       risk.parameters.takeProfit1 > 0 &&
       risk.verdict !== 'VETOED'
@@ -853,11 +919,12 @@ export class SwarmCoordinator {
 
     const hardGateBlocked =
       failSafePauseActive ||
+      !preTradeGuards.executionAllowed ||
       activeDirection === 'HOLD' ||
-      overallConfidence < 70 ||
-      finalRiskReward < 3.0 ||
-      (exhaustiveCorpus.institutionalGrading?.dialecticalFriction ?? 0) > 15 ||
-      (exhaustiveCorpus.institutionalGrading?.agreeDeskCount ?? 0) < 5 ||
+      !mtfAligned ||
+      !orderFlowConfirmed ||
+      overallConfidence < 48 ||
+      finalRiskReward < 1.5 ||
       risk.verdict === 'VETOED' ||
       !riskWorkflowCompleted ||
       !riskGovernanceGatekeeper.passed ||
@@ -876,11 +943,23 @@ export class SwarmCoordinator {
     if (hardGateBlocked) {
       finalLots = 0;
       unifiedDecision.direction = 'HOLD';
-      unifiedDecision.recommendedAction = `VETOED / NO TRADE on ${pair} @ ${currentPrice} (Risk/Confidence Gate Enforced)`;
-    } else if (chiefReviewerAudit.contradictionResolution.resolutionAction === 'REDUCE_SIZE_50_PERCENT') {
-      finalLots = Math.max(0.01, Number((finalLots * 0.50).toFixed(2)));
-    } else if (preExecutionFilter.action === 'ADJUST_SIZING') {
-      finalLots = preExecutionFilter.adjustedLots || 0.01;
+      unifiedDecision.recommendedAction = `${
+        !preTradeGuards.executionAllowed ? 'GUARD PAUSED' : 'MONITORING PULLBACK'
+      } on ${pair} @ ${currentPrice} (${
+        preTradeGuards.haltReasons[0] || gateInvalidationReason || 'Pre-trade confirmation pending'
+      })`;
+    } else {
+      // Ensure confidence-scaled fractional lots (0.01 - 0.05+) are preserved when pre-trade gates pass
+      const baseTierLots = riskRatioController.calculateDynamicLotSize(confluenceGrade, 25000, 30, false, 1.0).lotSize;
+      if (finalLots <= 0) {
+        finalLots = baseTierLots;
+      }
+      if (chiefReviewerAudit.contradictionResolution.resolutionAction === 'REDUCE_SIZE_50_PERCENT') {
+        finalLots = Math.max(0.01, Number((finalLots * 0.5).toFixed(2)));
+      } else if (preExecutionFilter.action === 'ADJUST_SIZING') {
+        finalLots = Math.max(0.01, preExecutionFilter.adjustedLots || 0.01);
+      }
+      finalLots = Math.max(0.01, Number(finalLots.toFixed(2)));
     }
 
     // ⚡ Execute Strict Seven-Stage Deterministic Sequential Pipeline
@@ -1016,6 +1095,23 @@ export class SwarmCoordinator {
       unifiedProfitableSetup: alignedUnifiedSetup,
       preTradeValidationGate: exhaustiveCorpus.preTradeValidationGate,
       canonicalSignal: publishedCanonicalSignal,
+      tieredWeighting: {
+        rawWeightedScore,
+        boundedPenaltyPoints,
+        netActionableConviction: overallConfidence,
+        appliedPenalties,
+        mtfAligned,
+        mtfAlignedFrames,
+        orderFlowConfirmed,
+        orderFlowConfirmationNote,
+      },
+      executionGuards: {
+        spreadGuard: preTradeGuards.spreadGuard,
+        newsGuard: preTradeGuards.newsGuard,
+        exitSla: preTradeGuards.exitSla,
+        executionAllowed: preTradeGuards.executionAllowed,
+        haltReasons: preTradeGuards.haltReasons,
+      },
       buySideChannelWeight,
       sellSideChannelWeight,
       streamLatencyMs,
@@ -1052,9 +1148,9 @@ export class SwarmCoordinator {
         status: executionStatus,
         gradingTier: confluenceGrade,
         tierDescription: failSafePauseActive
-          ? `FAIL-SAFE / CIRCUIT BREAKER PAUSE: ${gateInvalidationReason || `Latency ${streamLatencyMs}ms > 1500ms`}.`
+          ? `GUARD / SAFETY PAUSE: ${preTradeGuards.haltReasons[0] || gateInvalidationReason || `Latency ${streamLatencyMs}ms > 1500ms`}.`
           : !executionAuthorized
-          ? `TRADE VETOED: ${gateInvalidationReason || 'Hard risk governance or 5/8 consensus gate not satisfied.'}`
+          ? `MONITORING PULLBACK: ${gateInvalidationReason || 'Awaiting MTF & Institutional Order Flow confirmation.'}`
           : tierParams.executionPolicy,
       },
       autonomousLoopTelemetry: {
@@ -1068,7 +1164,7 @@ export class SwarmCoordinator {
       },
     };
 
-    // Only latch actionable validated setups; release latch immediately if vetoed/HOLD
+    // Only latch actionable validated setups; release latch immediately if paused/HOLD
     if (hardGateBlocked || finalEmittedDirection === 'HOLD') {
       stateLatchingEngine.purgeLatch(pair);
     } else {
@@ -1081,7 +1177,7 @@ export class SwarmCoordinator {
     return consensusResult;
   }
 
-  // Multi-Pair & Multi-Market Opportunity Scanner
+  // Multi-Pair & Multi-Market Opportunity Scanner (Ranked by Net Actionable Conviction)
   public scanAllOpportunities(segment?: MarketSegment): MarketScannerOpportunity[] {
     const symbolsToScan = segment === 'INDIAN_MARKET' 
       ? INDIAN_MARKET_ASSETS 
@@ -1101,40 +1197,121 @@ export class SwarmCoordinator {
       const fund = result.agents.fundamental;
       const fx = result.agents.forex;
       const risk = result.agents.risk;
-
-      let status: MarketScannerOpportunity['status'] = 'MODERATE_SETUP';
-      if (result.confluenceGrade === 'A+' || result.confluenceGrade === 'A') status = 'PRIME_SETUP';
-      else if (result.confluenceGrade === 'E' || result.confluenceGrade === 'F') status = 'DYNAMIC_CONSERVATIVE';
-      else if (result.overallConfidence < 30) status = 'AVOID_NO_EDGE';
-
       const sig = result.canonicalSignal;
+      const weighting = result.tieredWeighting;
+      const guards = result.executionGuards ?? executionPreTradeGuards.evaluateAllGuards(pair);
+
+      const mtfAligned = weighting?.mtfAligned ?? false;
+      const orderFlowConfirmed = weighting?.orderFlowConfirmed ?? false;
+      const tierPenaltyPoints = weighting?.boundedPenaltyPoints ?? 0;
+      const spreadPips = guards.spreadGuard.spreadPips;
+      const spreadStatus = guards.spreadGuard.status;
+      const newsPaused = guards.newsGuard.paused;
+
+      const execAuthorized = result.executionSignal.authorized && guards.executionAllowed;
+      const netBase = weighting?.netActionableConviction ?? result.overallConfidence;
+      const confirmationBonus = (mtfAligned ? 3 : -6) + (orderFlowConfirmed ? 3 : -6);
+      const guardAdjustment = !guards.executionAllowed ? -25 : guards.spreadGuard.status === 'ELEVATED' ? -4 : 0;
+      const actionableConvictionScore = Math.max(
+        5,
+        Math.min(99, Math.round(netBase + confirmationBonus + guardAdjustment))
+      );
+
+      let status: MarketScannerOpportunity['status'] = 'MONITORING_PULLBACK';
+      let statusLabel: MarketScannerOpportunity['statusLabel'] = 'Monitoring Pullback';
+
+      if (!guards.executionAllowed) {
+        status = 'GUARD_PAUSED';
+        statusLabel = 'Spread / News Paused';
+      } else if (execAuthorized && (actionableConvictionScore >= 72 || result.confluenceGrade === 'A+' || result.confluenceGrade === 'A')) {
+        status = 'EXECUTABLE_HIGH_CONVICTION';
+        statusLabel = 'Executable High Conviction';
+      } else if (execAuthorized) {
+        status = 'EXECUTABLE_TIERED_CONVICTION';
+        statusLabel = 'Executable Tiered Conviction';
+      }
+
+      const isIndianAsset =
+        pair === 'NIFTY 50' || pair === 'BANK NIFTY' || pair === 'RELIANCE' ||
+        pair === 'TCS' || pair === 'HDFC BANK' || pair === 'INFY';
+      const isGoldAsset = pair === 'XAU/USD' || pair === 'XPT/USD';
+      const isSilverAsset = pair === 'XAG/USD';
+      const isOilAsset = pair === 'WTI_CRUDE' || pair === 'BRENT_CRUDE';
+      const decimals =
+        isIndianAsset || isGoldAsset || isOilAsset || pair === 'BTC/USD' || pair === 'ETH/USD' || pair === 'NVDA'
+          ? 2
+          : isSilverAsset || pair.includes('JPY') || pair.includes('/INR')
+          ? 3
+          : pair === 'COPPER'
+          ? 4
+          : 5;
+
+      const pip = PIP_VALUES[pair] || (isGoldAsset ? 0.1 : pair.includes('JPY') ? 0.01 : 0.0001);
+      const entryPrice = Number((sig?.entry || result.executionSignal.entry || result.currentPrice).toFixed(decimals));
+      const rawSl = sig?.stopLoss && sig.stopLoss !== entryPrice ? sig.stopLoss : risk.parameters.stopLoss;
+      const rawTp = sig?.takeProfit && sig.takeProfit !== entryPrice ? sig.takeProfit : risk.parameters.takeProfit1;
+
+      const fallbackDist = Math.max(12 * pip, entryPrice * 0.004);
+      const rawBias = (sig?.direction ?? result.consensusDirection) !== 'HOLD'
+        ? (sig?.direction ?? result.consensusDirection)
+        : tech.bias.includes('SELL') || risk.action === 'SELL'
+        ? 'SELL'
+        : 'BUY';
+      const projectedSl =
+        rawSl && rawSl > 0 && rawSl !== entryPrice
+          ? Number(rawSl.toFixed(decimals))
+          : Number((rawBias === 'SELL' ? entryPrice + fallbackDist : entryPrice - fallbackDist).toFixed(decimals));
+      const projectedTp =
+        rawTp && rawTp > 0 && rawTp !== entryPrice
+          ? Number(rawTp.toFixed(decimals))
+          : Number((rawBias === 'SELL' ? entryPrice - fallbackDist * 2.0 : entryPrice + fallbackDist * 2.0).toFixed(decimals));
+
+      const slDistance = Math.max(4 * pip, Math.abs(entryPrice - projectedSl));
+      const tpDistance = Math.max(6 * pip, Math.abs(projectedTp - entryPrice));
+      const rr = Number((sig?.rrRatio && sig.rrRatio > 0 ? sig.rrRatio : tpDistance / slDistance).toFixed(2));
+      const zoneHalfWidth = Math.max(3 * pip, Math.min(slDistance * 0.25, entryPrice * 0.002));
+      const entryZoneMin = Number((entryPrice - zoneHalfWidth).toFixed(decimals));
+      const entryZoneMax = Number((entryPrice + zoneHalfWidth).toFixed(decimals));
+
+      const projectedLots = !guards.executionAllowed
+        ? 0
+        : (sig?.lotSize && sig.lotSize > 0
+            ? sig.lotSize
+            : risk.parameters.positionSizeLots > 0
+            ? risk.parameters.positionSizeLots
+            : riskRatioController.calculateDynamicLotSize(sig?.grade ?? result.confluenceGrade, 25000, 30, false, 1.0).lotSize);
+
       opportunities.push({
         pair,
         segment: result.marketSegment,
         price: result.currentPrice,
-        bias: (sig?.direction ?? result.consensusDirection) === 'SELL' ? 'SELL' : (sig?.direction ?? result.consensusDirection) === 'BUY' ? 'BUY' : 'NEUTRAL',
+        bias: rawBias === 'SELL' ? 'SELL' : rawBias === 'BUY' ? 'BUY' : 'NEUTRAL',
         technicalScore: tech.confidenceScore,
         fundamentalScore: fund.confidenceScore,
         forexScore: fx.confidenceScore,
         newsScore: result.agents.news.confidenceScore,
         riskVerdict: risk.verdict,
         grade: sig?.grade ?? result.confluenceGrade,
-        potentialLots: sig?.lotSize ?? result.executionSignal.lots,
-        riskReward: sig?.rrRatio ?? result.executionSignal.riskReward,
+        potentialLots: Number(Math.max(0, projectedLots).toFixed(2)),
+        riskReward: rr,
+        actionableConvictionScore,
+        entryPrice,
+        entryZoneMin,
+        entryZoneMax,
+        stopLoss: projectedSl,
+        takeProfit: projectedTp,
+        mtfAligned,
+        orderFlowConfirmed,
+        spreadPips,
+        spreadStatus,
+        newsPaused,
+        tierPenaltyPoints,
+        statusLabel,
         status,
       });
     }
 
-    const gradeWeight: Record<ConfluenceGrade, number> = {
-      'A+': 7,
-      'A': 6,
-      'B': 5,
-      'C': 4,
-      'D': 3,
-      'E': 2,
-      'F': 1,
-    };
-    return opportunities.sort((a, b) => gradeWeight[b.grade] - gradeWeight[a.grade]);
+    return opportunities.sort((a, b) => b.actionableConvictionScore - a.actionableConvictionScore);
   }
 
   private generateDebateTranscript(

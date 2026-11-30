@@ -7,6 +7,7 @@ import { tradingEconomicsIngestionEngine } from './tradingEconomicsIngestionEngi
 import { bloombergReutersWireEngine } from './bloombergReutersWireEngine';
 import { timezoneDstEngine } from './timezoneDstEngine';
 import { macroHistoricalArchive } from './macroHistoricalArchive';
+import { getRelativeDateIso } from './dateHelpers';
 
 // ============================================================================
 // 🌐 MULTI-PORTAL INSTITUTIONAL MACROECONOMIC DATA AGGREGATION ENGINE
@@ -180,7 +181,7 @@ export class MacroCalendarIngestionEngine {
   private lastIngestionTimestamp: number = 0;
   private subscribers: Set<(events: MacroIndicator[]) => void> = new Set();
   private fastestSourceMap: Map<string, string> = new Map();
-  private currentLiveDate: string = '2026-11-16'; // Dynamic live trading session date
+  private currentLiveDate: string = getRelativeDateIso(0); // Dynamic runtime trading session date
   private isHighFrequencyMode: boolean = false;
   private highFrequencyTimer: NodeJS.Timeout | null = null;
 

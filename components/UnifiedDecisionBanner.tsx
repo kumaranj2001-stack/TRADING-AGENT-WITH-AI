@@ -208,19 +208,21 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
 
   const gateAgreeCount = institutionalGrading.agreeDeskCount ?? 0;
   const gateTotalDesks = consensus.chiefReviewerAudit?.totalDesksReviewed || 8;
-  const gateProbPct = institutionalGrading.metaConsensusProbability ?? consensus.overallConfidence ?? 0;
+  const gateProbPct = consensus.tieredWeighting?.netActionableConviction ?? institutionalGrading.metaConsensusProbability ?? consensus.overallConfidence ?? 0;
   const gateFrictionPct = institutionalGrading.dialecticalFriction ?? 0;
-  const gateRR = Number((institutionalGrading.riskRewardRatio ?? fallbackRR).toFixed(2));
-  const checkDesksOk = gateAgreeCount >= 5;
-  const checkProbOk = gateProbPct >= 70;
-  const checkFrictionOk = gateFrictionPct <= 15;
+  const gateRR = Number((consensus.executionSignal?.riskReward ?? institutionalGrading.riskRewardRatio ?? fallbackRR).toFixed(2));
+  const checkDesksOk = gateAgreeCount >= 3;
+  const checkProbOk = gateProbPct >= 48;
+  const checkFrictionOk = gateFrictionPct <= 35;
   const checkLiquidityOk = Boolean(institutionalGrading.liquidityWallVerified);
-  const checkHtfOk = Boolean(institutionalGrading.htfStructuralAlignment);
-  const checkNewsOk = !institutionalGrading.hasConflictingNewsCatalyst;
+  const checkHtfOk = consensus.tieredWeighting ? consensus.tieredWeighting.mtfAligned : Boolean(institutionalGrading.htfStructuralAlignment);
+  const checkOrderFlowOk = consensus.tieredWeighting ? consensus.tieredWeighting.orderFlowConfirmed : true;
+  const checkNewsOk = consensus.executionGuards ? !consensus.executionGuards.newsGuard.paused : !institutionalGrading.hasConflictingNewsCatalyst;
+  const checkSpreadOk = consensus.executionGuards ? consensus.executionGuards.spreadGuard.executionAllowed : true;
   const checkStructuralOk = Boolean(institutionalGrading.structuralFloorCeilingHeld);
-  const checkRrrOk = gateRR >= 3.0;
+  const checkRrrOk = gateRR >= 1.5;
   const canDispatchTrade =
-    isApproved &&
+    (consensus.executionSignal?.authorized ?? isApproved) &&
     !isMarketFrozen &&
     unifiedDecision.direction !== 'HOLD' &&
     checkDesksOk &&
@@ -228,7 +230,9 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
     checkFrictionOk &&
     checkLiquidityOk &&
     checkHtfOk &&
+    checkOrderFlowOk &&
     checkNewsOk &&
+    checkSpreadOk &&
     checkStructuralOk &&
     checkRrrOk;
 
@@ -563,7 +567,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
             <button
               onClick={onExecuteTrade}
               disabled={!canDispatchTrade}
-              title={!canDispatchTrade ? 'DISPATCH blocked: Requires >=5/8 desks, >=70% probability, <=15% friction, >=1:3.0 R:R, and non-HOLD direction' : `Dispatch ${unifiedDecision.direction} order at live bid/ask`}
+              title={!canDispatchTrade ? 'DISPATCH blocked: Requires >=48% tiered conviction, MTF & Order Flow confirmation, >=1:1.5 R:R, and clear Spread/News guards' : `Dispatch ${unifiedDecision.direction} order at live bid/ask`}
               className={`px-4 py-2.5 rounded-xl font-mono text-xs font-bold flex items-center gap-2 transition-all shadow-md disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
                 !canDispatchTrade
                   ? 'bg-slate-700 text-slate-300 border border-slate-600'
@@ -578,6 +582,53 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
           )}
         </div>
       </div>
+
+      {/* 🛡️ Tiered Weighting, MTF/OrderFlow & Real-Time Execution Guards Bar */}
+      {(consensus.tieredWeighting || consensus.executionGuards) && (
+        <div className={`mt-3 p-2.5 sm:p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono ${
+          theme === 'light' ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-terminal-950/80 border-terminal-border text-slate-200'
+        }`}>
+          <div className="p-2 rounded-lg bg-black/20 border border-terminal-border/60">
+            <span className="text-[10px] text-slate-400 block">TIERED WEIGHTING MODEL</span>
+            <strong className="text-cyan-400">
+              {consensus.tieredWeighting?.netActionableConviction ?? consensus.overallConfidence}% Net
+            </strong>
+            <span className="text-[10px] text-slate-400 block truncate">
+              Raw {consensus.tieredWeighting?.rawWeightedScore ?? consensus.overallConfidence}% • Bounded -{consensus.tieredWeighting?.boundedPenaltyPoints ?? 0}%
+            </span>
+          </div>
+
+          <div className="p-2 rounded-lg bg-black/20 border border-terminal-border/60">
+            <span className="text-[10px] text-slate-400 block">MTF &amp; ORDER FLOW MANDATE</span>
+            <strong className={checkHtfOk && checkOrderFlowOk ? 'text-emerald-400' : 'text-amber-400'}>
+              MTF: {consensus.tieredWeighting?.mtfAlignedFrames?.join('/') || (checkHtfOk ? 'ALIGNED' : 'PENDING')} • OF: {checkOrderFlowOk ? 'CONFIRMED' : 'WAIT'}
+            </strong>
+            <span className="text-[10px] text-slate-400 block truncate">
+              {consensus.tieredWeighting?.orderFlowConfirmationNote || 'Sweeps / CVD / Imbalance monitored'}
+            </span>
+          </div>
+
+          <div className="p-2 rounded-lg bg-black/20 border border-terminal-border/60">
+            <span className="text-[10px] text-slate-400 block">DYNAMIC SPREAD &amp; SLIPPAGE</span>
+            <strong className={checkSpreadOk ? 'text-emerald-400' : 'text-rose-400'}>
+              {consensus.executionGuards?.spreadGuard.status || 'OPTIMAL'} ({consensus.executionGuards?.spreadGuard.spreadPips ?? 0.4}p / {consensus.executionGuards?.spreadGuard.estimatedSlippageBps ?? 1.2}bps)
+            </strong>
+            <span className="text-[10px] text-slate-400 block truncate">
+              {consensus.executionGuards?.spreadGuard.reason || 'Within institutional slippage cap'}
+            </span>
+          </div>
+
+          <div className="p-2 rounded-lg bg-black/20 border border-terminal-border/60">
+            <span className="text-[10px] text-slate-400 block">NEWS BLACKOUT &amp; EXIT SLA</span>
+            <strong className={checkNewsOk ? 'text-cyan-300' : 'text-amber-400'}>
+              {consensus.executionGuards?.newsGuard.paused ? consensus.executionGuards.newsGuard.phase : 'NEWS CLEAR'} • SLA {consensus.executionGuards?.exitSla.avgExitLatencyMs ?? 21}ms/&le;{consensus.executionGuards?.exitSla.slaThresholdMs ?? 250}ms
+            </strong>
+            <span className="text-[10px] text-slate-400 block truncate">
+              {consensus.executionGuards?.newsGuard.reason || 'Zero T-30m..T+5m macro blackout'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* 🧬 Interactive Seven-Stage Sequential Pipeline Drawer */}
       {showPipelineDetails && (
@@ -946,7 +997,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
               )}
               <span className={`truncate ${checkDesksOk ? '' : 'text-rose-300'}`}>
-                Desks: {gateAgreeCount}/{gateTotalDesks} (&ge;5/8 {checkDesksOk ? 'VERIFIED' : 'FAILED'})
+                Desks: {gateAgreeCount}/{gateTotalDesks} (&ge;3/8 {checkDesksOk ? 'VERIFIED' : 'FAILED'})
               </span>
             </div>
 
@@ -958,7 +1009,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
               )}
               <span className={`truncate ${checkProbOk ? '' : 'text-rose-300'}`}>
-                Probability: {gateProbPct}% (&ge;70% {checkProbOk ? 'PASS' : 'FAIL'})
+                Conviction: {gateProbPct}% (&ge;48% {checkProbOk ? 'PASS' : 'FAIL'})
               </span>
             </div>
 
@@ -970,23 +1021,23 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
               )}
               <span className={`truncate ${checkFrictionOk ? '' : 'text-rose-300'}`}>
-                Friction: {gateFrictionPct}% (&le;15% {checkFrictionOk ? 'PASS' : 'HIGH'})
+                Friction: {gateFrictionPct}% (&le;35% {checkFrictionOk ? 'PASS' : 'HIGH'})
               </span>
             </div>
 
-            {/* 4. Liquidity Wall Backing */}
+            {/* 4. Order Flow / Liquidity Wall Backing */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              {checkLiquidityOk ? (
+              {checkLiquidityOk && checkOrderFlowOk ? (
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
               ) : (
                 <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
               )}
-              <span className={`truncate ${checkLiquidityOk ? '' : 'text-rose-300'}`}>
-                Liquidity Wall: {institutionalOrderFlow.depthImbalance.bidAskDepthRatio}:1 ({checkLiquidityOk ? 'Verified' : 'Thin'})
+              <span className={`truncate ${checkLiquidityOk && checkOrderFlowOk ? '' : 'text-rose-300'}`}>
+                Order Flow: {checkOrderFlowOk ? 'Confirmed' : 'Pending'} ({institutionalOrderFlow.depthImbalance.bidAskDepthRatio}:1)
               </span>
             </div>
 
-            {/* 5. Clean HTF Alignment */}
+            {/* 5. Multi-Timeframe Momentum Alignment */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
               {checkHtfOk ? (
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
@@ -994,19 +1045,19 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
               )}
               <span className={`truncate ${checkHtfOk ? '' : 'text-rose-300'}`}>
-                HTF Structure: {checkHtfOk ? 'Clean Alignment' : 'Misaligned'}
+                MTF Momentum: {checkHtfOk ? 'Aligned' : 'Misaligned'}
               </span>
             </div>
 
-            {/* 6. Zero Conflicting News Catalysts */}
+            {/* 6. Dynamic Spread & News Blackout Guard */}
             <div className="flex items-center gap-1.5 p-1 rounded bg-black/20">
-              {checkNewsOk ? (
+              {checkNewsOk && checkSpreadOk ? (
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
               ) : (
                 <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
               )}
-              <span className={`truncate ${checkNewsOk ? '' : 'text-rose-300'}`}>
-                Catalysts: {checkNewsOk ? 'No Conflict' : 'Conflicting News'}
+              <span className={`truncate ${checkNewsOk && checkSpreadOk ? '' : 'text-rose-300'}`}>
+                Guards: {checkNewsOk && checkSpreadOk ? 'Spread & News Clear' : !checkSpreadOk ? 'Spread Halt' : 'News Paused'}
               </span>
             </div>
 
@@ -1030,7 +1081,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
               )}
               <span className={`truncate ${checkRrrOk ? '' : 'text-rose-300'}`}>
-                RRR: {gateRR}:1 (&ge;3.0:1 {checkRrrOk ? 'PASS' : 'FAIL'})
+                RRR: {gateRR}:1 (&ge;1.5:1 {checkRrrOk ? 'PASS' : 'FAIL'})
               </span>
             </div>
           </div>

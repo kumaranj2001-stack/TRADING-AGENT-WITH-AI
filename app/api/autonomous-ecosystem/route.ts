@@ -31,11 +31,14 @@ export async function GET() {
     const episodicCount = episodicMemoryStore.getAllSnapshots().length;
     const { unifiedLedgerService } = await import('@/lib/ledger/UnifiedLedgerService');
     const unifiedLedger = unifiedLedgerService.getSnapshot();
+    const { executionPreTradeGuards } = await import('@/lib/governance/ExecutionPreTradeGuards');
+    const preTradeGuards = executionPreTradeGuards.evaluateAllGuards('XAU/USD');
 
     return NextResponse.json({
       status: 'ONLINE',
       timestamp: Date.now(),
       ecosystemVersion: '5.0.0-AUTONOMOUS-EVOLVING',
+      preTradeGuards,
       layer1Perception: {
         vectorGraphStats: perceptionStats,
         recentMacroWiresCount: marketVectorGraphStore.getRecentMacroWires(5).length,

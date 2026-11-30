@@ -436,40 +436,37 @@ export class ChiefReviewerAgent extends BaseAgent {
       `7. 1:1 BREAKEVEN RATCHET: Move stop loss to breakeven after 5 to 10 pips of favorable price expansion.`
     ];
 
-    // Enforce Hard Vetoes & Directional Contradiction Integrity
+    // Replace binary veto cascade with tiered weighting & bounded penalties.
+    // Hard blocks reserve exclusively for explicit HOLD, RiskManager safety vetoes (drawdown/spread/news), or extreme breakdown (<42% / <3 desks).
     let status: ChiefReviewerAuditResult['status'] = 'APPROVED';
     const institutionalGrading = exhaustiveCorpus?.institutionalGrading;
-    const severeCrossDeskConflict =
-      (proposedDirection === 'BUY' && !techBiasMatches && !candleVote.includes('AGREE')) ||
-      (proposedDirection === 'SELL' && !techBiasMatches && !candleVote.includes('AGREE'));
-
-    if (
+    const hardSafetyHalt =
       proposedDirection === 'HOLD' ||
       risk.verdict === 'VETOED' ||
-      confidenceScore < 68 ||
-      agreeCount < 5 ||
-      severeCrossDeskConflict
-    ) {
+      confidenceScore < 42 ||
+      agreeCount < 3;
+    const tieredDowngradeNeeded =
+      !hardSafetyHalt && (confidenceScore < 68 || agreeCount < 5 || (!techBiasMatches && !candleVote.includes('AGREE')));
+
+    if (hardSafetyHalt) {
       status = 'VETOED';
       consensusDirective = 'AVOID_TRADE';
       hasContradiction = true;
       resolutionAction = 'FORCE_VETO';
-      contradictionExplanation = `HARD GATEKEEPER VETO ENFORCED: ${
+      contradictionExplanation = `HARD GATEKEEPER HALT: ${
         risk.verdict === 'VETOED'
-          ? risk.vetoReasons?.[0] || 'Risk Manager hard veto active.'
+          ? risk.vetoReasons?.[0] || 'Risk Manager safety firewall active.'
           : proposedDirection === 'HOLD'
           ? 'Swarm direction is NEUTRAL/HOLD.'
-          : confidenceScore < 68
-          ? `Confidence (${confidenceScore}%) below mandatory 68% threshold.`
-          : severeCrossDeskConflict
-          ? `Directional contradiction: Technical/Candlestick price action opposes ${proposedDirection}.`
-          : `Insufficient agent agreement (${agreementRatio} < 5/8 supermajority minimum).`
+          : confidenceScore < 42
+          ? `Net confidence (${confidenceScore}%) below minimum 42% floor.`
+          : `Insufficient desk quorum (${agreementRatio} < 3/8 minimum).`
       }`;
-    } else if (capitalPreservationGate && !capitalPreservationGate.passed) {
+    } else if (tieredDowngradeNeeded || (capitalPreservationGate && !capitalPreservationGate.passed)) {
       status = 'MODIFIED';
       consensusDirective = 'MODIFY_PARAMETERS';
       resolutionAction = 'REDUCE_SIZE_50_PERCENT';
-      contradictionExplanation = `CAPITAL PRESERVATION DYNAMIC SCALING: Lot size scaled down defensively.`;
+      contradictionExplanation = `TIERED PENALTY APPLIED: Fractional lot sizing scaled defensively (${confidenceScore}% net conviction, ${agreementRatio} desks aligned) while preserving execution eligibility.`;
     } else if (hasContradiction || resolutionAction === 'REDUCE_SIZE_50_PERCENT' || risk.verdict === 'MODIFIED') {
       status = 'MODIFIED';
       consensusDirective = 'MODIFY_PARAMETERS';

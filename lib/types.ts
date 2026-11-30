@@ -1615,6 +1615,44 @@ export interface SwarmConsensusResult {
   unifiedProfitableSetup?: UnifiedProfitableSetup;
   preTradeValidationGate?: PreTradeValidationGateResult;
   canonicalSignal?: CanonicalSignalObject;
+  tieredWeighting?: {
+    rawWeightedScore: number;
+    boundedPenaltyPoints: number;
+    netActionableConviction: number;
+    appliedPenalties: Array<{ module: string; penalty: number; reason: string }>;
+    mtfAligned: boolean;
+    mtfAlignedFrames: string[];
+    orderFlowConfirmed: boolean;
+    orderFlowConfirmationNote: string;
+  };
+  executionGuards?: {
+    spreadGuard: {
+      spreadPips: number;
+      maxAllowedSpreadPips: number;
+      estimatedSlippageBps: number;
+      status: 'OPTIMAL' | 'ELEVATED' | 'HALTED_EXCESSIVE_SLIPPAGE';
+      executionAllowed: boolean;
+      reason: string;
+    };
+    newsGuard: {
+      paused: boolean;
+      phase: 'CLEAR' | 'PRE_EVENT_BLACKOUT' | 'SENTIMENT_SHOCK_PAUSE';
+      activeEventName?: string;
+      minutesUntilEvent?: number;
+      sentimentScore: number;
+      marketMood: string;
+      reason: string;
+    };
+    exitSla: {
+      slaThresholdMs: number;
+      lastExitLatencyMs: number;
+      avgExitLatencyMs: number;
+      slaCompliancePct: number;
+      status: 'SLA_OPTIMAL' | 'SLA_ELEVATED' | 'SLA_BREACH_ALERT';
+    };
+    executionAllowed: boolean;
+    haltReasons: string[];
+  };
 }
 
 // ============================================================================
@@ -2076,7 +2114,20 @@ export interface MarketScannerOpportunity {
   grade: ConfluenceGrade;
   potentialLots: number;
   riskReward: number;
-  status: 'PRIME_SETUP' | 'MODERATE_SETUP' | 'DYNAMIC_CONSERVATIVE' | 'AVOID_NO_EDGE' | 'VETOED';
+  actionableConvictionScore: number;
+  entryPrice: number;
+  entryZoneMin: number;
+  entryZoneMax: number;
+  stopLoss: number;
+  takeProfit: number;
+  mtfAligned: boolean;
+  orderFlowConfirmed: boolean;
+  spreadPips: number;
+  spreadStatus: 'OPTIMAL' | 'ELEVATED' | 'HALTED_EXCESSIVE_SLIPPAGE';
+  newsPaused: boolean;
+  tierPenaltyPoints: number;
+  statusLabel: 'Executable High Conviction' | 'Executable Tiered Conviction' | 'Monitoring Pullback' | 'Spread / News Paused';
+  status: 'EXECUTABLE_HIGH_CONVICTION' | 'EXECUTABLE_TIERED_CONVICTION' | 'MONITORING_PULLBACK' | 'GUARD_PAUSED';
 }
 
 export interface PositionInvalidationStatus {

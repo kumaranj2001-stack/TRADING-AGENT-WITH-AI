@@ -4,6 +4,7 @@ import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { institutionalBrokerBridge } from '@/lib/execution/InstitutionalBrokerBridge';
 import { deterministicRiskFirewall } from '@/lib/governance/DeterministicRiskFirewall';
 import { hardwareKillSwitch } from '@/lib/governance/HardwareKillSwitch';
+import { executionPreTradeGuards } from '@/lib/governance/ExecutionPreTradeGuards';
 import { PIP_VALUES } from '@/lib/marketData';
 import type { CurrencyPair, Position } from '@/lib/types';
 
@@ -11,6 +12,7 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
+    const startMs = performance.now();
     const body = await req.json().catch(() => ({}));
     const positions: Position[] = Array.isArray(body?.positions) ? body.positions : [];
     const balance = typeof body?.balance === 'number' ? body.balance : 25000;
@@ -63,6 +65,14 @@ export async function POST(req: Request) {
     }
     deterministicRiskFirewall.updateEquityTelemetry(result.updatedEquity, dailyStartingBalance);
 
+    const elapsedMs = Math.max(1, performance.now() - startMs);
+    const exitSla = executionPreTradeGuards.recordExitLatency(
+      elapsedMs,
+      result.closedEvents.length > 0
+        ? `AUTO_FLATTEN_${result.closedEvents.length}_POSITIONS`
+        : 'ENFORCE_RISK_SCAN'
+    );
+
     return NextResponse.json({
       success: true,
       enforced: result.closedEvents.length > 0,
@@ -75,6 +85,7 @@ export async function POST(req: Request) {
       drawdownPercent: result.drawdownPercent,
       drawdownBreached: result.drawdownBreached,
       brokerReports,
+      exitSla,
       ledger: unifiedLedgerService.getSnapshot(),
       timestamp: Date.now(),
     });
