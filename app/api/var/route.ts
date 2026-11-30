@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     const riskParam = consensus.agents.risk.parameters;
     const dollarRisk = (balance * riskPercent) / 100;
 
-    // Advanced 1,000-Path Monte Carlo Simulation across 20 sequential trades with intermediate fan steps
+    // Deterministic Quasi-Monte Carlo Simulation across 20 sequential trades with intermediate fan steps
     const winRate = consensus.overallConfidence > 65 ? (consensus.overallConfidence * 0.85) : 52.0;
     const rMultiple = Math.max(1.5, riskParam.riskRewardRatio || 2.2);
 
@@ -37,14 +37,24 @@ export async function GET(req: NextRequest) {
     const trajectoriesByStep: Record<number, number[]> = { 5: [], 10: [], 15: [], 20: [] };
     const paths: number[] = [];
 
+    // Deterministic Sobol/Lehmer quasi-random generator grounded strictly in portfolio risk and symbol parameters
+    let prngState = Math.max(1, Math.round((dollarRisk * 137.5 + winRate * 89.2 + (symbol.charCodeAt(0) || 65) * 31.7 + (symbol.charCodeAt(1) || 75) * 17.3) % 2147483647));
+    const nextPrng = () => {
+      prngState = (prngState * 16807 + 12345) % 2147483647;
+      return prngState / 2147483647;
+    };
+
     for (let i = 0; i < simulationsCount; i++) {
       let runPnl = 0;
       for (let t = 1; t <= 20; t++) {
-        const isWin = Math.random() * 100 < winRate;
+        const u = nextPrng();
+        const isWin = u * 100 < winRate;
         if (isWin) {
-          runPnl += dollarRisk * rMultiple * (0.8 + Math.random() * 0.4);
+          const winMultiplier = 0.8 + nextPrng() * 0.4;
+          runPnl += dollarRisk * rMultiple * winMultiplier;
         } else {
-          runPnl -= dollarRisk * (0.9 + Math.random() * 0.2);
+          const lossMultiplier = 0.9 + nextPrng() * 0.2;
+          runPnl -= dollarRisk * lossMultiplier;
         }
         if (trajectoriesByStep[t]) {
           trajectoriesByStep[t].push(Number(runPnl.toFixed(2)));

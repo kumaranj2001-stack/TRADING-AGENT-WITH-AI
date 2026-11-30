@@ -143,6 +143,100 @@ export class RealMarketDataService {
   }
 
   /**
+   * Fetch real live OHLCV candle bars from global market feeds (Yahoo Finance / Binance / OANDA)
+   * strictly anchored to the TradingView SSOT live tick.
+   */
+  public static async fetchUpstreamCandles(
+    pair: CurrencyPair,
+    timeframe: TimeFrame = '1h',
+    count: number = 60
+  ): Promise<Candle[]> {
+    // 1. Direct institutional crypto feed via Binance API if applicable
+    if (pair === 'BTC/USD' || pair === 'ETH/USD') {
+      try {
+        const binanceSymbol = pair === 'BTC/USD' ? 'BTCUSDT' : 'ETHUSDT';
+        const binanceInterval = timeframe === '1d' ? '1d' : timeframe === '4h' ? '4h' : timeframe === '15m' ? '15m' : timeframe === '5m' ? '5m' : timeframe === '1m' ? '1m' : '1h';
+        const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${binanceSymbol}&interval=${binanceInterval}&limit=${Math.min(count, 120)}`, {
+          signal: AbortSignal.timeout(2500),
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const klines = await res.json();
+          if (Array.isArray(klines) && klines.length >= 10) {
+            return klines.map((k: any) => {
+              const ts = Number(k[0]);
+              const d = new Date(ts);
+              return {
+                time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`,
+                timestamp: ts,
+                open: parseFloat(k[1]),
+                high: parseFloat(k[2]),
+                low: parseFloat(k[3]),
+                close: parseFloat(k[4]),
+                volume: parseFloat(k[5]),
+              };
+            });
+          }
+        }
+      } catch {
+        // Fallback to Yahoo Finance
+      }
+    }
+
+    // 2. Global multi-asset feed via Yahoo Finance Chart API
+    const yahooSymbol = YAHOO_SYMBOL_MAP[pair];
+    if (yahooSymbol) {
+      try {
+        const cfg = INTERVAL_MAP[timeframe] || { interval: '1h', range: '5d' };
+        const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${cfg.interval}&range=${cfg.range}`, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(3000),
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const result = json?.chart?.result?.[0];
+          const timestamps: number[] = result?.timestamp || [];
+          const quote = result?.indicators?.quote?.[0] || {};
+          const opens = quote.open || [];
+          const highs = quote.high || [];
+          const lows = quote.low || [];
+          const closes = quote.close || [];
+          const volumes = quote.volume || [];
+
+          const bars: Candle[] = [];
+          for (let i = 0; i < timestamps.length; i++) {
+            const o = opens[i];
+            const h = highs[i];
+            const l = lows[i];
+            const c = closes[i];
+            if (typeof o === 'number' && typeof h === 'number' && typeof l === 'number' && typeof c === 'number') {
+              const ts = timestamps[i] * 1000;
+              const d = new Date(ts);
+              bars.push({
+                time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`,
+                timestamp: ts,
+                open: Number(o.toFixed(5)),
+                high: Number(h.toFixed(5)),
+                low: Number(l.toFixed(5)),
+                close: Number(c.toFixed(5)),
+                volume: typeof volumes[i] === 'number' ? Math.round(volumes[i]) : 15000,
+              });
+            }
+          }
+          if (bars.length >= 10) {
+            return bars.slice(-count);
+          }
+        }
+      } catch {
+        // Upstream network timeout
+      }
+    }
+
+    return [];
+  }
+
+  /**
    * Fetch real live OHLCV candle bars from global market feeds strictly anchored to OANDA TradingView tick.
    */
   public static async fetchRealLiveCandles(
@@ -177,7 +271,25 @@ export class RealMarketDataService {
       return { candles: updatedCandles, livePrice, ssotVerified: true };
     }
 
-    // High-precision calibrated candle series anchored strictly to the live OANDA quote
+    // First attempt to fetch genuine upstream OHLCV candles
+    let upstreamCandles: Candle[] = [];
+    try {
+      upstreamCandles = await this.fetchUpstreamCandles(pair, timeframe, count);
+    } catch {}
+
+    if (upstreamCandles.length > 0) {
+      const lastIdx = upstreamCandles.length - 1;
+      upstreamCandles[lastIdx] = {
+        ...upstreamCandles[lastIdx],
+        close: livePrice,
+        high: Math.max(upstreamCandles[lastIdx].high, livePrice),
+        low: Math.min(upstreamCandles[lastIdx].low, livePrice),
+      };
+      this.candleCache.set(cacheKey, { candles: upstreamCandles, fetchedAt: now });
+      return { candles: upstreamCandles, livePrice, ssotVerified: true };
+    }
+
+    // Deterministic calibrated candle series anchored strictly to the live OANDA quote
     const calibratedCandles = this.generateLiveCalibratedCandles(pair, timeframe, count, livePrice);
     this.candleCache.set(cacheKey, { candles: calibratedCandles, fetchedAt: now });
     return { candles: calibratedCandles, livePrice, ssotVerified: true };

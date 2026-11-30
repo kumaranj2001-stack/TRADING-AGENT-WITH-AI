@@ -70,12 +70,11 @@ export async function GET(req: NextRequest) {
         } catch {}
       }, 3500);
 
-      // 3. High-frequency micro-tick cadence (450ms) strictly clamped to +-0.03% of live verified quote
+      // 3. High-frequency cadence (450ms) streaming canonical live verified quote
       const tickInterval = setInterval(() => {
         if (isClosed) return;
-        const microJitter = (Math.random() - 0.5) * 0.0004 * latestTelemetry.livePrice;
         const tickPrice = roundAssetPrice(
-          latestTelemetry.livePrice + microJitter,
+          latestTelemetry.livePrice,
           resolved.assetClass,
           symbol
         );

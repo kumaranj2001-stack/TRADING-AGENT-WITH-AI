@@ -112,8 +112,10 @@ export class ExecutionTelemetryLogger {
       targetRRViability = 'ACCEPTABLE';
     }
 
+    const logSeq = ((this as any).logSeq || 0) + 1;
+    (this as any).logSeq = logSeq;
     const entry: ExecutionLogEntry = {
-      id: `exec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `exec-${Date.now()}-${logSeq}`,
       orderId: `ord-${Date.now()}`,
       symbol: params.symbol,
       direction: params.direction,

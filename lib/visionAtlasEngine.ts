@@ -213,7 +213,7 @@ export class VisionAtlasLabEngine {
 
     // 14. Market Report Summary Card (Synthesizing 1,050+ Strategies)
     const marketReport = {
-      id: `rep-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: `rep-${Date.now()}-${(this as any).reportSeq = (((this as any).reportSeq || 0) + 1)}`,
       title: `${symbol} Multi-Factor Institutional Confluence Analysis (${timeframe.toUpperCase()})`,
       executiveSummary: multiFactorConfluence.institutionalRationale,
       fullNarrative: `The Vision Atlas Lab synthesized 2,100+ institutional strategies across 1,050+ Technical Heuristics and 1,050+ Macro-Fundamental Rules for ${symbol}. Active Setup: ${multiFactorConfluence.activeSetupName}. Setup Grade: ${multiFactorConfluence.grade} with composite confidence score of ${multiFactorConfluence.compositeScore}%. Dynamic stream weighting assigned ${multiFactorConfluence.dynamicWeights.technicalWeight}% weight to Technical factors and ${multiFactorConfluence.dynamicWeights.fundamentalWeight}% weight to Macro-Fundamental factors. Technical stream recorded ${multiFactorConfluence.technicalStream.passingRulesCount}/1050 passing rules (${multiFactorConfluence.technicalStream.streamConfidence}% confidence), while Fundamental stream recorded ${multiFactorConfluence.fundamentalStream.passingRulesCount}/1050 supportive models (${multiFactorConfluence.fundamentalStream.streamConfidence}% confidence).`,
@@ -1024,12 +1024,13 @@ export class VisionAtlasLabEngine {
         for (let b = 0; b < step.bars; b++) {
           currentTime += intervalMs;
           const open = currentClose;
-          // Brownian bridge step with calibrated drift and random noise
-          const noise = (Math.random() - 0.48) * step.volatility;
-          const close = Number((open + deltaPerBar + noise).toFixed(decimals));
-          const high = Number((Math.max(open, close) + Math.random() * (step.volatility * 0.7)).toFixed(decimals));
-          const low = Number((Math.min(open, close) - Math.random() * (step.volatility * 0.7)).toFixed(decimals));
-          const volume = Math.floor(Math.random() * 2500) + 1200;
+          // Deterministic trajectory step with calibrated drift and harmonic bounds
+          const harmonic = Math.sin((b + 1) * 0.75) * (step.volatility * 0.15);
+          const close = Number((open + deltaPerBar + harmonic).toFixed(decimals));
+          const wick = Math.abs(Math.cos((b + 1) * 0.65)) * (step.volatility * 0.35);
+          const high = Number((Math.max(open, close) + wick).toFixed(decimals));
+          const low = Number((Math.min(open, close) - wick).toFixed(decimals));
+          const volume = Math.floor(1800 + Math.abs(Math.sin((b + 1) * 0.8)) * 1400);
 
           currentClose = close;
           result.push({

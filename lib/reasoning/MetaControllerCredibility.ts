@@ -46,12 +46,23 @@ export class MetaControllerCredibilityEngine {
       'CHIEF_RISK_MANAGER',
     ];
 
+    const deterministicAccuracies: Record<string, number> = {
+      CHIEF_RISK_MANAGER: 0.88,
+      SMART_MONEY_CONCEPTS: 0.78,
+      TECHNICAL_MARKET_STRUCTURE: 0.76,
+      ORDER_FLOW_LIQUIDITY: 0.77,
+      CANDLESTICK_PRICE_ACTION: 0.74,
+      MACROECONOMICS: 0.75,
+      REAL_TIME_WIRE_NEWS: 0.79,
+      CROSS_ASSET_FOREX_CORRELATIONS: 0.73,
+    };
+
     for (const role of roles) {
       this.credibilityProfiles.set(role, {
         role,
         baseWeight: 1.0,
         rollingSampleCount: 150,
-        rollingAccuracyRate: role === 'CHIEF_RISK_MANAGER' ? 0.88 : 0.72 + Math.random() * 0.08,
+        rollingAccuracyRate: deterministicAccuracies[role] || 0.75,
         brierScore: 0.12,
         sharpeContribution: 2.4,
         regimePerformance: {

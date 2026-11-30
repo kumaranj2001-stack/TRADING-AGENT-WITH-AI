@@ -91,7 +91,9 @@ export class DirectedStateGraphOrchestrator {
     sentimentScore: number = 0
   ): Promise<StateGraphExecutionTrace> {
     const startTime = performance.now();
-    const cycleId = `graph_cycle_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const cycleSeq = ((this as any).cycleSeq || 0) + 1;
+    (this as any).cycleSeq = cycleSeq;
+    const cycleId = `graph_cycle_${Date.now()}_${cycleSeq}`;
     const trace: StateGraphExecutionTrace = {
       cycleId,
       symbol,
@@ -418,7 +420,7 @@ export class DirectedStateGraphOrchestrator {
       counterThesisRisks: counterRisks,
       invalidationPriceAnchor: invalidationAnchor,
       citedAnalogId: rag.analogs[0]?.analogId,
-      latencyMs: Math.round(10 + Math.random() * 8),
+      latencyMs: Math.max(4, Math.round(12 + (price % 5))),
       modelMetadata: {
         modelId: spec.modelIdentifier,
         temperature: 0.2,

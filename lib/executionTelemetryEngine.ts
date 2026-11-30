@@ -132,8 +132,10 @@ export class ExecutionTelemetryEngine {
       slippagePips <= 0.8 && latencyMs < 85 ? 'OPTIMAL' :
       slippagePips <= 2.5 && latencyMs < 350 ? 'VIABLE' : 'HIGH_SLIPPAGE_WARNING';
 
+    const recordSeq = ((this as any).recordSeq || 0) + 1;
+    (this as any).recordSeq = recordSeq;
     const record: ExecutionLogRecord = {
-      id: `exec-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `exec-${Date.now()}-${recordSeq}`,
       symbol: params.symbol,
       direction: params.direction,
       lots: params.lots,
