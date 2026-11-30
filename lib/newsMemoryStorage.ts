@@ -242,40 +242,35 @@ export const INITIAL_NARRATIVE_THREADS: NarrativeStoryThread[] = [
 ];
 
 export class NewsMemoryStorageManager {
-  // Load persistent memories
-  public static getMemories(): NewsMemoryEntry[] {
-    if (!isBrowser) return [];
-    try {
-      const data = localStorage.getItem(STORAGE_KEY);
-      if (data) {
-        const parsed = JSON.parse(data);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.sort((a, b) => b.timestamp - a.timestamp);
+  private static memoryEntries: NewsMemoryEntry[] = [];
+  private static memoryThreads: NarrativeStoryThread[] = [...INITIAL_NARRATIVE_THREADS];
+  private static cloudHydrated = false;
+
+  private static hydrateFromCloud(): void {
+    if (this.cloudHydrated || !db) return;
+    this.cloudHydrated = true;
+    const q = query(collection(db, 'news_memories'), orderBy('timestamp', 'desc'), limit(200));
+    getDocs(q)
+      .then((snap) => {
+        if (!snap.empty) {
+          const rows: NewsMemoryEntry[] = [];
+          snap.forEach((d) => rows.push(d.data() as NewsMemoryEntry));
+          this.memoryEntries = rows.sort((a, b) => b.timestamp - a.timestamp);
         }
-      }
-    } catch (e) {
-      console.warn('Error reading news memories from localStorage:', e);
-    }
-    return [];
+      })
+      .catch((e: any) => console.warn('Firestore hydrateNewsMemories notice:', e?.message || e));
   }
 
-  // Load narrative threads
+  // Load persistent memories (Firebase Firestore backed)
+  public static getMemories(): NewsMemoryEntry[] {
+    this.hydrateFromCloud();
+    return [...this.memoryEntries].sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  // Load narrative threads (Firebase Firestore backed)
   public static getNarrativeThreads(): NarrativeStoryThread[] {
-    if (!isBrowser) return INITIAL_NARRATIVE_THREADS;
-    try {
-      const data = localStorage.getItem(THREADS_STORAGE_KEY);
-      if (data) {
-        const parsed = JSON.parse(data);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.warn('Error reading narrative threads from localStorage:', e);
-    }
-    // Seed initial threads if empty
-    this.saveThreadsLocally(INITIAL_NARRATIVE_THREADS);
-    return INITIAL_NARRATIVE_THREADS;
+    this.hydrateFromCloud();
+    return this.memoryThreads;
   }
 
   // Save new memory entry and link to narrative thread (with deduplication & failover)
@@ -355,13 +350,13 @@ export class NewsMemoryStorageManager {
       return t;
     });
 
-    // Save locally
+    // Update in-memory mirror and persist exclusively to Firebase Firestore
     const updatedMemories = [memoryEntry, ...memories.filter(m => m.id !== memoryEntry.id)].slice(0, 200);
     this.saveMemoriesLocally(updatedMemories);
     this.saveThreadsLocally(updatedThreads);
 
-    // Sync to Firestore in background
-    this.syncToFirestore(memoryEntry);
+    // Sync entry document to Firestore in background
+    void this.syncToFirestore(memoryEntry);
 
     return memoryEntry;
   }
@@ -397,21 +392,17 @@ export class NewsMemoryStorageManager {
   }
 
   private static saveMemoriesLocally(memories: NewsMemoryEntry[]): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(memories));
-    } catch (e) {
-      console.warn('Error saving memories locally:', e);
-    }
+    this.memoryEntries = memories;
   }
 
   private static saveThreadsLocally(threads: NarrativeStoryThread[]): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(THREADS_STORAGE_KEY, JSON.stringify(threads));
-    } catch (e) {
-      console.warn('Error saving threads locally:', e);
-    }
+    this.memoryThreads = threads;
+    if (!db) return;
+    setDoc(
+      doc(db, 'narrative_threads', 'default'),
+      cleanForFirestore({ threads, updatedAt: Date.now() }),
+      { merge: true }
+    ).catch((e: any) => console.warn('Firestore saveThreads notice:', e?.message || e));
   }
 
   private static async syncToFirestore(entry: NewsMemoryEntry): Promise<void> {
@@ -423,7 +414,7 @@ export class NewsMemoryStorageManager {
       });
       await setDoc(doc(db, 'news_memories', entry.id), cleaned, { merge: true });
     } catch (e: any) {
-      console.warn('Firestore syncNewsMemory notice (local cache active):', e?.message || e);
+      console.warn('Firestore syncNewsMemory notice:', e?.message || e);
     }
   }
 

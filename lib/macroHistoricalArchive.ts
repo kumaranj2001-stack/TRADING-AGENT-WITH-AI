@@ -366,27 +366,25 @@ export class MacroHistoricalArchiveManager {
    * Initialize archive: loads from storage, purges > 30d, and seeds if empty
    */
   private initializeArchive(): void {
-    if (isBrowser) {
-      try {
-        const stored = localStorage.getItem(HISTORICAL_STORAGE_KEY);
-        if (stored) {
-          const parsed: MacroHistoricalEvent[] = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            this.archiveEvents = this.purgeExpiredEvents(parsed);
-          }
-        }
-      } catch (e) {
-        console.warn('Failed to load historical macro archive from localStorage:', e);
-      }
-    }
-
-    // If empty, seed default 30-day baseline
+    // Seed default 30-day baseline immediately, then hydrate asynchronously from Firestore
     if (this.archiveEvents.length === 0) {
       this.archiveEvents = generateSeededHistorical30DayEvents();
-      this.saveToStorage();
     }
-
     this.lastAuditTimestamp = Date.now();
+    void this.hydrateFromFirestore();
+  }
+
+  private async hydrateFromFirestore(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    try {
+      const { readFirestoreDoc } = await import('./firebaseStore');
+      const cloud = await readFirestoreDoc<{ events?: MacroHistoricalEvent[] }>('macro_historical_archive', 'default');
+      if (cloud?.events && Array.isArray(cloud.events) && cloud.events.length > 0) {
+        this.archiveEvents = this.purgeExpiredEvents(cloud.events);
+      }
+    } catch {
+      // Non-blocking cloud hydration
+    }
   }
 
   /**
@@ -399,18 +397,16 @@ export class MacroHistoricalArchiveManager {
   }
 
   /**
-   * Save current archive to persistent storage
+   * Save current archive directly to Firebase Firestore
    */
   private saveToStorage(): void {
-    if (!isBrowser) return;
-    try {
-      // Always enforce 30-day purge prior to persistence
-      const active = this.purgeExpiredEvents(this.archiveEvents);
-      this.archiveEvents = active;
-      localStorage.setItem(HISTORICAL_STORAGE_KEY, JSON.stringify(active));
-    } catch (e) {
-      console.warn('Failed to persist historical macro archive:', e);
-    }
+    const active = this.purgeExpiredEvents(this.archiveEvents);
+    this.archiveEvents = active;
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('macro_historical_archive', 'default', { events: active });
+      })
+      .catch(() => {});
   }
 
   /**

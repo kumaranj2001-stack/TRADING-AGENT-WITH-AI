@@ -184,23 +184,32 @@ export const INITIAL_JOURNALS: JournalEntry[] = [
 ];
 
 export class JournalStorageManager {
-  // Load all journals
-  public static getJournals(): JournalEntry[] {
-    if (!isBrowser) return INITIAL_JOURNALS;
-    try {
-      const data = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (data) {
-        const parsed: JournalEntry[] = JSON.parse(data);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.sort((a, b) => b.entryTimestamp - a.entryTimestamp);
+  private static memoryJournals: JournalEntry[] = [...INITIAL_JOURNALS];
+  private static cloudHydrationStarted = false;
+
+  private static hydrateFromCloud(): void {
+    if (this.cloudHydrationStarted || !db || typeof window === 'undefined') return;
+    this.cloudHydrationStarted = true;
+    const q = query(collection(db, 'journals'), orderBy('entryTimestamp', 'desc'), limit(200));
+    getDocs(q)
+      .then((snap) => {
+        if (!snap.empty) {
+          const rows: JournalEntry[] = [];
+          snap.forEach((d) => rows.push(d.data() as JournalEntry));
+          this.memoryJournals = rows.sort((a, b) => b.entryTimestamp - a.entryTimestamp);
+        } else {
+          INITIAL_JOURNALS.forEach((j) => void this.syncToFirestore(j));
         }
-      }
-    } catch (e) {
-      console.warn('Error reading journals from localStorage:', e);
-    }
-    // Seed default if empty
-    this.saveAllLocally(INITIAL_JOURNALS);
-    return INITIAL_JOURNALS;
+      })
+      .catch((e: any) => {
+        console.warn('Firestore hydrateJournals notice:', e?.message || e);
+      });
+  }
+
+  // Load all journals (in-memory mirror backed exclusively by Firebase Firestore)
+  public static getJournals(): JournalEntry[] {
+    this.hydrateFromCloud();
+    return [...this.memoryJournals].sort((a, b) => b.entryTimestamp - a.entryTimestamp);
   }
 
   // Save or update an entry
@@ -214,8 +223,8 @@ export class JournalStorageManager {
     } else {
       updated = [entry, ...list];
     }
-    this.saveAllLocally(updated);
-    this.syncToFirestore(entry);
+    this.memoryJournals = updated;
+    void this.syncToFirestore(entry);
   }
 
   // Automatically record trade entry into the immutable journal
@@ -531,21 +540,13 @@ export class JournalStorageManager {
 
   // Reset to initial seed
   public static resetJournals(): void {
-    this.saveAllLocally(INITIAL_JOURNALS);
+    this.memoryJournals = [...INITIAL_JOURNALS];
+    INITIAL_JOURNALS.forEach((entry) => void this.syncToFirestore(entry));
   }
 
   // Export all journals as formatted JSON
   public static exportJournalsAsJson(): string {
     return JSON.stringify(this.getJournals(), null, 2);
-  }
-
-  private static saveAllLocally(journals: JournalEntry[]): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(journals));
-    } catch (e) {
-      console.warn('Error saving journals locally:', e);
-    }
   }
 
   private static async syncToFirestore(entry: JournalEntry): Promise<void> {
@@ -557,7 +558,7 @@ export class JournalStorageManager {
       });
       await setDoc(doc(db, 'journals', entry.id), cleaned, { merge: true });
     } catch (e: any) {
-      console.warn('Firestore syncJournal notice (local cache active):', e?.message || e);
+      console.warn('Firestore syncJournal notice:', e?.message || e);
     }
   }
 }

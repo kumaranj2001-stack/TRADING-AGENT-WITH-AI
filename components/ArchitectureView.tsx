@@ -178,23 +178,23 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ onBackToTerm
         </div>
       </div>
 
-      {/* Backend & Firebase Cloud Firestore + Local Storage Architecture */}
+      {/* Backend & Firebase Cloud Firestore Persistence Architecture */}
       <div className="bg-terminal-950 p-4 rounded-xl border border-terminal-border space-y-3 font-mono text-xs">
         <h4 className="text-white font-bold text-sm flex items-center gap-2">
           <Database className="w-4 h-4 text-amber-400" />
-          <span>Firebase Cloud Firestore Backend & Local Storage Persistence</span>
+          <span>Firebase Cloud Firestore Backend Persistence</span>
         </h4>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div className="p-3 bg-terminal-900 rounded-lg border border-terminal-border">
             <span className="text-amber-400 font-bold block mb-1">1. Firebase Firestore Backend</span>
             <p className="text-slate-400 text-[11px] font-sans">
-              Connected to project <code>trading-autonomous-agent</code>. Automatically synchronizes portfolio state, trade logs, consensus history, and execution parameters to Cloud Firestore in real time.
+              Connected to project <code>ai-trading-128e0</code>. Automatically synchronizes portfolio state, trade logs, consensus history, and execution parameters to Cloud Firestore in real time.
             </p>
           </div>
           <div className="p-3 bg-terminal-900 rounded-lg border border-terminal-border">
-            <span className="text-cyan-400 font-bold block mb-1">2. Local Browser Cache</span>
+            <span className="text-cyan-400 font-bold block mb-1">2. Cloud State Sync</span>
             <p className="text-slate-400 text-[11px] font-sans">
-              All portfolio state, open positions, trade history, risk configurations, and decision logs are also mirrored in browser storage (<code>localStorage</code>) for instant 0ms latency offline/online operation.
+              All portfolio state, open positions, trade history, risk configurations, journals, and decision logs are stored directly in Cloud Firestore collections (`ai-trading-128e0`) with zero browser storage dependencies.
             </p>
           </div>
           <div className="p-3 bg-terminal-900 rounded-lg border border-terminal-border">

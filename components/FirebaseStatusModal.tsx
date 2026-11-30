@@ -130,7 +130,7 @@ service cloud.firestore {
                 )}
                 <div>
                   <div className="text-sm font-bold text-white">
-                    {status?.connected ? 'Cloud Database Connected' : 'Local Cache & Cloud Sync Active'}
+                    {status?.connected ? 'Cloud Database Connected' : 'Cloud Firestore Sync Initializing'}
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {status?.statusText || 'Verifying Firestore socket handshake...'}

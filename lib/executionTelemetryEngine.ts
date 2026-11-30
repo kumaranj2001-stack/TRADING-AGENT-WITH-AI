@@ -73,44 +73,36 @@ export class ExecutionTelemetryEngine {
   }
 
   private loadStorage(): void {
-    if (!isBrowser) return;
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          this.executionLogs = parsed.slice(0, 100);
+    import('./firebaseStore')
+      .then(async ({ readFirestoreDoc }) => {
+        const [logsDoc, cbDoc] = await Promise.all([
+          readFirestoreDoc<{ executionLogs?: ExecutionLogRecord[] }>('execution_telemetry', 'engine'),
+          readFirestoreDoc<{ isTripped?: boolean; reason?: string | null; trippedAt?: number }>('execution_telemetry', 'circuit_breaker'),
+        ]);
+        if (logsDoc?.executionLogs && Array.isArray(logsDoc.executionLogs)) {
+          this.executionLogs = logsDoc.executionLogs.slice(0, 100);
         }
-      }
-
-      const cbStored = localStorage.getItem(CIRCUIT_BREAKER_KEY);
-      if (cbStored) {
-        const cbParsed = JSON.parse(cbStored);
-        if (cbParsed.isTripped && Date.now() - cbParsed.trippedAt < 3600000) {
+        if (cbDoc?.isTripped && cbDoc.trippedAt && Date.now() - cbDoc.trippedAt < 3600000) {
           this.isCircuitBreakerTripped = true;
-          this.circuitBreakerReason = cbParsed.reason;
+          this.circuitBreakerReason = cbDoc.reason ?? null;
         }
-      }
-    } catch (e) {
-      console.warn('Failed to load execution telemetry from localStorage:', e);
-    }
+      })
+      .catch(() => {});
   }
 
   private saveStorage(): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.executionLogs.slice(0, 100)));
-      localStorage.setItem(
-        CIRCUIT_BREAKER_KEY,
-        JSON.stringify({
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('execution_telemetry', 'engine', {
+          executionLogs: this.executionLogs.slice(0, 100),
+        });
+        void writeFirestoreDoc('execution_telemetry', 'circuit_breaker', {
           isTripped: this.isCircuitBreakerTripped,
           reason: this.circuitBreakerReason,
           trippedAt: Date.now(),
-        })
-      );
-    } catch (e) {
-      console.warn('Failed to persist execution telemetry:', e);
-    }
+        });
+      })
+      .catch(() => {});
   }
 
   /**

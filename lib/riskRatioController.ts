@@ -110,35 +110,30 @@ export class RiskRatioController {
   }
 
   private loadFromStorage(): void {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        const saved = window.localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
+    import('./firebaseStore')
+      .then(({ readFirestoreDoc }) => readFirestoreDoc<RiskRatioControllerConfig>('riskRatioConfigs', 'default'))
+      .then((cloud) => {
+        if (cloud && cloud.tiers) {
           this.currentConfig = {
             ...DEFAULT_TIER_RISK_CONFIG,
-            ...parsed,
+            ...cloud,
             zeroVetoEnforced: false,
             tiers: {
               ...DEFAULT_TIER_RISK_CONFIG.tiers,
-              ...(parsed.tiers || {}),
+              ...cloud.tiers,
             },
           };
         }
-      } catch (e) {
-        console.error('Failed to load RiskRatioController config from localStorage:', e);
-      }
-    }
+      })
+      .catch(() => {});
   }
 
   public saveToStorage(): void {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentConfig));
-      } catch (e) {
-        console.error('Failed to persist RiskRatioController config to localStorage:', e);
-      }
-    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('riskRatioConfigs', 'default', this.currentConfig);
+      })
+      .catch(() => {});
   }
 
   public getConfig(): RiskRatioControllerConfig {

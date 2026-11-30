@@ -71,24 +71,22 @@ class VisionSystemLoggerService {
   }
 
   private loadFromStorage(): void {
-    if (typeof window === 'undefined') return;
-    try {
-      const stored = localStorage.getItem('vision_atlas_telemetry_logs');
-      if (stored) {
-        this.logs = JSON.parse(stored);
-      }
-    } catch {
-      // Storage unavailable or invalid
-    }
+    import('./firebaseStore')
+      .then(({ readFirestoreDoc }) => readFirestoreDoc<{ logs?: VisionLogEntry[] }>('vision_atlas_logs', 'default'))
+      .then((cloud) => {
+        if (cloud?.logs && Array.isArray(cloud.logs)) {
+          this.logs = cloud.logs.slice(-50);
+        }
+      })
+      .catch(() => {});
   }
 
   private saveToStorage(): void {
-    if (typeof window === 'undefined') return;
-    try {
-      localStorage.setItem('vision_atlas_telemetry_logs', JSON.stringify(this.logs.slice(-50)));
-    } catch {
-      // Ignore quota errors
-    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('vision_atlas_logs', 'default', { logs: this.logs.slice(-50) });
+      })
+      .catch(() => {});
   }
 
   public subscribe(listener: (entry: VisionLogEntry) => void): () => void {

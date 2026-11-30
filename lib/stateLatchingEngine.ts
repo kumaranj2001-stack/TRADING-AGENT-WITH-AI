@@ -35,43 +35,40 @@ export class StateLatchingEngine {
   }
 
   private hydrateFromStorage(): void {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    try {
-      for (let i = 0; i < window.localStorage.length; i++) {
-        const key = window.localStorage.key(i);
-        if (key && key.startsWith(STORAGE_PREFIX)) {
-          const pair = key.replace(STORAGE_PREFIX, '') as CurrencyPair;
-          const raw = window.localStorage.getItem(key);
-          if (raw) {
-            const parsed: LatchedTradeState = JSON.parse(raw);
-            // Only hydrate if not already expired
+    import('./firebaseStore')
+      .then(({ readFirestoreDoc }) =>
+        readFirestoreDoc<Record<string, LatchedTradeState>>('latched_states', 'active')
+      )
+      .then((cloud) => {
+        if (cloud && typeof cloud === 'object') {
+          Object.entries(cloud).forEach(([pair, parsed]) => {
             if (parsed && parsed.timeWindowExpiryEpochMs > Date.now()) {
-              this.latchedStates.set(pair, parsed);
+              this.latchedStates.set(pair as CurrencyPair, parsed);
             }
-          }
+          });
         }
-      }
-    } catch (e) {
-      console.warn('Failed to hydrate latched trade states from localStorage:', e);
-    }
+      })
+      .catch(() => {});
   }
 
   private persistState(state: LatchedTradeState): void {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    try {
-      window.localStorage.setItem(`${STORAGE_PREFIX}${state.pair}`, JSON.stringify(state));
-    } catch (e) {
-      // Non-blocking
-    }
+    this.latchedStates.set(state.pair, state);
+    const snapshot = Object.fromEntries(this.latchedStates.entries());
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('latched_states', 'active', snapshot, false);
+      })
+      .catch(() => {});
   }
 
   private removePersistedState(pair: CurrencyPair): void {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    try {
-      window.localStorage.removeItem(`${STORAGE_PREFIX}${pair}`);
-    } catch (e) {
-      // Non-blocking
-    }
+    this.latchedStates.delete(pair);
+    const snapshot = Object.fromEntries(this.latchedStates.entries());
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('latched_states', 'active', snapshot, false);
+      })
+      .catch(() => {});
   }
 
   /**
@@ -362,24 +359,15 @@ export class StateLatchingEngine {
   }
 
   /**
-   * Purges all latched trade states across all instruments.
+   * Purges all latched trade states across all instruments and clears Firebase snapshot.
    */
   public purgeAllLatches(): void {
     this.latchedStates.clear();
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        const keysToRemove: string[] = [];
-        for (let i = 0; i < window.localStorage.length; i++) {
-          const key = window.localStorage.key(i);
-          if (key && key.startsWith(STORAGE_PREFIX)) {
-            keysToRemove.push(key);
-          }
-        }
-        keysToRemove.forEach((k) => window.localStorage.removeItem(k));
-      } catch (e) {
-        // Non-blocking
-      }
-    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('latched_states', 'active', {}, false);
+      })
+      .catch(() => {});
   }
 
   /**

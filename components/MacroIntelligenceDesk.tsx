@@ -134,19 +134,20 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
     }
   }, [initialPair]);
 
-  // Load persistent history on mount
+  // Load persistent history from Firebase Firestore on mount
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('qri_macro_intelligence_history');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setHistoryReports(parsed.slice(0, 10));
+    import('@/lib/firebaseStore')
+      .then(({ readFirestoreDoc }) =>
+        readFirestoreDoc<{ reports?: MacroIntelligenceReport[] }>('macro_intelligence_history', 'default')
+      )
+      .then((cloud) => {
+        if (cloud?.reports && Array.isArray(cloud.reports)) {
+          setHistoryReports(cloud.reports.slice(0, 10));
         }
-      }
-    } catch (e) {
-      console.error('Failed to load macro history:', e);
-    }
+      })
+      .catch((e) => {
+        console.warn('Failed to load macro history from Firestore:', e);
+      });
   }, []);
 
   // Filter catalysts
@@ -210,14 +211,14 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
           const rep: MacroIntelligenceReport = json.data;
           setActiveReport(rep);
 
-          // Save to local storage history
+          // Persist to Firebase Firestore history
           const updated = [rep, ...historyReports.slice(0, 9)];
           setHistoryReports(updated);
-          try {
-            localStorage.setItem('qri_macro_intelligence_history', JSON.stringify(updated));
-          } catch (e) {
-            console.error('Storage error:', e);
-          }
+          import('@/lib/firebaseStore')
+            .then(({ writeFirestoreDoc }) => {
+              void writeFirestoreDoc('macro_intelligence_history', 'default', { reports: updated });
+            })
+            .catch((e) => console.warn('Firestore storage notice:', e));
         }
       } catch (err) {
         console.error('Failed to generate report:', err);

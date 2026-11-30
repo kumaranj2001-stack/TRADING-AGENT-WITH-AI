@@ -128,79 +128,57 @@ export class DiagnosticReasoningEngine {
   }
 
   private loadStorage(): void {
-    if (!isBrowser) return;
-    try {
-      // 1. Load entry snapshots
-      const rawSnapshots = localStorage.getItem(SNAPSHOTS_STORAGE_KEY);
-      if (rawSnapshots) {
-        const parsed = JSON.parse(rawSnapshots);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((s: EntryConfluenceSnapshot) => {
+    this.dynamicRules = [INITIAL_SYNTHESIZED_RULE_1051];
+    if (INITIAL_SYNTHESIZED_RULE_1051.failureAudit) {
+      this.diagnosticAudits = [INITIAL_SYNTHESIZED_RULE_1051.failureAudit];
+    }
+    import('./firebaseStore')
+      .then(async ({ readFirestoreDoc }) => {
+        const [snapshotsDoc, rulesDoc, auditsDoc] = await Promise.all([
+          readFirestoreDoc<{ snapshots?: EntryConfluenceSnapshot[] }>('diagnostic_reasoning', 'snapshots'),
+          readFirestoreDoc<{ rules?: FailureConstraintRule[] }>('diagnostic_reasoning', 'rules'),
+          readFirestoreDoc<{ audits?: DiagnosticFailureAudit[] }>('diagnostic_reasoning', 'audits'),
+        ]);
+        if (snapshotsDoc?.snapshots && Array.isArray(snapshotsDoc.snapshots)) {
+          snapshotsDoc.snapshots.forEach((s) => {
             if (s && s.symbol) {
               this.entrySnapshots.set(`${s.symbol}-${s.timestamp}`, s);
             }
           });
         }
-      }
-
-      // 2. Load dynamic rules
-      const rawRules = localStorage.getItem(DYNAMIC_RULES_STORAGE_KEY);
-      if (rawRules) {
-        const parsedRules: FailureConstraintRule[] = JSON.parse(rawRules);
-        if (Array.isArray(parsedRules) && parsedRules.length > 0) {
-          this.dynamicRules = parsedRules;
-        } else {
-          this.dynamicRules = [INITIAL_SYNTHESIZED_RULE_1051];
-          this.saveRules();
+        if (rulesDoc?.rules && Array.isArray(rulesDoc.rules) && rulesDoc.rules.length > 0) {
+          this.dynamicRules = rulesDoc.rules;
         }
-      } else {
-        this.dynamicRules = [INITIAL_SYNTHESIZED_RULE_1051];
-        this.saveRules();
-      }
-
-      // 3. Load diagnostic audits
-      const rawAudits = localStorage.getItem(AUDITS_STORAGE_KEY);
-      if (rawAudits) {
-        const parsedAudits: DiagnosticFailureAudit[] = JSON.parse(rawAudits);
-        if (Array.isArray(parsedAudits)) {
-          this.diagnosticAudits = parsedAudits;
+        if (auditsDoc?.audits && Array.isArray(auditsDoc.audits)) {
+          this.diagnosticAudits = auditsDoc.audits;
         }
-      } else if (INITIAL_SYNTHESIZED_RULE_1051.failureAudit) {
-        this.diagnosticAudits = [INITIAL_SYNTHESIZED_RULE_1051.failureAudit];
-        this.saveAudits();
-      }
-    } catch (e) {
-      console.warn('DiagnosticReasoningEngine: failed to load from storage:', e);
-      this.dynamicRules = [INITIAL_SYNTHESIZED_RULE_1051];
-    }
+      })
+      .catch(() => {});
   }
 
   private saveRules(): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(DYNAMIC_RULES_STORAGE_KEY, JSON.stringify(this.dynamicRules));
-    } catch (e) {
-      console.warn('DiagnosticReasoningEngine: failed to persist rules:', e);
-    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('diagnostic_reasoning', 'rules', { rules: this.dynamicRules });
+      })
+      .catch(() => {});
   }
 
   private saveAudits(): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(this.diagnosticAudits));
-    } catch (e) {
-      console.warn('DiagnosticReasoningEngine: failed to persist audits:', e);
-    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('diagnostic_reasoning', 'audits', { audits: this.diagnosticAudits });
+      })
+      .catch(() => {});
   }
 
   private saveSnapshots(): void {
-    if (!isBrowser) return;
-    try {
-      const array = Array.from(this.entrySnapshots.values()).slice(-50);
-      localStorage.setItem(SNAPSHOTS_STORAGE_KEY, JSON.stringify(array));
-    } catch (e) {
-      console.warn('DiagnosticReasoningEngine: failed to persist snapshots:', e);
-    }
+    const array = Array.from(this.entrySnapshots.values()).slice(-50);
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('diagnostic_reasoning', 'snapshots', { snapshots: array });
+      })
+      .catch(() => {});
   }
 
   /**

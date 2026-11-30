@@ -20,6 +20,7 @@ import { visionSystemLogger } from '@/lib/visionSystemLogger';
 import { VisionAtlasWebSocketClient } from '@/lib/visionAtlasWebSocket';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
+import { BrowserStorageManager } from '@/lib/browserStorage';
 
 export interface InfinityVisionWorkspaceProps {
   pair: CurrencyPair;
@@ -56,16 +57,16 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const [selectedTf, setSelectedTf] = useState<TimeFrame>(initialTf);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (propTheme) return propTheme;
-    if (typeof window !== 'undefined') {
-      const saved = (localStorage.getItem('qri_theme') || localStorage.getItem('apex_theme')) as 'dark' | 'light' | null;
-      if (saved === 'dark' || saved === 'light') return saved;
-    }
-    return 'dark';
+    return BrowserStorageManager.loadTheme();
   });
 
   useEffect(() => {
     if (propTheme && (propTheme === 'light' || propTheme === 'dark')) {
       setTheme(propTheme);
+    } else {
+      BrowserStorageManager.loadThemeFromCloud().then((cloudTheme) => {
+        if (cloudTheme) setTheme(cloudTheme);
+      });
     }
   }, [propTheme]);
   const [chartViewMode, setChartViewMode] = useState<ChartViewMode>('Advanced');
@@ -380,8 +381,8 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const handleToggleTheme = () => {
     const nextTheme = theme === 'light' ? 'dark' : 'light';
     setTheme(nextTheme);
+    BrowserStorageManager.saveTheme(nextTheme);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('qri_theme', nextTheme);
       document.documentElement.classList.remove('dark', 'light');
       document.documentElement.classList.add(nextTheme);
     }

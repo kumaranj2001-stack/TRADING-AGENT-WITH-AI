@@ -679,7 +679,7 @@ export const DedicatedNewsTerminal: React.FC<DedicatedNewsTerminalProps> = ({
         <div className="p-3 bg-terminal-950 border-t border-terminal-border flex flex-wrap items-center justify-between text-xs font-mono text-slate-400 shrink-0">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>All 38 Financial Sources Active • Persistent Memories Synced (LocalStorage + Firestore)</span>
+            <span>All 38 Financial Sources Active • Persistent Memories Synced (Firebase Firestore)</span>
           </div>
           <div className="flex items-center gap-3">
             <span>Overall Sentiment: <strong className="text-white">{sentimentSynthesis.sentimentScore > 0 ? '+' : ''}{sentimentSynthesis.sentimentScore} ({sentimentSynthesis.marketMood.replace('_', ' ')})</strong></span>

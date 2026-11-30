@@ -132,6 +132,7 @@ async function main() {
   console.log('✅ Pillar 9 (Hub + Tear Sheet): Verified full cross-system synthesis.');
 
   console.log('\n🎉 ALL INSTITUTIONAL SUITE TESTS PASSED!');
+  process.exit(0);
 }
 
 main().catch((err) => {

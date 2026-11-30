@@ -473,7 +473,7 @@ export const NewsWireModal: React.FC<NewsWireModalProps> = ({
 
           <div className="hidden lg:flex items-center gap-1.5 text-[10px] text-slate-400">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Real-time persistence enabled (Firestore + Browser Cache)</span>
+            <span>Real-time Cloud Firestore persistence active (ai-trading-128e0)</span>
           </div>
         </div>
 

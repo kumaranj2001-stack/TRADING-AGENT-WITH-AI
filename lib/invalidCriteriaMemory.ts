@@ -130,34 +130,26 @@ export class InvalidCriteriaMemoryManager {
   }
 
   private loadFromStorage(): void {
-    if (!isBrowser) {
-      INITIAL_INVALID_CRITERIA.forEach(c => this.criteria.set(c.criterionId, c));
-      return;
-    }
-
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed: InvalidCriterionRecord[] = JSON.parse(raw);
-        parsed.forEach(c => this.criteria.set(c.criterionId, c));
-      } else {
-        INITIAL_INVALID_CRITERIA.forEach(c => this.criteria.set(c.criterionId, c));
-        this.saveToStorage();
-      }
-    } catch (e) {
-      console.warn('Error reading invalid criteria from localStorage:', e);
-      INITIAL_INVALID_CRITERIA.forEach(c => this.criteria.set(c.criterionId, c));
-    }
+    INITIAL_INVALID_CRITERIA.forEach(c => this.criteria.set(c.criterionId, c));
+    import('./firebaseStore')
+      .then(({ readFirestoreDoc }) => readFirestoreDoc<{ items?: InvalidCriterionRecord[] }>('invalid_criteria', 'default'))
+      .then((cloud) => {
+        if (cloud?.items && Array.isArray(cloud.items)) {
+          cloud.items.forEach(c => this.criteria.set(c.criterionId, c));
+        } else {
+          this.saveToStorage();
+        }
+      })
+      .catch(() => {});
   }
 
   private saveToStorage(): void {
-    if (!isBrowser) return;
-    try {
-      const arr = Array.from(this.criteria.values());
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
-    } catch (e) {
-      console.warn('Error saving invalid criteria to localStorage:', e);
-    }
+    const arr = Array.from(this.criteria.values());
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('invalid_criteria', 'default', { items: arr });
+      })
+      .catch(() => {});
   }
 
   /**

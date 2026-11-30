@@ -57,27 +57,22 @@ export class ExecutionTelemetryLogger {
   }
 
   private loadFromStorage(): void {
-    if (!isBrowser) return;
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed: ExecutionLogEntry[] = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          this.logs = parsed.slice(0, 200);
+    import('./firebaseStore')
+      .then(({ readFirestoreDoc }) => readFirestoreDoc<{ logs?: ExecutionLogEntry[] }>('execution_telemetry', 'logs'))
+      .then((cloud) => {
+        if (cloud?.logs && Array.isArray(cloud.logs)) {
+          this.logs = cloud.logs.slice(0, 200);
         }
-      }
-    } catch (e) {
-      console.warn('Failed to load execution telemetry logs:', e);
-    }
+      })
+      .catch(() => {});
   }
 
   private saveToStorage(): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.logs.slice(0, 200)));
-    } catch (e) {
-      console.warn('Failed to save execution telemetry logs:', e);
-    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('execution_telemetry', 'logs', { logs: this.logs.slice(0, 200) });
+      })
+      .catch(() => {});
   }
 
   /**
@@ -194,13 +189,11 @@ export class ExecutionTelemetryLogger {
 
   public clearLogs(): void {
     this.logs = [];
-    if (isBrowser) {
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch (e) {
-        console.warn('Failed to clear execution logs:', e);
-      }
-    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('execution_telemetry', 'logs', { logs: [] }, false);
+      })
+      .catch(() => {});
   }
 }
 

@@ -149,7 +149,7 @@ export const RiskRatioControllerModal: React.FC<RiskRatioControllerModalProps> =
   const handleSave = async () => {
     setSaveStatus('saving');
     try {
-      // 1. Update singleton controller & localStorage
+      // 1. Update singleton controller & sync to Firebase Firestore
       const updated = riskRatioController.updateConfig(config);
 
       // 2. Persist to API backend

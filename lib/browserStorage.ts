@@ -1,54 +1,23 @@
-import { ExecutionMode, Position, SwarmConsensusResult, TradeHistoryItem } from './types';
+import { ExecutionMode, SwarmConsensusResult, TradeHistoryItem } from './types';
 import { PortfolioState, INITIAL_PORTFOLIO } from './store';
 import { DEFAULT_RISK_CONFIG, RiskManagerConfig } from './agents/RiskManager';
 import { db, firebaseConfig } from './firebase';
-import { 
-  doc, 
-  setDoc, 
-  getDoc, 
-  collection, 
-  addDoc, 
-  query, 
-  orderBy, 
-  limit, 
-  getDocs, 
+import { cleanForFirestore, writeFirestoreDoc, readFirestoreDoc } from './firebaseStore';
+import {
+  doc,
+  setDoc,
+  getDoc,
+  collection,
+  addDoc,
+  query,
+  orderBy,
+  limit,
+  getDocs,
   onSnapshot,
-  Unsubscribe
+  Unsubscribe,
 } from 'firebase/firestore';
 
-const STORAGE_KEYS = {
-  PORTFOLIO: 'qri_storage_portfolio_v2',
-  RISK_CONFIG: 'qri_storage_risk_config_v2',
-  EXECUTION_MODE: 'qri_storage_execution_mode_v2',
-  NEWS_CACHE: 'qri_storage_news_cache_v2',
-  CONSENSUS_HISTORY: 'qri_storage_consensus_history_v2',
-};
-
-const LEGACY_STORAGE_KEYS = {
-  PORTFOLIO: 'apex_storage_portfolio_v2',
-  RISK_CONFIG: 'apex_storage_risk_config_v2',
-  EXECUTION_MODE: 'apex_storage_execution_mode_v2',
-  NEWS_CACHE: 'apex_storage_news_cache_v2',
-  CONSENSUS_HISTORY: 'apex_storage_consensus_history_v2',
-};
-
 const isBrowser = typeof window !== 'undefined';
-
-// Utility to strip undefined properties for Firestore compatibility
-function cleanForFirestore<T>(data: T): any {
-  if (data === undefined) return null;
-  if (data === null || typeof data !== 'object') return data;
-  if (Array.isArray(data)) {
-    return data.map(cleanForFirestore);
-  }
-  const cleanObj: Record<string, any> = {};
-  for (const [key, val] of Object.entries(data as Record<string, any>)) {
-    if (val !== undefined) {
-      cleanObj[key] = cleanForFirestore(val);
-    }
-  }
-  return cleanObj;
-}
 
 export interface FirebaseConnectionStatus {
   connected: boolean;
@@ -63,24 +32,18 @@ export class BrowserStorageManager {
   private static lastSyncTimestamp: number = Date.now();
   private static isFirestoreAvailable: boolean = true;
 
+  // Authoritative in-memory runtime mirror (all persistence backed exclusively by Firebase Firestore)
+  private static memoryPortfolio: PortfolioState = INITIAL_PORTFOLIO;
+  private static memoryRiskConfig: RiskManagerConfig = DEFAULT_RISK_CONFIG;
+  private static memoryExecutionMode: ExecutionMode = 'MANUAL';
+  private static memoryTheme: 'dark' | 'light' = 'dark';
+  private static memoryConsensusHistory: SwarmConsensusResult[] = [];
+
   // ==========================================================
-  // 1. Portfolio Persistence (Firebase Firestore + Local Cache)
+  // 1. Portfolio Persistence (Firebase Firestore Exclusive)
   // ==========================================================
   public static loadPortfolio(): PortfolioState {
-    if (!isBrowser) return INITIAL_PORTFOLIO;
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.PORTFOLIO) || localStorage.getItem(LEGACY_STORAGE_KEYS.PORTFOLIO);
-      if (data) {
-        const parsed = JSON.parse(data);
-        return {
-          ...INITIAL_PORTFOLIO,
-          ...parsed,
-        };
-      }
-    } catch (e) {
-      console.warn('Error reading portfolio from browser localStorage:', e);
-    }
-    return INITIAL_PORTFOLIO;
+    return this.memoryPortfolio;
   }
 
   public static async loadPortfolioFromCloud(): Promise<PortfolioState | null> {
@@ -89,8 +52,10 @@ export class BrowserStorageManager {
       const docRef = doc(db, 'portfolios', 'default');
       const docSnap = await getDoc(docRef);
       if (docSnap.exists()) {
-        const data = docSnap.data() as PortfolioState;
-        this.savePortfolioToLocal(data);
+        const data = { ...INITIAL_PORTFOLIO, ...(docSnap.data() as PortfolioState) };
+        this.memoryPortfolio = data;
+        this.lastSyncTimestamp = Date.now();
+        this.isFirestoreAvailable = true;
         return data;
       }
     } catch (e: any) {
@@ -101,24 +66,12 @@ export class BrowserStorageManager {
   }
 
   public static savePortfolio(portfolio: PortfolioState): void {
-    // 1. Synchronously save to local cache for 0ms UI latency
-    this.savePortfolioToLocal(portfolio);
-
-    // 2. Asynchronously sync to Firebase Firestore
+    this.memoryPortfolio = portfolio;
     this.savePortfolioToCloud(portfolio);
   }
 
-  private static savePortfolioToLocal(portfolio: PortfolioState): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.PORTFOLIO, JSON.stringify(portfolio));
-    } catch (e) {
-      console.warn('Error saving portfolio to browser localStorage:', e);
-    }
-  }
-
   private static async savePortfolioToCloud(portfolio: PortfolioState): Promise<void> {
-    if (!db) return;
+    if (!db || !isBrowser) return;
     try {
       const cleaned = cleanForFirestore({
         ...portfolio,
@@ -128,25 +81,29 @@ export class BrowserStorageManager {
       this.lastSyncTimestamp = Date.now();
       this.isFirestoreAvailable = true;
     } catch (e: any) {
-      console.warn('Firestore savePortfolioNotice (falling back to local cache):', e?.message || e);
+      console.warn('Firestore savePortfolioNotice:', e?.message || e);
       this.isFirestoreAvailable = false;
     }
   }
 
-  // Real-time Firestore Portfolio Listener
   public static subscribeToPortfolio(onUpdate: (portfolio: PortfolioState) => void): Unsubscribe | null {
     if (!db || !isBrowser) return null;
     try {
       const docRef = doc(db, 'portfolios', 'default');
-      return onSnapshot(docRef, (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as PortfolioState;
-          this.savePortfolioToLocal(data);
-          onUpdate(data);
+      return onSnapshot(
+        docRef,
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const data = { ...INITIAL_PORTFOLIO, ...(docSnap.data() as PortfolioState) };
+            this.memoryPortfolio = data;
+            this.lastSyncTimestamp = Date.now();
+            onUpdate(data);
+          }
+        },
+        (error) => {
+          console.warn('Firestore portfolio snapshot listener notice:', error.message);
         }
-      }, (error) => {
-        console.warn('Firestore portfolio snapshot listener notice:', error.message);
-      });
+      );
     } catch (e) {
       console.warn('Failed to attach Firestore snapshot listener:', e);
       return null;
@@ -154,26 +111,10 @@ export class BrowserStorageManager {
   }
 
   // ==========================================================
-  // 2. Risk Manager Config Persistence (Firebase + Local Cache)
+  // 2. Risk Manager Config Persistence (Firebase Firestore Exclusive)
   // ==========================================================
   public static loadRiskConfig(): RiskManagerConfig {
-    if (!isBrowser) return DEFAULT_RISK_CONFIG;
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.RISK_CONFIG) || localStorage.getItem(LEGACY_STORAGE_KEYS.RISK_CONFIG);
-      if (data) {
-        const parsed = JSON.parse(data);
-        return {
-          ...DEFAULT_RISK_CONFIG,
-          ...parsed,
-          maxRiskPerTradePercent: Math.min(1.5, Math.max(0.2, Number(parsed.maxRiskPerTradePercent || 1.5))),
-          maxDailyDrawdownPercent: Math.min(3.0, Math.max(1.0, Number(parsed.maxDailyDrawdownPercent || 3.0))),
-          minRiskRewardRatio: Math.max(3.0, Number(parsed.minRiskRewardRatio || 3.0)),
-        };
-      }
-    } catch (e) {
-      console.warn('Error reading risk config from browser localStorage:', e);
-    }
-    return DEFAULT_RISK_CONFIG;
+    return this.memoryRiskConfig;
   }
 
   public static async loadRiskConfigFromCloud(): Promise<RiskManagerConfig | null> {
@@ -182,9 +123,16 @@ export class BrowserStorageManager {
       const docRef = doc(db, 'riskConfigs', 'default');
       const docSnap = await getDoc(docRef);
       if (docSnap.exists()) {
-        const data = docSnap.data() as RiskManagerConfig;
-        this.saveRiskConfigToLocal(data);
-        return data;
+        const parsed = docSnap.data() as RiskManagerConfig;
+        const normalized: RiskManagerConfig = {
+          ...DEFAULT_RISK_CONFIG,
+          ...parsed,
+          maxRiskPerTradePercent: Math.min(1.5, Math.max(0.2, Number(parsed.maxRiskPerTradePercent || 1.5))),
+          maxDailyDrawdownPercent: Math.min(3.0, Math.max(1.0, Number(parsed.maxDailyDrawdownPercent || 3.0))),
+          minRiskRewardRatio: Math.max(1.5, Number(parsed.minRiskRewardRatio || 1.5)),
+        };
+        this.memoryRiskConfig = normalized;
+        return normalized;
       }
     } catch (e: any) {
       console.warn('Firestore loadRiskConfigNotice:', e?.message || e);
@@ -193,21 +141,12 @@ export class BrowserStorageManager {
   }
 
   public static saveRiskConfig(config: RiskManagerConfig): void {
-    this.saveRiskConfigToLocal(config);
+    this.memoryRiskConfig = config;
     this.saveRiskConfigToCloud(config);
   }
 
-  private static saveRiskConfigToLocal(config: RiskManagerConfig): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.RISK_CONFIG, JSON.stringify(config));
-    } catch (e) {
-      console.warn('Error saving risk config to browser localStorage:', e);
-    }
-  }
-
   private static async saveRiskConfigToCloud(config: RiskManagerConfig): Promise<void> {
-    if (!db) return;
+    if (!db || !isBrowser) return;
     try {
       const cleaned = cleanForFirestore({
         ...config,
@@ -221,52 +160,50 @@ export class BrowserStorageManager {
   }
 
   // ==========================================================
-  // 3. Execution Mode Persistence (Firebase + Local Cache)
+  // 3. Execution Mode & Theme Preferences (Firebase Firestore Exclusive)
   // ==========================================================
   public static loadExecutionMode(): ExecutionMode {
-    if (!isBrowser) return 'MANUAL';
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.EXECUTION_MODE) || localStorage.getItem(LEGACY_STORAGE_KEYS.EXECUTION_MODE);
-      if (data === 'MANUAL' || data === 'SEMI_AUTONOMOUS' || data === 'FULL_AUTOPILOT') {
-        return data;
-      }
-    } catch (e) {
-      console.warn('Error reading execution mode from browser localStorage:', e);
+    return this.memoryExecutionMode;
+  }
+
+  public static async loadExecutionModeFromCloud(): Promise<ExecutionMode | null> {
+    const data = await readFirestoreDoc<{ mode?: ExecutionMode }>('settings', 'executionMode');
+    if (data?.mode === 'MANUAL' || data?.mode === 'SEMI_AUTONOMOUS' || data?.mode === 'FULL_AUTOPILOT') {
+      this.memoryExecutionMode = data.mode;
+      return data.mode;
     }
-    return 'MANUAL';
+    return null;
   }
 
   public static saveExecutionMode(mode: ExecutionMode): void {
-    if (isBrowser) {
-      try {
-        localStorage.setItem(STORAGE_KEYS.EXECUTION_MODE, mode);
-      } catch (e) {
-        console.warn('Error saving execution mode to browser localStorage:', e);
-      }
-    }
+    this.memoryExecutionMode = mode;
+    writeFirestoreDoc('settings', 'executionMode', { mode });
+  }
 
-    if (db) {
-      setDoc(doc(db, 'settings', 'executionMode'), { mode, updatedAt: Date.now() }, { merge: true })
-        .catch(err => console.warn('Firestore saveExecutionMode notice:', err?.message || err));
+  public static loadTheme(): 'dark' | 'light' {
+    return this.memoryTheme;
+  }
+
+  public static async loadThemeFromCloud(): Promise<'dark' | 'light' | null> {
+    const data = await readFirestoreDoc<{ theme?: 'dark' | 'light' }>('settings', 'preferences');
+    if (data?.theme === 'dark' || data?.theme === 'light') {
+      this.memoryTheme = data.theme;
+      return data.theme;
     }
+    return null;
+  }
+
+  public static saveTheme(theme: 'dark' | 'light'): void {
+    this.memoryTheme = theme;
+    writeFirestoreDoc('settings', 'preferences', { theme });
   }
 
   // ==========================================================
-  // 4. Consensus & Decision History (Firebase + Local Cache)
+  // 4. Consensus & Decision History (Firebase Firestore Exclusive)
   // ==========================================================
   public static saveConsensusResult(result: SwarmConsensusResult): void {
-    // 1. Local Cache
-    if (isBrowser) {
-      try {
-        const existing = this.loadConsensusHistory();
-        const updated = [result, ...existing.slice(0, 19)]; // Keep latest 20
-        localStorage.setItem(STORAGE_KEYS.CONSENSUS_HISTORY, JSON.stringify(updated));
-      } catch (e) {
-        console.warn('Error saving consensus to browser localStorage:', e);
-      }
-    }
+    this.memoryConsensusHistory = [result, ...this.memoryConsensusHistory.slice(0, 19)];
 
-    // 2. Firebase Cloud Log
     if (db) {
       const entry = cleanForFirestore({
         pair: result.pair,
@@ -286,14 +223,7 @@ export class BrowserStorageManager {
   }
 
   public static loadConsensusHistory(): SwarmConsensusResult[] {
-    if (!isBrowser) return [];
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.CONSENSUS_HISTORY) || localStorage.getItem(LEGACY_STORAGE_KEYS.CONSENSUS_HISTORY);
-      if (data) return JSON.parse(data);
-    } catch (e) {
-      console.warn('Error reading consensus history from browser localStorage:', e);
-    }
-    return [];
+    return this.memoryConsensusHistory;
   }
 
   public static async loadConsensusHistoryFromCloud(): Promise<any[]> {
@@ -302,8 +232,8 @@ export class BrowserStorageManager {
       const q = query(collection(db, 'consensus_history'), orderBy('timestamp', 'desc'), limit(20));
       const querySnapshot = await getDocs(q);
       const results: any[] = [];
-      querySnapshot.forEach((doc) => {
-        results.push({ id: doc.id, ...doc.data() });
+      querySnapshot.forEach((docSnap) => {
+        results.push({ id: docSnap.id, ...docSnap.data() });
       });
       return results;
     } catch (e: any) {
@@ -313,7 +243,7 @@ export class BrowserStorageManager {
   }
 
   // ==========================================================
-  // 5. Direct Trade Execution Logger
+  // 5. Direct Trade Execution Logger (Firebase Firestore)
   // ==========================================================
   public static async logTradeToCloud(trade: TradeHistoryItem): Promise<void> {
     if (!db) return;
@@ -323,6 +253,7 @@ export class BrowserStorageManager {
         loggedAt: Date.now(),
       });
       await addDoc(collection(db, 'trades'), cleaned);
+      this.lastSyncTimestamp = Date.now();
     } catch (e: any) {
       console.warn('Firestore logTradeNotice:', e?.message || e);
     }
@@ -341,24 +272,25 @@ export class BrowserStorageManager {
     };
 
     if (!db) {
-      status.statusText = 'Firebase SDK not initialized (Offline Local Cache Mode)';
+      status.statusText = 'Firebase SDK not initialized';
       return status;
     }
 
     try {
-      // Test read to check Firestore accessibility
       const testDocRef = doc(db, 'portfolios', 'default');
       await getDoc(testDocRef);
       status.connected = true;
-      status.statusText = 'Connected to Firebase Firestore Cloud';
+      status.statusText = `Connected to Firebase Firestore Cloud (${firebaseConfig.projectId})`;
       this.isFirestoreAvailable = true;
+      this.lastSyncTimestamp = Date.now();
+      status.lastSyncedAt = this.lastSyncTimestamp;
     } catch (e: any) {
       status.connected = false;
       status.error = e?.message || String(e);
       if (e?.code === 'permission-denied') {
-        status.statusText = 'Firebase Connected (Firestore Security Rules need read/write permission)';
+        status.statusText = 'Firebase Connected (Firestore Security Rules require read/write permission)';
       } else {
-        status.statusText = 'Local Cache Active (Cloud Sync Resumes When Online)';
+        status.statusText = 'Firestore Cloud sync awaiting network / Firestore database activation';
       }
     }
 
@@ -366,24 +298,18 @@ export class BrowserStorageManager {
   }
 
   // ==========================================================
-  // 7. Reset All Local & Cloud Storage
+  // 7. Reset Cloud & Runtime State
   // ==========================================================
   public static resetAll(): void {
-    if (isBrowser) {
-      try {
-        Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
-      } catch (e) {
-        console.warn('Error clearing browser localStorage:', e);
-      }
-    }
+    this.memoryPortfolio = INITIAL_PORTFOLIO;
+    this.memoryRiskConfig = DEFAULT_RISK_CONFIG;
+    this.memoryExecutionMode = 'MANUAL';
+    this.memoryConsensusHistory = [];
 
     if (db) {
-      const resetState = cleanForFirestore({
-        ...INITIAL_PORTFOLIO,
-        updatedAt: Date.now(),
-      });
-      setDoc(doc(db, 'portfolios', 'default'), resetState)
-        .catch(err => console.warn('Firestore reset notice:', err));
+      writeFirestoreDoc('portfolios', 'default', INITIAL_PORTFOLIO, false);
+      writeFirestoreDoc('riskConfigs', 'default', DEFAULT_RISK_CONFIG, false);
+      writeFirestoreDoc('settings', 'executionMode', { mode: 'MANUAL' }, false);
     }
   }
 }

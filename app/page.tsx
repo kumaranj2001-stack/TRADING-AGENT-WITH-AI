@@ -99,7 +99,7 @@ export default function Home() {
   const [opportunities, setOpportunities] = useState<MarketScannerOpportunity[]>([]);
   const [isScanning, setIsScanning] = useState<boolean>(false);
 
-  // Portfolio State (Backed by Firebase Firestore + Local Storage)
+  // Portfolio State (Backed exclusively by Firebase Cloud Firestore)
   const [portfolio, setPortfolio] = useState<PortfolioState>(INITIAL_PORTFOLIO);
   const portfolioRef = useRef(portfolio);
   portfolioRef.current = portfolio;
@@ -125,23 +125,24 @@ export default function Home() {
 
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
-  // Hydrate theme from localStorage
+  // Hydrate theme & execution mode from Firebase Firestore
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const savedTheme = (localStorage.getItem('qri_theme') || localStorage.getItem('apex_theme')) as 'dark' | 'light' | null;
+    BrowserStorageManager.loadThemeFromCloud().then((savedTheme) => {
       if (savedTheme === 'light' || savedTheme === 'dark') {
         setTheme(savedTheme);
-        document.documentElement.classList.remove('dark', 'light');
-        document.documentElement.classList.add(savedTheme);
+        if (typeof window !== 'undefined') {
+          document.documentElement.classList.remove('dark', 'light');
+          document.documentElement.classList.add(savedTheme);
+        }
       }
-    }
+    });
   }, []);
 
   const handleToggleTheme = () => {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
     setTheme(nextTheme);
+    BrowserStorageManager.saveTheme(nextTheme);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('qri_theme', nextTheme);
       document.documentElement.classList.remove('dark', 'light');
       document.documentElement.classList.add(nextTheme);
     }
@@ -153,15 +154,11 @@ export default function Home() {
     setTimeout(() => setNotification(null), 4500);
   };
 
-  // 1. Initial Load from Local Storage & Real-Time Firebase Sync
+  // 1. Initial Runtime State & Real-Time Firebase Firestore Hydration
   useEffect(() => {
-    // Immediate local cache hydration (0ms UI latency)
-    const savedPortfolio = BrowserStorageManager.loadPortfolio();
-    setPortfolio(savedPortfolio);
-    const savedRisk = BrowserStorageManager.loadRiskConfig();
-    setRiskConfig(savedRisk);
-    const savedMode = BrowserStorageManager.loadExecutionMode();
-    setExecutionMode(savedMode);
+    setPortfolio(BrowserStorageManager.loadPortfolio());
+    setRiskConfig(BrowserStorageManager.loadRiskConfig());
+    setExecutionMode(BrowserStorageManager.loadExecutionMode());
 
     // Asynchronous Cloud Firestore Hydration
     BrowserStorageManager.loadPortfolioFromCloud().then(cloudPort => {
@@ -169,6 +166,9 @@ export default function Home() {
     });
     BrowserStorageManager.loadRiskConfigFromCloud().then(cloudRisk => {
       if (cloudRisk) setRiskConfig(cloudRisk);
+    });
+    BrowserStorageManager.loadExecutionModeFromCloud().then(cloudMode => {
+      if (cloudMode) setExecutionMode(cloudMode);
     });
 
     // Real-time Firestore Portfolio Listener
@@ -1680,7 +1680,7 @@ export default function Home() {
         )}
       </main>
 
-      {/* Settings Modal (Persisted in Local Browser Storage & Firebase) */}
+      {/* Settings Modal (Persisted in Firebase Cloud Firestore) */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}

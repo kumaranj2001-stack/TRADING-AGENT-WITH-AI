@@ -1,12 +1,10 @@
 import { NewsArticle, News24HourBufferState, CurrencyPair } from './types';
+import { writeFirestoreDoc, readFirestoreDoc } from './firebaseStore';
 
-const BUFFER_STORAGE_KEY = 'qri_news_24h_buffer_v2';
 const BUFFER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
-const isBrowser = typeof window !== 'undefined';
-
 /**
- * 24-Hour Rolling Memory Buffer
+ * 24-Hour Rolling Memory Buffer (Firebase Firestore Backed)
  * 
  * Guarantees zero data loss across page refreshes, tab switches, and network reconnections.
  * Actively caches verified institutional news across ALL impact levels (High, Medium, Low),
@@ -19,9 +17,8 @@ export class News24HourBufferManager {
   private lastHydrated: number = 0;
 
   private constructor() {
-    if (isBrowser) {
-      this.loadFromStorage();
-    }
+    this.loadFromStorage();
+    void this.hydrateFromCloud();
   }
 
   public static getInstance(): News24HourBufferManager {
@@ -31,46 +28,37 @@ export class News24HourBufferManager {
     return News24HourBufferManager.instance;
   }
 
+  private async hydrateFromCloud(): Promise<void> {
+    const cloud = await readFirestoreDoc<{ articles?: NewsArticle[] }>('news_24h_buffer', 'default');
+    if (cloud?.articles && Array.isArray(cloud.articles)) {
+      const now = Date.now();
+      const fresh = cloud.articles.filter(a => a.timestamp && (now - a.timestamp) < BUFFER_TTL_MS);
+      this.memoryCache = fresh.sort((a, b) => b.timestamp - a.timestamp).slice(0, 500);
+      this.lastHydrated = now;
+    }
+  }
+
   /**
-   * Immediately load cached articles from browser localStorage and purge expired items
+   * Synchronously returns active 24h articles purged of expired items (>24h)
    */
   public loadFromStorage(): NewsArticle[] {
-    if (!isBrowser) return this.memoryCache;
-
-    try {
-      const raw = localStorage.getItem(BUFFER_STORAGE_KEY);
-      if (raw) {
-        const parsed: NewsArticle[] = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          const now = Date.now();
-          // Purge records older than 24 hours
-          const fresh = parsed.filter(a => a.timestamp && (now - a.timestamp) < BUFFER_TTL_MS);
-          this.memoryCache = fresh.sort((a, b) => b.timestamp - a.timestamp);
-          this.lastHydrated = now;
-
-          // If pruning removed old items, save back
-          if (fresh.length !== parsed.length) {
-            this.saveToStorage();
-          }
-          return this.memoryCache;
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to load 24h news buffer from localStorage:', e);
+    const now = Date.now();
+    const fresh = this.memoryCache.filter(a => a.timestamp && (now - a.timestamp) < BUFFER_TTL_MS);
+    if (fresh.length !== this.memoryCache.length) {
+      this.memoryCache = fresh.sort((a, b) => b.timestamp - a.timestamp);
+      this.saveToStorage();
     }
+    this.lastHydrated = now;
     return this.memoryCache;
   }
 
   /**
-   * Save current cache to localStorage
+   * Persist current 24h buffer directly to Firebase Firestore
    */
   private saveToStorage(): void {
-    if (!isBrowser) return;
-    try {
-      localStorage.setItem(BUFFER_STORAGE_KEY, JSON.stringify(this.memoryCache.slice(0, 500)));
-    } catch (e) {
-      console.warn('Failed to save 24h news buffer to localStorage:', e);
-    }
+    void writeFirestoreDoc('news_24h_buffer', 'default', {
+      articles: this.memoryCache.slice(0, 500),
+    });
   }
 
   /**
@@ -189,17 +177,11 @@ export class News24HourBufferManager {
   }
 
   /**
-   * Clear all items in 24h buffer
+   * Clear all items in 24h buffer and reset Firestore snapshot
    */
   public clearBuffer(): void {
     this.memoryCache = [];
-    if (isBrowser) {
-      try {
-        localStorage.removeItem(BUFFER_STORAGE_KEY);
-      } catch (e) {
-        console.warn('Failed to clear 24h buffer:', e);
-      }
-    }
+    void writeFirestoreDoc('news_24h_buffer', 'default', { articles: [] }, false);
   }
 
   private getFingerprint(a: NewsArticle): string {

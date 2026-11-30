@@ -259,6 +259,12 @@ export class UnifiedLedgerService {
     this.state.circuitBreakerTripped = drawdownBreached;
     this.state.lastUpdated = Date.now();
 
+    import('../firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('unified_ledger', 'default', this.getSnapshot());
+      })
+      .catch(() => {});
+
     return {
       remainingPositions,
       closedEvents,
