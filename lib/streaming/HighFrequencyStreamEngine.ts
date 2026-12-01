@@ -45,6 +45,15 @@ export type StatusSubscriber = (status: StreamStatus, transport: string, latency
 
 export class HighFrequencyStreamClient {
   private static instances: Map<string, HighFrequencyStreamClient> = new Map();
+  private static globalFrozen: boolean = false;
+
+  public static setGlobalFrozen(frozen: boolean): void {
+    if (this.globalFrozen === frozen) return;
+    this.globalFrozen = frozen;
+    this.instances.forEach((inst) => {
+      inst.reconnect();
+    });
+  }
 
   private symbol: string;
   private timeframe: string;
@@ -181,7 +190,8 @@ export class HighFrequencyStreamClient {
     }
 
     try {
-      const url = `/api/research/stream?symbol=${encodeURIComponent(this.symbol)}&timeframe=${encodeURIComponent(this.timeframe)}`;
+      const frozenParam = HighFrequencyStreamClient.globalFrozen ? '&frozen=1' : '';
+      const url = `/api/research/stream?symbol=${encodeURIComponent(this.symbol)}&timeframe=${encodeURIComponent(this.timeframe)}${frozenParam}`;
       const es = new EventSource(url);
       this.es = es;
       this.transport = 'SSE_HIGH_FREQ';

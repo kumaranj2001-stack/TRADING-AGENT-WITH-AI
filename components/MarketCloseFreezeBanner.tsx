@@ -73,7 +73,8 @@ export const MarketCloseFreezeBanner: React.FC<MarketCloseFreezeBannerProps> = (
   const handleToggleOverride = () => {
     const next = !isManualOverride;
     setIsManualOverride(next);
-    MarketSessionManager.setManualFreeze(!next && sessionInfo.isFrozen);
+    MarketSessionManager.setManualFreeze(false);
+    MarketSessionManager.setSimulationOverride(next);
     if (onToggleManualOverride) {
       onToggleManualOverride(next);
     }

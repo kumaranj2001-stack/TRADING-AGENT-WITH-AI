@@ -435,6 +435,9 @@ export default function Home() {
 
       const result = await AutonomousSwarmEngine.executeAutonomousCycle(chartCandles.length > 0 ? chartCandles : undefined);
       if (result) {
+        if (result.pair !== selectedPairRef.current) {
+          return null;
+        }
         setConsensus(result);
         BrowserStorageManager.saveConsensusResult(result);
         executeAutopilotOrder(result);
@@ -725,6 +728,7 @@ export default function Home() {
     setCandles(newCandles);
 
     // 4. Update selected pair, ref, segment, and session freeze state atomically
+    MarketSessionManager.setSimulationOverride(false);
     setSelectedPair(newPair);
     selectedPairRef.current = newPair;
     const newSegment = getMarketSegmentForSymbol(newPair);
@@ -1295,15 +1299,22 @@ export default function Home() {
         isMarketFrozen={isMarketFrozen}
         sessionInfo={sessionInfo}
         onToggleFreeze={() => {
-          const next = !isMarketFrozen;
-          MarketSessionManager.setManualFreeze(next);
-          setIsMarketFrozen(next);
-          if (next) {
+          const nextFreeze = !isMarketFrozen;
+          if (nextFreeze) {
+            MarketSessionManager.setManualFreeze(true);
             LiveMarketFeedManager.stopLiveFeed();
           } else {
+            MarketSessionManager.setManualFreeze(false);
+            const postClear = MarketSessionManager.getMarketSessionInfo(selectedPair);
+            if (!postClear.isOpen) {
+              MarketSessionManager.setSimulationOverride(true);
+            }
             LiveMarketFeedManager.startLiveFeed(selectedPair, timeframe, 1500);
           }
-          showNotification(next ? '❄️ Global State Freeze activated.' : '🟢 Trading resumed. Global State Unfrozen.');
+          const updatedSession = MarketSessionManager.getMarketSessionInfo(selectedPair);
+          setSessionInfo(updatedSession);
+          setIsMarketFrozen(updatedSession.isFrozen);
+          showNotification(updatedSession.isFrozen ? '❄️ Global State Freeze activated.' : '🟢 Trading resumed. Global State Unfrozen.');
         }}
         cycleNumber={consensus?.autonomousLoopTelemetry?.cycleNumber || swarmTelemetry?.cycleCount}
       />
@@ -1326,9 +1337,15 @@ export default function Home() {
             sessionInfo={sessionInfo}
             theme={theme}
             onToggleManualOverride={(override) => {
-              const frozen = !override && MarketSessionManager.isMarketFrozen(selectedPair);
-              setIsMarketFrozen(frozen);
-              showNotification(frozen ? '❄️ State re-frozen.' : '🟢 State temporarily unfrozen for simulation.');
+              const updatedSession = MarketSessionManager.getMarketSessionInfo(selectedPair);
+              setSessionInfo(updatedSession);
+              setIsMarketFrozen(updatedSession.isFrozen);
+              if (updatedSession.isFrozen) {
+                LiveMarketFeedManager.stopLiveFeed();
+              } else {
+                LiveMarketFeedManager.startLiveFeed(selectedPair, timeframe, 1500);
+              }
+              showNotification(override ? '🟢 State temporarily unfrozen for simulation.' : '❄️ State re-frozen.');
             }}
           />
         )}
@@ -1475,6 +1492,7 @@ export default function Home() {
         {activeTab === 'agent' && (
           <TradingResearchEngineDashboard
             initialSymbol={selectedPair}
+            isMarketFrozen={isMarketFrozen}
             onSymbolChange={(sym) => {
               if (sym in BASE_PRICES) {
                 handleSelectPair(sym as CurrencyPair);

@@ -41,12 +41,16 @@ service cloud.firestore {
 
     match /trades/{docId} {
       allow read: if true;
-      allow write: if request.resource.data.symbol is string && hasValidTimestamp();
+      allow write: if request.resource.data.symbol is string
+                   && (!('pnl' in request.resource.data) || request.resource.data.pnl is number)
+                   && hasValidTimestamp();
     }
 
     match /consensus_history/{docId} {
       allow read: if true;
-      allow write: if request.resource.data.pair is string && hasValidTimestamp();
+      allow write: if request.resource.data.pair is string
+                   && request.resource.data.timestamp is number
+                   && hasValidTimestamp();
     }
 
     match /unified_ledger/{docId} {
@@ -61,7 +65,15 @@ service cloud.firestore {
     }
 
     match /diagnostics/{docId} {
-      allow read, write: if request.resource.data.keys().size() <= 12;
+      allow read: if true;
+      allow write: if request.resource.data.keys().size() <= 12 && hasValidTimestamp();
+    }
+
+    match /synthesized_failure_rules/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.id is string
+                   && request.resource.data.ruleName is string
+                   && hasValidTimestamp();
     }
 
     match /{collection}/{docId} {

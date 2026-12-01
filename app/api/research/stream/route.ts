@@ -11,6 +11,7 @@ import type { CurrencyPair } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -106,8 +107,18 @@ export async function GET(req: NextRequest) {
         } catch {}
       }, 3000);
 
+      const maxLifeTimer = setTimeout(() => {
+        isClosed = true;
+        clearInterval(quoteRefreshInterval);
+        try {
+          controller.enqueue(encoder.encode('retry: 1200\n\n'));
+          controller.close();
+        } catch {}
+      }, 50000);
+
       req.signal.addEventListener('abort', () => {
         isClosed = true;
+        clearTimeout(maxLifeTimer);
         clearInterval(quoteRefreshInterval);
         try {
           controller.close();

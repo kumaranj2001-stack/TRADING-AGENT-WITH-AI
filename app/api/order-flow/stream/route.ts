@@ -6,6 +6,7 @@ import { BASE_PRICES } from '@/lib/marketData';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -52,8 +53,18 @@ export async function GET(req: NextRequest) {
             }
           }, 6000);
 
+      const maxLifeTimer = setTimeout(() => {
+        if (interval) clearInterval(interval);
+        if (snapshotInterval) clearInterval(snapshotInterval);
+        try {
+          controller.enqueue(encoder.encode('retry: 1200\n\n'));
+          controller.close();
+        } catch {}
+      }, 50000);
+
       // Handle client disconnect / connection close
       req.signal.addEventListener('abort', () => {
+        clearTimeout(maxLifeTimer);
         if (interval) clearInterval(interval);
         if (snapshotInterval) clearInterval(snapshotInterval);
         try {

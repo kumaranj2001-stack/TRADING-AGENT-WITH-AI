@@ -835,14 +835,22 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
                 closeDrawerCleanly();
                 onOpenRiskRatioController();
               }}
-              className="w-full py-2 px-3 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:text-amber-200 flex items-center justify-between text-xs font-semibold transition-all shadow-sm group"
+              className={`w-full py-2 px-3 rounded-lg border flex items-center justify-between text-xs font-semibold transition-all shadow-sm group ${
+                theme === 'light'
+                  ? 'bg-amber-50 hover:bg-amber-100 border-amber-400 text-amber-900'
+                  : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/40 text-amber-300 hover:text-amber-200'
+              }`}
               title="Configure Dynamic Lot Sizing & Hard Drawdown/Confidence Risk Gate"
             >
               <div className="flex items-center gap-2 pointer-events-none">
-                <ShieldAlert className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
+                <ShieldAlert className={`w-4 h-4 ${theme === 'light' ? 'text-amber-700' : 'text-amber-400'} group-hover:scale-110 transition-transform`} />
                 <span>Risk Ratio Controller</span>
               </div>
-              <span className="pointer-events-none font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-300">
+              <span className={`pointer-events-none font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                theme === 'light'
+                  ? 'bg-amber-600 text-white border-amber-700'
+                  : 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+              }`}>
                 HARD-VETO
               </span>
             </button>

@@ -57,6 +57,7 @@ import { CommunityLiveChatFeed } from './research/CommunityLiveChatFeed';
 
 export interface TradingResearchEngineDashboardProps {
   initialSymbol?: string;
+  isMarketFrozen?: boolean;
   onBackToTerminal?: () => void;
   onSymbolChange?: (symbol: string) => void;
 }
@@ -74,6 +75,7 @@ export type DashboardTab =
 
 export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashboardProps> = ({
   initialSymbol = 'NVDA',
+  isMarketFrozen = false,
   onBackToTerminal,
   onSymbolChange,
 }) => {
@@ -804,6 +806,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             theme="dark"
             height={560}
             allowIndicatorsCustomization={true}
+            isMarketFrozen={isMarketFrozen}
             activeReport={report && report.symbol === activeSymbol ? report : null}
             tradePlanOverlay={
               report && report.symbol === activeSymbol

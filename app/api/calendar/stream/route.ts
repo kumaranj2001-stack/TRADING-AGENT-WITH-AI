@@ -3,6 +3,7 @@ import { macroCalendarIngestionEngine } from '@/lib/macroCalendarIngestionEngine
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -71,8 +72,17 @@ export async function GET(req: NextRequest) {
         }
       }, 1000);
 
+      const maxLifeTimer = setTimeout(() => {
+        clearInterval(interval);
+        try {
+          controller.enqueue(encoder.encode('retry: 1500\n\n'));
+          controller.close();
+        } catch {}
+      }, 50000);
+
       // Handle client disconnect
       req.signal.addEventListener('abort', () => {
+        clearTimeout(maxLifeTimer);
         clearInterval(interval);
         try {
           controller.close();

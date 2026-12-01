@@ -6,6 +6,7 @@ import { BASE_PRICES } from '@/lib/marketData';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -76,8 +77,18 @@ export async function GET(req: NextRequest) {
         }
       }, 12000);
 
+      const maxLifeTimer = setTimeout(() => {
+        isClosed = true;
+        clearInterval(interval);
+        try {
+          controller.enqueue(encoder.encode('retry: 1500\n\n'));
+          controller.close();
+        } catch {}
+      }, 50000);
+
       req.signal.addEventListener('abort', () => {
         isClosed = true;
+        clearTimeout(maxLifeTimer);
         clearInterval(interval);
       });
     },

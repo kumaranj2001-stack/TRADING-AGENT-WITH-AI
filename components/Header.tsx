@@ -330,14 +330,18 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 onClick={onToggleFreeze}
                 className={`p-1.5 sm:p-2 rounded-lg border transition-colors flex items-center gap-1 shadow-sm shrink-0 ${
-                  isMarketFrozen 
-                    ? 'bg-sky-950/80 border-sky-500/60 text-sky-300 hover:bg-sky-900' 
+                  isMarketFrozen
+                    ? theme === 'light'
+                      ? 'bg-sky-100 border-sky-400 text-sky-900 hover:bg-sky-200'
+                      : 'bg-sky-950/80 border-sky-500/60 text-sky-300 hover:bg-sky-900'
+                    : theme === 'light'
+                    ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
                     : 'bg-terminal-800 hover:bg-terminal-700 border-terminal-border text-slate-300'
                 }`}
                 title={isMarketFrozen ? 'Global State Frozen upon Market Close' : 'Simulate Market Close State Freeze'}
                 aria-label="Toggle Global State Freeze"
               >
-                <Snowflake className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMarketFrozen ? 'text-sky-300 animate-pulse' : 'text-slate-400'}`} />
+                <Snowflake className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMarketFrozen ? (theme === 'light' ? 'text-sky-700 animate-pulse' : 'text-sky-300 animate-pulse') : 'text-slate-400'}`} />
                 <span className="hidden xl:inline text-[10px] font-bold uppercase tracking-wider">
                   {isMarketFrozen ? 'Frozen' : 'Live'}
                 </span>

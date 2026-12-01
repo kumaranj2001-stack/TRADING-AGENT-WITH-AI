@@ -16,6 +16,7 @@ import {
   TimeFrame 
 } from './types';
 import { db } from './firebase';
+import { cleanForFirestore } from './firebaseStore';
 import { doc, setDoc } from 'firebase/firestore';
 
 const SNAPSHOTS_STORAGE_KEY = 'qri_entry_confluence_cache_v1';
@@ -409,10 +410,10 @@ export class DiagnosticReasoningEngine {
 
     // Sync to Firestore in background
     if (db) {
-      setDoc(doc(db, 'synthesized_failure_rules', synthesizedRuleId), {
+      setDoc(doc(db, 'synthesized_failure_rules', synthesizedRuleId), cleanForFirestore({
         ...newRule,
         syncedAt: Date.now(),
-      }).catch(err => console.warn('Firestore rule sync notice:', err));
+      })).catch(err => console.warn('Firestore rule sync notice:', err));
     }
 
     return audit;

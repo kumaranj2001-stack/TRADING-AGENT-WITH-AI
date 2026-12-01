@@ -7,7 +7,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test:unification": "tsx scripts/test_system_unification.ts",
+    "test:institutional": "tsx scripts/test_institutional_suite.ts",
+    "check:targeted": "node scripts/check_targeted.mjs"
   },
   "dependencies": {
     "chart.js": "^4.6.2",

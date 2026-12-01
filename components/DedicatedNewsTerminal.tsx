@@ -29,17 +29,20 @@ import { CurrencyPair, NewsArticle, ChronologicalStoryThread, DailyNewsReflectio
 import { MONITORED_FINANCIAL_SOURCES, realTimeNewsEngine, FinancialSource } from '@/lib/newsEngine';
 import { NewsMemoryStorage } from '@/lib/newsMemoryStorage';
 import { news24HourBuffer } from '@/lib/news24HourBuffer';
+import { MarketSessionManager } from '@/lib/marketSessionManager';
 
 export interface DedicatedNewsTerminalProps {
   isOpen: boolean;
   onClose: () => void;
   selectedPair: CurrencyPair;
+  isMarketFrozen?: boolean;
 }
 
 export const DedicatedNewsTerminal: React.FC<DedicatedNewsTerminalProps> = ({
   isOpen,
   onClose,
   selectedPair,
+  isMarketFrozen = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'stream' | 'threads' | 'reflections' | 'sources'>('stream');
   const [articles, setArticles] = useState<NewsArticle[]>(() => news24HourBuffer.getArticles());
@@ -114,6 +117,7 @@ export const DedicatedNewsTerminal: React.FC<DedicatedNewsTerminalProps> = ({
     }, 1000);
 
     const streamInterval = setInterval(() => {
+      if (isMarketFrozen || MarketSessionManager.isMarketFrozen(selectedPair)) return;
       setStreamTimerSeconds((prev) => {
         if (prev <= 1) {
           void loadData();
@@ -127,7 +131,7 @@ export const DedicatedNewsTerminal: React.FC<DedicatedNewsTerminalProps> = ({
       clearInterval(clockInterval);
       clearInterval(streamInterval);
     };
-  }, [isOpen, selectedPair]);
+  }, [isOpen, selectedPair, isMarketFrozen]);
 
   // Close on Escape key
   useEffect(() => {

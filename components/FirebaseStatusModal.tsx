@@ -81,14 +81,29 @@ service cloud.firestore {
       allow write: if (!('zeroVetoEnforced' in request.resource.data) || request.resource.data.zeroVetoEnforced == false)
                    && hasValidTimestamp();
     }
+    match /diagnostics/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.keys().size() <= 12 && hasValidTimestamp();
+    }
+    match /synthesized_failure_rules/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.id is string && hasValidTimestamp();
+    }
     match /{collection}/{docId} {
-      allow read, write: if collection in [
+      allow read: if collection in [
         'settings', 'journals', 'trades', 'consensus_history',
         'unified_ledger', 'news_memories', 'narrative_threads',
         'news_24h_buffer', 'macro_historical_archive', 'latched_states',
         'execution_telemetry', 'invalid_criteria', 'diagnostic_reasoning',
-        'vision_atlas_logs', 'macro_intelligence_history', 'diagnostics'
+        'vision_atlas_logs', 'macro_intelligence_history'
       ];
+      allow write: if collection in [
+        'settings', 'journals', 'trades', 'consensus_history',
+        'unified_ledger', 'news_memories', 'narrative_threads',
+        'news_24h_buffer', 'macro_historical_archive', 'latched_states',
+        'execution_telemetry', 'invalid_criteria', 'diagnostic_reasoning',
+        'vision_atlas_logs', 'macro_intelligence_history'
+      ] && hasValidTimestamp();
     }
   }
 }`;

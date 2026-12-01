@@ -78,6 +78,7 @@ export interface TradingViewLiveChartProps {
   height?: number;
   containerIdPrefix?: string;
   allowIndicatorsCustomization?: boolean;
+  isMarketFrozen?: boolean;
   tradePlanOverlay?: TradePlanOverlayState;
   activeReport?: ResearchReportSnapshot | null;
   onSymbolChange?: (newSymbol: string, telemetry?: ChartLiveContext) => void;
@@ -126,6 +127,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   theme = 'dark',
   height = 560,
   allowIndicatorsCustomization = true,
+  isMarketFrozen = false,
   tradePlanOverlay,
   activeReport = null,
   onSymbolChange,
@@ -262,6 +264,10 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
     }),
     [activeIndicators, resolved.name]
   );
+
+  useEffect(() => {
+    HighFrequencyStreamClient.setGlobalFrozen(Boolean(isMarketFrozen));
+  }, [isMarketFrozen]);
 
   // 1. Subscribe to HighFrequencyStreamClient (WebSocket / High-Freq SSE)
   useEffect(() => {

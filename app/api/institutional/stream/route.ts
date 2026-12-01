@@ -7,6 +7,7 @@ import type { CurrencyPair, TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -66,6 +67,19 @@ export async function GET(req: NextRequest) {
           sendFrame();
         }, 1200);
       }
+
+      // Graceful close before Vercel 60s limit so EventSource reconnects cleanly
+      const maxLifeTimer = setTimeout(() => {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+        try {
+          controller.enqueue(encoder.encode('retry: 1200\n\n'));
+          controller.close();
+        } catch {}
+      }, 50000);
+      req.signal.addEventListener('abort', () => clearTimeout(maxLifeTimer));
     },
     cancel() {
       if (timer) {

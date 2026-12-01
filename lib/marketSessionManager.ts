@@ -17,6 +17,7 @@ export type MarketCloseListener = (event: MarketCloseEvent) => void;
 export class MarketSessionManager {
   private static listeners: Set<MarketCloseListener> = new Set();
   private static manualFreeze: boolean = false;
+  private static simulationOverride: boolean = false;
   private static frozenPrices: Map<CurrencyPair, number> = new Map();
   private static previousStatusMap: Map<CurrencyPair, MarketSessionStatus> = new Map();
   private static heartbeatTimer: NodeJS.Timeout | null = null;
@@ -234,7 +235,15 @@ export class MarketSessionManager {
       }
     }
 
-    const isFrozen = !isOpen || this.manualFreeze;
+    let isFrozen = !isOpen || this.manualFreeze;
+    if (!this.manualFreeze && !isOpen && this.simulationOverride) {
+      isOpen = true;
+      isFrozen = false;
+      status = 'OPEN';
+      statusLabel = 'SIMULATED SESSION OVERRIDE';
+      sessionName = 'TRADER SIMULATION OVERRIDE';
+      reason = 'Manual trader simulation override enabled while exchange session is closed.';
+    }
 
     // Calculate time until next open
     let secondsUntilOpen = 0;
@@ -362,10 +371,30 @@ export class MarketSessionManager {
    * Toggle manual freeze mode (for emergency circuit breakers or testing).
    */
   public static setManualFreeze(frozen: boolean): void {
+    if (frozen) {
+      this.simulationOverride = false;
+    }
     if (this.manualFreeze !== frozen) {
       this.manualFreeze = frozen;
       this.notifyAllSubscribers(frozen ? 'GLOBAL_FREEZE' : 'RESUME_TRADING');
     }
+  }
+
+  /**
+   * Explicitly override a natural market closure for sandbox simulation without desyncing SSE/engine freeze checks.
+   */
+  public static setSimulationOverride(enabled: boolean): void {
+    if (enabled) {
+      this.manualFreeze = false;
+    }
+    if (this.simulationOverride !== enabled) {
+      this.simulationOverride = enabled;
+      this.notifyAllSubscribers(enabled ? 'RESUME_TRADING' : 'GLOBAL_FREEZE');
+    }
+  }
+
+  public static isManualFreezeActive(): boolean {
+    return this.manualFreeze;
   }
 
   public static isManualFreeze(): boolean {
