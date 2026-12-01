@@ -249,10 +249,9 @@ export const AgentSwarmPanel: React.FC<AgentSwarmPanelProps> = ({
           </div>
         </div>
 
-        <div className="mt-3.5 pt-2.5 border-t border-terminal-border/40 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2 font-medium">
-          <span>Entry: <strong className="text-cyan-300 font-mono">{technical.suggestedEntry}</strong></span>
-          <span>Invalidation (SL): <strong className="text-rose-400 font-mono">{technical.suggestedStopLoss}</strong></span>
-          <span>Target (TP): <strong className="text-emerald-400 font-mono">{technical.suggestedTakeProfit}</strong></span>
+        <div className="mt-3.5 pt-2.5 border-t border-terminal-border/40 text-xs text-slate-400 flex items-center justify-between font-medium">
+          <span>Suggested Invalidation: {technical.suggestedStopLoss}</span>
+          <span>Target: {technical.suggestedTakeProfit}</span>
         </div>
       </div>
 

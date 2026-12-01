@@ -221,11 +221,8 @@ export function computeLiveVisionAtlasSnapshot(params: {
     ? `ACTIVE BIAS: BEARISH (${bearishPct}% prob)`
     : `WATCHLIST: Neutral equilibrium (${bullishPct}%/${bearishPct}%)`;
 
-  const exactReportEntry = params.report
-    ? (params.report.technical.tradePlan.entryPrice ?? params.report.technical.tradePlan.entryZone.min)
-    : livePrice;
   const signalEngineDetail = params.report
-    ? `Entry ${exactReportEntry.toFixed(dec)} | SL ${params.report.technical.tradePlan.stopLoss.price.toFixed(dec)} | T1 ${params.report.technical.tradePlan.target1.price.toFixed(dec)}`
+    ? `Entry ${params.report.technical.tradePlan.entryZone.min.toFixed(dec)}–${params.report.technical.tradePlan.entryZone.max.toFixed(dec)} | SL ${params.report.technical.tradePlan.stopLoss.price.toFixed(dec)} | T1 ${params.report.technical.tradePlan.target1.price.toFixed(dec)}`
     : `Spot ${livePrice.toFixed(dec)} vs EMA20 ${ema20.toFixed(dec)} • RSI-14 ${rsi14} • ATR ${atr14.toFixed(dec)}`;
 
   // Liquidity Heatmap Walls grounded in live price & swing levels
@@ -282,16 +279,15 @@ export function computeLiveVisionAtlasSnapshot(params: {
   const dangerMax = roundP(livePrice + atr14 * 2.8);
   const cautionMin = roundP(livePrice + atr14 * 0.65);
   const cautionMax = dangerMin;
-  const entryPoint = roundP(params.report?.technical.tradePlan.entryPrice ?? params.report?.technical.tradePlan.entryZone.min ?? livePrice);
-  const entryMin = entryPoint;
-  const entryMax = entryPoint;
+  const entryMin = roundP(params.report?.technical.tradePlan.entryZone.min ?? livePrice - atr14 * 0.45);
+  const entryMax = roundP(params.report?.technical.tradePlan.entryZone.max ?? livePrice + atr14 * 0.65);
   const safeMin = roundP(Math.max(livePrice * 0.5, livePrice - atr14 * 2.2));
-  const safeMax = roundP(Math.max(safeMin, entryPoint));
+  const safeMax = roundP(Math.max(safeMin, entryMin));
 
   const zones: LiveReactionZone[] = [
     { id: 'danger', name: 'Danger Zone', min: dangerMin, max: dangerMax, active: livePrice >= dangerMin, tone: 'rose' },
     { id: 'caution', name: 'Caution Zone', min: cautionMin, max: cautionMax, active: livePrice >= cautionMin && livePrice < cautionMax, tone: 'amber' },
-    { id: 'entry', name: 'Entry Point', min: entryPoint, max: entryPoint, active: Math.abs(livePrice - entryPoint) <= atr14 * 0.25, tone: 'cyan' },
+    { id: 'entry', name: 'Entry Zone', min: entryMin, max: entryMax, active: livePrice >= entryMin && livePrice <= entryMax, tone: 'cyan' },
     { id: 'safe', name: 'Safe Zone', min: safeMin, max: safeMax, active: livePrice < safeMax, tone: 'emerald' },
   ];
 

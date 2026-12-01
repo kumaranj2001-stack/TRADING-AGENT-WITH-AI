@@ -86,6 +86,12 @@ body {
 [class*="rounded-lg"] {
   overflow-wrap: break-word;
   word-break: break-word;
+}
+
+.zoom-container:not(.min-h-0):not([class*="overflow-y-auto"]),
+[class*="rounded-xl"]:not(.min-h-0):not([class*="overflow-y-auto"]),
+[class*="rounded-2xl"]:not(.min-h-0):not([class*="overflow-y-auto"]),
+[class*="rounded-lg"]:not(.min-h-0):not([class*="overflow-y-auto"]) {
   min-height: -webkit-min-content;
   min-height: min-content;
 }

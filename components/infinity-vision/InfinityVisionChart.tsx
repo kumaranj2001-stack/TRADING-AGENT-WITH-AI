@@ -44,8 +44,8 @@ import { chartPluginRegistry } from '@/lib/chartjs/ChartPluginRegistry';
 import {
   ChartUserDrawing,
   QriChartJsPluginData,
+  VisionStrategyChartOverlayState,
 } from '@/lib/chartjs/types';
-import type { VisionFrameworkEvaluationResult } from '@/lib/research/VisionFrameworkAnalyzer';
 
 Chart.register(
   LineController,
@@ -74,7 +74,7 @@ export interface InfinityVisionChartProps {
   latencyMs?: number;
   isInterrupted?: boolean;
   indicatorSettings?: Record<string, boolean>;
-  frameworkEval?: VisionFrameworkEvaluationResult | null;
+  strategyOverlay?: VisionStrategyChartOverlayState;
   isWorkspaceFullscreen?: boolean;
   onToggleWorkspaceFullscreen?: () => void;
   onReconnect?: () => void;
@@ -98,8 +98,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   latencyMs = 12,
   isInterrupted = false,
   indicatorSettings = {},
-  frameworkEval = null,
-  isWorkspaceFullscreen,
+  strategyOverlay,
+  isWorkspaceFullscreen = false,
   onToggleWorkspaceFullscreen,
   onReconnect,
 }) => {
@@ -235,7 +235,16 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [isFullscreen]);
+  }, [isFullscreen, isWorkspaceFullscreen]);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      try {
+        chartRef.current?.resize();
+      } catch {}
+    });
+    return () => cancelAnimationFrame(id);
+  }, [isWorkspaceFullscreen]);
 
   const syncChartToInstance = useCallback(
     (chart: Chart) => {
@@ -297,8 +306,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
           showMarketDna: showMarketDna,
           showLiquidityHeatmap: showLiquidityHeatmap,
           horizonCandles,
-          frameworkEval,
         },
+        strategyOverlay,
         drawings: drawnElements,
         inProgressDrawing,
       };
@@ -334,7 +343,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       showMarketDna,
       showLiquidityHeatmap,
       horizonCandles,
-      frameworkEval,
+      strategyOverlay,
       drawnElements,
       inProgressDrawing,
     ]
@@ -778,7 +787,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       {/* Main Chart Wrapper */}
       <div
         ref={chartWrapperRef}
-        className="flex-1 min-h-0 relative w-full h-[460px] sm:h-[540px] flex flex-col overflow-hidden"
+        className={`flex-1 min-h-0 relative w-full ${isWorkspaceFullscreen ? 'h-full' : 'h-[460px] sm:h-[540px]'} flex flex-col overflow-hidden`}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -928,16 +937,22 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => (onToggleWorkspaceFullscreen ? onToggleWorkspaceFullscreen() : setIsFullscreen((prev) => !prev))}
+                onClick={() => {
+                  if (onToggleWorkspaceFullscreen) {
+                    onToggleWorkspaceFullscreen();
+                  } else {
+                    setIsFullscreen((prev) => !prev);
+                  }
+                }}
                 className={`px-2 py-0.5 rounded border font-bold flex items-center gap-1 text-[10px] ${
-                  (isWorkspaceFullscreen ?? isFullscreen)
+                  isWorkspaceFullscreen || isFullscreen
                     ? 'bg-rose-600/20 border-rose-500/50 text-rose-500'
                     : 'bg-slate-200 dark:bg-terminal-800 border-transparent text-slate-700 dark:text-slate-300'
                 }`}
-                title={(isWorkspaceFullscreen ?? isFullscreen) ? 'Exit Fullscreen (Esc)' : 'Unrestricted Fullscreen Workspace'}
+                title={(isWorkspaceFullscreen || isFullscreen) ? 'Exit Fullscreen (Esc)' : 'Fullscreen Vision Suite'}
               >
-                {(isWorkspaceFullscreen ?? isFullscreen) ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                <span>{(isWorkspaceFullscreen ?? isFullscreen) ? 'Exit' : 'Full'}</span>
+                {(isWorkspaceFullscreen || isFullscreen) ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span>{(isWorkspaceFullscreen || isFullscreen) ? 'Exit' : 'Full'}</span>
               </button>
             </div>
           </div>

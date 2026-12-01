@@ -433,15 +433,11 @@ export default function Home() {
         ? currentCandles 
         : LiveMarketFeedManager.getCanonicalCandles(pair, tf);
 
-      const rawResult = await AutonomousSwarmEngine.executeAutonomousCycle(chartCandles.length > 0 ? chartCandles : undefined);
-      if (rawResult) {
-        if (rawResult.pair !== selectedPairRef.current) {
+      const result = await AutonomousSwarmEngine.executeAutonomousCycle(chartCandles.length > 0 ? chartCandles : undefined);
+      if (result) {
+        if (result.pair !== selectedPairRef.current) {
           return null;
         }
-        const liveChartPrice =
-          LiveMarketFeedManager.getCanonicalPrice(pair) ||
-          (chartCandles.length > 0 ? chartCandles[chartCandles.length - 1].close : rawResult.currentPrice);
-        const result = LiveMarketFeedManager.calibrateSwarmConsensus(rawResult, liveChartPrice);
         setConsensus(result);
         BrowserStorageManager.saveConsensusResult(result);
         executeAutopilotOrder(result);

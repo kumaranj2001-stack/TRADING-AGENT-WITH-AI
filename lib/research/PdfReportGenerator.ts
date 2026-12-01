@@ -412,10 +412,10 @@ export class PdfReportGenerator {
           </thead>
           <tbody>
             <tr>
-              <td><strong>ENTRY POINT (EXACT)</strong></td>
-              <td class="font-mono text-cyan">${fmt(technical.tradePlan.entryPrice ?? technical.tradePlan.entryZone.min)}</td>
-              <td>Single-Price Trigger</td>
-              <td>${technical.tradePlan.entryPoint?.note || technical.tradePlan.entryZone.note}</td>
+              <td><strong>ENTRY ZONE</strong></td>
+              <td class="font-mono text-cyan">${fmt(technical.tradePlan.entryZone.min)} - ${fmt(technical.tradePlan.entryZone.max)}</td>
+              <td>Immediate Market</td>
+              <td>${technical.tradePlan.entryZone.note}</td>
             </tr>
             <tr>
               <td><strong>STOP LOSS</strong></td>

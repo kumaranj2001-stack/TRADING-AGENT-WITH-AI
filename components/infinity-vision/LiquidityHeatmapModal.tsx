@@ -15,6 +15,7 @@ export interface LiquidityHeatmapModalProps {
   livePrice?: number;
   candles?: Candle[];
   report?: ResearchReportSnapshot | null;
+  maxHeight?: number;
 }
 
 export const LiquidityHeatmapModal: React.FC<LiquidityHeatmapModalProps> = ({
@@ -26,6 +27,7 @@ export const LiquidityHeatmapModal: React.FC<LiquidityHeatmapModalProps> = ({
   livePrice: propLivePrice,
   candles = [],
   report = null,
+  maxHeight,
 }) => {
   const isLight = theme === 'light';
   const cleanPair = pair.replace('/', '');
@@ -72,11 +74,14 @@ export const LiquidityHeatmapModal: React.FC<LiquidityHeatmapModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className={`absolute top-2 left-1/2 -translate-x-1/2 z-40 w-[92vw] sm:w-[400px] max-w-[420px] max-h-[calc(100%-20px)] overflow-y-auto rounded-xl border shadow-2xl backdrop-blur-md select-none transition-all ${
-      isLight 
-        ? 'bg-white/98 border-slate-300 text-slate-800' 
-        : 'bg-terminal-950/98 border-terminal-border text-slate-100'
-    }`}>
+    <div
+      style={maxHeight ? { maxHeight: `${maxHeight}px`, minHeight: 0 } : { maxHeight: 'calc(100dvh - 12rem)', minHeight: 0 }}
+      className={`min-h-0 absolute top-2 right-2 z-40 w-[94vw] sm:w-[390px] max-w-[400px] overflow-y-auto rounded-xl border shadow-2xl backdrop-blur-md select-none transition-all ${
+        isLight
+          ? 'bg-white/98 border-slate-300 text-slate-800'
+          : 'bg-terminal-950/98 border-terminal-border text-slate-100'
+      }`}
+    >
       {/* Modal Header */}
       <div className="p-3 border-b border-slate-200 dark:border-terminal-border flex items-center justify-between">
         <div className="flex items-center gap-1.5">

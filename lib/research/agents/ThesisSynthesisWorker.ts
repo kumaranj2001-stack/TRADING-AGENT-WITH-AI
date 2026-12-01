@@ -108,11 +108,11 @@ export class ThesisSynthesisWorker {
       },
     ];
 
-    const entryPoint = technicalContext?.tradePlan?.entryPrice ?? technicalContext?.tradePlan?.entryZone?.min ?? price;
+    const entryZone = technicalContext?.tradePlan?.entryZone;
     const scalingPlan = {
       initialTranchePercent: 50,
       scalingTriggers: [
-        `Deploy 50% initial tranche at exact Single-Point Entry (${entryPoint}).`,
+        `Deploy 50% initial tranche inside live Entry Zone (${entryZone ? `${entryZone.min} - ${entryZone.max}` : price}).`,
         `Add 25% second tranche upon ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} candle confirmation toward ${target1}.`,
         `Deploy final 25% upon retest of broken resistance/support level as confirmed hold.`,
       ],

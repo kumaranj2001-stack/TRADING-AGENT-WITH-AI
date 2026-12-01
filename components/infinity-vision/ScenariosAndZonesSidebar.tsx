@@ -191,19 +191,19 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
               </ul>
             </div>
 
-            {/* 2. EXACT SINGLE-POINT ENTRY CARD (Corridors eliminated) */}
+            {/* 2. ENTRY ZONE CARD */}
             <div className="p-2.5 rounded-lg border border-cyan-500/50 bg-cyan-500/10 space-y-1.5 shadow-sm">
               <div className="flex items-center justify-between">
                 <span className="font-black text-xs text-cyan-700 dark:text-cyan-400 flex items-center gap-1">
-                  <span>ENTRY POINT</span>
-                  <span className="px-1 py-0.2 rounded bg-cyan-600 text-white text-[9px] font-bold">EXACT</span>
+                  <span>ENTRY ZONE</span>
+                  <span className="px-1 py-0.2 rounded bg-cyan-600 text-white text-[9px] font-bold">HIGH CONF</span>
                 </span>
                 <span className="font-mono font-bold text-xs text-cyan-800 dark:text-cyan-300">
-                  {entryMin.toFixed(priceDecimals)}
+                  {entryMin.toFixed(priceDecimals)} - {entryMax.toFixed(priceDecimals)}
                 </span>
               </div>
               <p className="text-[10px] text-slate-600 dark:text-slate-400 italic">
-                Single-price structural trigger aligned to live Chart.js market telemetry (corridors eliminated).
+                A price area where several technical factors align. It is NOT an instruction to enter a trade.
               </p>
               <ul className="text-[10px] text-slate-700 dark:text-slate-300 space-y-0.5 list-disc pl-3">
                 <li>Institutional Fair Value Gap - fresh</li>

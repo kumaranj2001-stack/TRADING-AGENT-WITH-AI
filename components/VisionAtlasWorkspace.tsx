@@ -353,19 +353,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
 
   if (workspaceMode === 'infinity-vision') {
     return (
-      <div className="relative w-full rounded-xl border border-terminal-border bg-terminal-950/90 shadow-xl overflow-hidden">
-        {/* Switcher Pill to 1,050+ Strategies Matrix */}
-        <div className="absolute top-2 right-4 z-40 hidden lg:flex items-center gap-1.5">
-          <button
-            onClick={() => setWorkspaceMode('confluence-matrix')}
-            className="px-2.5 py-1 rounded-md text-[10px] font-mono font-bold bg-slate-900/90 hover:bg-black text-cyan-300 border border-cyan-500/40 shadow-lg flex items-center gap-1 transition-all"
-            title="Switch to 1,050+ Multi-Factor Confluence Dashboard"
-          >
-            <Cpu className="w-3 h-3 text-cyan-400" />
-            <span>1,050+ MATRIX</span>
-          </button>
-        </div>
-
+      <div className="relative w-full rounded-xl border border-terminal-border bg-terminal-950/90 shadow-xl overflow-visible">
         <InfinityVisionWorkspace
           pair={selectedPair}
           timeframe={selectedTimeframe}
@@ -380,6 +368,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
           }}
           onClose={onClose}
           onOpenJournal={onOpenJournal}
+          onOpenMatrix={() => setWorkspaceMode('confluence-matrix')}
           onSyncToTerminal={onSyncToTerminal}
           theme={theme}
           onToggleTheme={onToggleTheme}

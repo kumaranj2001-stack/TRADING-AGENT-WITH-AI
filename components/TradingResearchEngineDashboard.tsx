@@ -813,13 +813,11 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 ? {
                     enabled: true,
                     currency: report.brief.pricing.currency,
-                    entryPrice: report.technical.tradePlan.entryPrice ?? report.technical.tradePlan.entryZone.min,
+                    entryMin: report.technical.tradePlan.entryZone.min,
+                    entryMax: report.technical.tradePlan.entryZone.max,
                     stopLoss: report.technical.tradePlan.stopLoss.price,
                     target1: report.technical.tradePlan.target1.price,
                     target2: report.technical.tradePlan.target2.price,
-                    targetZoneMin: Math.min(report.technical.tradePlan.target1.price, report.technical.tradePlan.target2.price),
-                    targetZoneMax: Math.max(report.technical.tradePlan.target1.price, report.technical.tradePlan.target2.price),
-                    setupGrade: report.grade,
                     invalidationLevel: report.thesis.invalidationTrigger.priceLevel,
                   }
                 : undefined
@@ -1497,12 +1495,12 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 </thead>
                 <tbody className="divide-y divide-terminal-border/40">
                   <tr>
-                    <td className="py-2.5 px-3 font-bold text-cyan-300">ENTRY POINT (EXACT)</td>
+                    <td className="py-2.5 px-3 font-bold text-cyan-300">ENTRY ZONE</td>
                     <td className="py-2.5 px-3 font-bold text-white">
-                      {report.brief.pricing.currency} {formatAssetPrice(report.technical.tradePlan.entryPrice ?? report.technical.tradePlan.entryZone.min, report.assetClass, report.symbol)}
+                      {report.brief.pricing.currency} {formatAssetPrice(report.technical.tradePlan.entryZone.min, report.assetClass, report.symbol)} - {formatAssetPrice(report.technical.tradePlan.entryZone.max, report.assetClass, report.symbol)}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-400">Single-Price Trigger</td>
-                    <td className="py-2.5 px-3 text-slate-300">{report.technical.tradePlan.entryPoint?.note || report.technical.tradePlan.entryZone.note}</td>
+                    <td className="py-2.5 px-3 text-slate-400">Immediate Proximity</td>
+                    <td className="py-2.5 px-3 text-slate-300">{report.technical.tradePlan.entryZone.note}</td>
                   </tr>
                   <tr>
                     <td className="py-2.5 px-3 font-bold text-rose-400">STOP LOSS</td>

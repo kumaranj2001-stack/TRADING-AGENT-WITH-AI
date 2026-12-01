@@ -14,7 +14,7 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
     id: 'qriVisionAtlasOverlay',
     beforeDatasetsDraw(chart: Chart) {
       const data = getQriPluginData(chart);
-      if (!data || !data.visionAtlas?.enabled || !data.candles || data.candles.length < 8) return;
+      if (!data || (!data.visionAtlas?.enabled && !data.strategyOverlay?.enabled) || !data.candles || data.candles.length < 8) return;
 
       const xScale = chart.scales.x;
       const yScale = chart.scales.y;
@@ -22,7 +22,7 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
 
       const { ctx, chartArea } = chart;
       const candles = data.candles;
-      const va = data.visionAtlas;
+      const va = data.visionAtlas || { enabled: false };
       const dec = data.priceDecimals;
 
       const minC = Math.min(...candles.map((c) => c.low));
@@ -39,61 +39,7 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
       );
       ctx.clip();
 
-      // 1. Vision Atlas Lab Confluence Zones (Danger / Caution / Entry / Safe)
-      if (va.showLabZones) {
-        const zones = [
-          {
-            name: 'DANGER ZONE (DISTRIBUTION)',
-            min: minC + span * 0.88,
-            max: minC + span * 1.04,
-            fill: 'rgba(239, 68, 68, 0.09)',
-            stroke: 'rgba(239, 68, 68, 0.45)',
-            text: '#ef4444',
-          },
-          {
-            name: 'CAUTION ZONE (EQUILIBRIUM)',
-            min: minC + span * 0.70,
-            max: minC + span * 0.88,
-            fill: 'rgba(245, 158, 11, 0.08)',
-            stroke: 'rgba(245, 158, 11, 0.4)',
-            text: '#f59e0b',
-          },
-          {
-            name: 'SAFE ZONE (ACCUMULATION FLOOR)',
-            min: minC + span * 0.34,
-            max: minC + span * 0.52,
-            fill: 'rgba(16, 185, 129, 0.09)',
-            stroke: 'rgba(16, 185, 129, 0.45)',
-            text: '#10b981',
-          },
-        ];
-
-        ctx.font = 'bold 9px "JetBrains Mono", monospace';
-        for (const z of zones) {
-          const yTop = yScale.getPixelForValue(z.max);
-          const yBot = yScale.getPixelForValue(z.min);
-          const top = Math.max(chartArea.top + 2, Math.min(yTop, yBot));
-          const bot = Math.min(chartArea.bottom - 2, Math.max(yTop, yBot));
-          const h = Math.max(8, bot - top);
-          if (bot < chartArea.top + 4 || top > chartArea.bottom - 4) continue;
-
-          ctx.fillStyle = z.fill;
-          ctx.fillRect(chartArea.left + 4, top, Math.max(10, chartArea.right - chartArea.left - 8), h);
-          ctx.strokeStyle = z.stroke;
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 2]);
-          ctx.strokeRect(chartArea.left + 4, top, Math.max(10, chartArea.right - chartArea.left - 8), h);
-          ctx.setLineDash([]);
-
-          ctx.fillStyle = z.text;
-          const labelY = Math.max(chartArea.top + 12, Math.min(chartArea.bottom - 6, top + 11));
-          ctx.fillText(
-            `${z.name} [${z.min.toFixed(dec)} - ${z.max.toFixed(dec)}]`,
-            chartArea.left + 10,
-            labelY
-          );
-        }
-      }
+      // Legacy 4-band fixed corridor displays intentionally superseded by single-price Vision Tools setups.
 
       // 2. Market DNA Golden Pocket Retracement Band (0.618 - 0.786)
       if (va.showMarketDna) {
@@ -169,7 +115,7 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
 
     afterDatasetsDraw(chart: Chart) {
       const data = getQriPluginData(chart);
-      if (!data || !data.visionAtlas?.enabled || !data.candles || data.candles.length < 10) return;
+      if (!data || (!data.visionAtlas?.enabled && !data.strategyOverlay?.enabled) || !data.candles || data.candles.length < 10) return;
 
       const xScale = chart.scales.x;
       const yScale = chart.scales.y;
@@ -177,7 +123,8 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
 
       const { ctx, chartArea } = chart;
       const candles = data.candles;
-      const va = data.visionAtlas;
+      const va = data.visionAtlas || { enabled: false };
+      const dec = data.priceDecimals;
 
       const minC = Math.min(...candles.map((c) => c.low));
       const maxC = Math.max(...candles.map((c) => c.high));
@@ -339,103 +286,6 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
         }
       }
 
-      // 6b. Expanded Vision Framework Evaluation Overlays (ICT, SMC, PA, Elliott Wave, Fusion)
-      const fwEval = va.frameworkEval;
-      const dec = data.priceDecimals;
-      if (fwEval) {
-        // Elliott Wave ZigZag Polyline & Wave Counts
-        if (fwEval.activeFrameworks.includes('ELLIOTT_WAVE') && fwEval.elliottPivots.length >= 2) {
-          const offsetBase = Math.max(0, candles.length - 80);
-          ctx.save();
-          ctx.strokeStyle = '#a855f7';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          let started = false;
-          for (const p of fwEval.elliottPivots) {
-            const cIdx = Math.min(candles.length - 1, Math.max(0, offsetBase + p.index));
-            const px = xScale.getPixelForValue(cIdx);
-            const py = yScale.getPixelForValue(p.price);
-            if (!started) {
-              ctx.moveTo(px, py);
-              started = true;
-            } else {
-              ctx.lineTo(px, py);
-            }
-          }
-          ctx.stroke();
-
-          ctx.font = 'bold 9px "JetBrains Mono", monospace';
-          for (const p of fwEval.elliottPivots) {
-            const cIdx = Math.min(candles.length - 1, Math.max(0, offsetBase + p.index));
-            const px = xScale.getPixelForValue(cIdx);
-            const py = yScale.getPixelForValue(p.price);
-            ctx.fillStyle = '#c084fc';
-            ctx.beginPath();
-            ctx.arc(px, py, 3, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillText(p.label, px - 7, p.kind === 'HIGH' ? py - 7 : py + 12);
-          }
-          ctx.restore();
-        }
-
-        // Render primary qualifying setup directly onto chart (Single-Point Entry, SL & Target Zone)
-        const primary = fwEval.primarySetup;
-        if (primary) {
-          // Designated Target Zone Band
-          const yt1 = yScale.getPixelForValue(primary.targetZoneMax);
-          const yt2 = yScale.getPixelForValue(primary.targetZoneMin);
-          const tzTop = Math.min(yt1, yt2);
-          const tzH = Math.max(6, Math.abs(yt2 - yt1));
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.12)';
-          ctx.fillRect(chartArea.left + 4, tzTop, Math.max(10, chartArea.right - chartArea.left - 8), tzH);
-          ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(chartArea.left + 4, tzTop, Math.max(10, chartArea.right - chartArea.left - 8), tzH);
-
-          const drawExactLine = (price: number, text: string, color: string, solid: boolean) => {
-            if (!Number.isFinite(price)) return;
-            const y = yScale.getPixelForValue(price);
-            if (y < chartArea.top + 4 || y > chartArea.bottom - 4) return;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = solid ? 2 : 1.4;
-            if (!solid) ctx.setLineDash([5, 3]);
-            ctx.beginPath();
-            ctx.moveTo(chartArea.left + 4, y);
-            ctx.lineTo(chartArea.right - 4, y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.font = 'bold 9px "JetBrains Mono", monospace';
-            ctx.fillStyle = color;
-            ctx.fillText(text, chartArea.left + 10, Math.max(chartArea.top + 13, y - 4));
-          };
-
-          drawExactLine(
-            primary.entryPoint,
-            `[${primary.grade}] ${primary.frameworkLabel} ${primary.bias} ENTRY: ${primary.entryPoint.toFixed(dec)}`,
-            '#22d3ee',
-            true
-          );
-          drawExactLine(
-            primary.stopLoss,
-            `SL (${primary.frameworkLabel}): ${primary.stopLoss.toFixed(dec)}`,
-            '#f43f5e',
-            false
-          );
-          drawExactLine(
-            primary.target1,
-            `TARGET ZONE TP1: ${primary.target1.toFixed(dec)} (${primary.riskReward}:1)`,
-            '#10b981',
-            false
-          );
-          drawExactLine(
-            primary.target2,
-            `TP2 RUNNER: ${primary.target2.toFixed(dec)}`,
-            '#34d399',
-            false
-          );
-        }
-      }
-
       // 7. User Drawings
       const allDrawings = [...(data.drawings || [])];
       if (data.inProgressDrawing) allDrawings.push(data.inProgressDrawing);
@@ -467,6 +317,153 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
           ctx.strokeStyle = '#06b6d4';
           ctx.lineWidth = 1.2;
           ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+        }
+      }
+
+      // 8. Vision Tools Framework Patterns & Single-Price Entry / SL / Targets
+      const strat = data.strategyOverlay;
+      if (strat?.enabled && strat.setups && strat.setups.length > 0) {
+        const visibleSetups = strat.unifiedMode ? strat.setups.slice(0, 3) : strat.setups.slice(0, 1);
+
+        // Render pattern anchors cleanly for every visible framework
+        for (const setup of visibleSetups) {
+          const g = setup.geometry;
+          if (!g) continue;
+
+          if (g.kind === 'ELLIOTT_WAVE' && g.wavePoints && g.wavePoints.length >= 2) {
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([3, 2]);
+            ctx.beginPath();
+            g.wavePoints.forEach((wp, wi) => {
+              const wx = Math.max(chartArea.left + 8, Math.min(chartArea.right - 8, xScale.getPixelForValue(wp.index)));
+              const wy = Math.max(chartArea.top + 8, Math.min(chartArea.bottom - 8, yScale.getPixelForValue(wp.price)));
+              if (wi === 0) ctx.moveTo(wx, wy);
+              else ctx.lineTo(wx, wy);
+            });
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.font = 'bold 9px "JetBrains Mono", monospace';
+            g.wavePoints.forEach((wp) => {
+              const wx = Math.max(chartArea.left + 12, Math.min(chartArea.right - 22, xScale.getPixelForValue(wp.index)));
+              const wy = Math.max(chartArea.top + 14, Math.min(chartArea.bottom - 10, yScale.getPixelForValue(wp.price)));
+              ctx.fillStyle = '#0ea5e9';
+              ctx.beginPath();
+              ctx.arc(wx, wy, 3.2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#e0f2fe';
+              ctx.fillText(wp.label, wx - 8, wy - 7 > chartArea.top + 10 ? wy - 7 : wy + 13);
+            });
+          } else if (g.highPrice !== undefined && g.lowPrice !== undefined) {
+            const xStart = Math.max(chartArea.left + 4, xScale.getPixelForValue(g.startIndex));
+            const xEnd = Math.min(chartArea.right - 4, xScale.getPixelForValue(g.endIndex));
+            const yTop = yScale.getPixelForValue(g.highPrice);
+            const yBot = yScale.getPixelForValue(g.lowPrice);
+            const top = Math.max(chartArea.top + 2, Math.min(yTop, yBot));
+            const boxH = Math.max(6, Math.abs(yBot - yTop));
+            const isBuy = setup.direction === 'BUY';
+
+            ctx.fillStyle = isBuy ? 'rgba(16, 185, 129, 0.12)' : 'rgba(244, 63, 94, 0.12)';
+            ctx.fillRect(xStart, top, Math.max(18, xEnd - xStart), boxH);
+            ctx.strokeStyle = isBuy ? 'rgba(16, 185, 129, 0.65)' : 'rgba(244, 63, 94, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(xStart, top, Math.max(18, xEnd - xStart), boxH);
+
+            ctx.font = 'bold 8.5px "JetBrains Mono", monospace';
+            ctx.fillStyle = isBuy ? '#34d399' : '#fda4af';
+            ctx.fillText(g.label, xStart + 4, Math.max(chartArea.top + 11, top - 3));
+          }
+        }
+
+        // Single-Price Precision Entry, Strict Stop Loss & Targets on Chart (with off-screen indicators)
+        const primary = visibleSetups[0];
+        if (strat.showEntryZone && primary) {
+          const offTop: string[] = [];
+          const offBot: string[] = [];
+          const drawSingleLevel = (price: number, label: string, color: string, bgFill: string, dashed: boolean) => {
+            if (!Number.isFinite(price)) return;
+            const y = yScale.getPixelForValue(price);
+            if (y < chartArea.top + 4) {
+              offTop.push(`↑ ${label} ${price.toFixed(dec)}`);
+              return;
+            }
+            if (y > chartArea.bottom - 4) {
+              offBot.push(`↓ ${label} ${price.toFixed(dec)}`);
+              return;
+            }
+
+            const startX = Math.max(chartArea.left + 6, xScale.getPixelForValue(Math.max(0, primary.candleIndex - 4)));
+            ctx.strokeStyle = color;
+            ctx.lineWidth = dashed ? 1.5 : 2.1;
+            if (dashed) ctx.setLineDash([5, 3]);
+            ctx.beginPath();
+            ctx.moveTo(startX, y);
+            ctx.lineTo(chartArea.right - 2, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const pillText = `${label} ${price.toFixed(dec)}`;
+            ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+            const pw = ctx.measureText(pillText).width + 12;
+            const px = Math.max(chartArea.left + 8, chartArea.right - pw - 6);
+            const py = Math.max(chartArea.top + 3, Math.min(chartArea.bottom - 19, y - 9));
+
+            ctx.fillStyle = bgFill;
+            ctx.fillRect(px, py, pw, 17);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px, py, pw, 17);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(pillText, px + 6, py + 12);
+          };
+
+          drawSingleLevel(
+            primary.entryPrice,
+            `${primary.direction} ENTRY (${primary.grade})`,
+            '#06b6d4',
+            'rgba(8, 145, 178, 0.92)',
+            false
+          );
+          drawSingleLevel(primary.stopLoss, 'STOP LOSS', '#f43f5e', 'rgba(190, 18, 60, 0.90)', true);
+          drawSingleLevel(primary.target1, 'TARGET 1', '#10b981', 'rgba(4, 120, 87, 0.90)', true);
+          drawSingleLevel(primary.target2, 'TARGET 2', '#34d399', 'rgba(6, 95, 70, 0.85)', true);
+
+          if (offTop.length > 0) {
+            const msg = offTop.join('  •  ');
+            ctx.font = 'bold 9px "JetBrains Mono", monospace';
+            const tw = ctx.measureText(msg).width + 12;
+            const bx = Math.max(chartArea.left + 8, chartArea.right - tw - 8);
+            ctx.fillStyle = 'rgba(4, 120, 87, 0.88)';
+            ctx.fillRect(bx, chartArea.top + 32, tw, 16);
+            ctx.fillStyle = '#ecfdf5';
+            ctx.fillText(msg, bx + 6, chartArea.top + 43);
+          }
+          if (offBot.length > 0) {
+            const msg = offBot.join('  •  ');
+            ctx.font = 'bold 9px "JetBrains Mono", monospace';
+            const tw = ctx.measureText(msg).width + 12;
+            const bx = Math.max(chartArea.left + 8, chartArea.right - tw - 8);
+            const by = chartArea.bottom - 22;
+            ctx.fillStyle = 'rgba(190, 18, 60, 0.88)';
+            ctx.fillRect(bx, by, tw, 16);
+            ctx.fillStyle = '#fff1f2';
+            ctx.fillText(msg, bx + 6, by + 11);
+          }
+
+          // Top-left concise Framework + Quality HUD
+          const filterTag = strat.qualityFilter === 'A+' ? 'A+ ONLY' : strat.qualityFilter === 'A+_A' ? 'A+ & A' : 'A+ / A / B';
+          const modeLabel = strat.unifiedMode ? 'UNIFIED FUSION' : primary.strategyLabel.toUpperCase();
+          const hud = `${modeLabel} [${filterTag}] • ${primary.direction} @ ${primary.entryPrice.toFixed(dec)} • SL ${primary.stopLoss.toFixed(dec)} • R:R 1:${primary.riskReward}`;
+          ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+          const hw = Math.min(chartArea.right - chartArea.left - 16, ctx.measureText(hud).width + 16);
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.86)';
+          ctx.fillRect(chartArea.left + 8, chartArea.top + 8, hw, 20);
+          ctx.strokeStyle = 'rgba(6, 182, 212, 0.65)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(chartArea.left + 8, chartArea.top + 8, hw, 20);
+          ctx.fillStyle = '#67e8f9';
+          ctx.fillText(hud, chartArea.left + 15, chartArea.top + 21);
         }
       }
 

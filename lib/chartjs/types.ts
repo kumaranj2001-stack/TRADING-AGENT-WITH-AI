@@ -5,7 +5,7 @@
 
 import { Chart, Plugin } from 'chart.js';
 import { Candle } from '../types';
-import type { VisionFrameworkEvaluationResult } from '../research/VisionFrameworkAnalyzer';
+import type { SetupQualityFilter, VisionStrategyId, VisionStrategySetup } from '../research/VisionStrategiesEngine';
 
 export type ChartDrawingType = 'crosshair' | 'trendline' | 'horizontal' | 'rectangle';
 
@@ -31,7 +31,15 @@ export interface VisionAtlasOverlayState {
   showMarketDna?: boolean;
   showLiquidityHeatmap?: boolean;
   horizonCandles?: number;
-  frameworkEval?: VisionFrameworkEvaluationResult | null;
+}
+
+export interface VisionStrategyChartOverlayState {
+  enabled: boolean;
+  showEntryZone: boolean;
+  activeStrategies: VisionStrategyId[];
+  unifiedMode: boolean;
+  qualityFilter: SetupQualityFilter;
+  setups: VisionStrategySetup[];
 }
 
 export interface TradePlanOverlayState {
@@ -43,10 +51,6 @@ export interface TradePlanOverlayState {
   stopLoss?: number;
   target1?: number;
   target2?: number;
-  targetZoneMin?: number;
-  targetZoneMax?: number;
-  setupGrade?: string;
-  frameworkLabel?: string;
   invalidationLevel?: number;
   supports?: number[];
   resistances?: number[];
@@ -75,6 +79,7 @@ export interface QriChartJsPluginData {
   livePrice: number;
   indicators: TechnicalIndicatorOverlayState;
   visionAtlas?: VisionAtlasOverlayState;
+  strategyOverlay?: VisionStrategyChartOverlayState;
   tradePlan?: TradePlanOverlayState;
   drawings?: ChartUserDrawing[];
   inProgressDrawing?: ChartUserDrawing | null;

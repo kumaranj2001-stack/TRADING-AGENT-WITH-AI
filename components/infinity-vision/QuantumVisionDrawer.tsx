@@ -29,7 +29,7 @@ export interface QuantumVisionDrawerProps {
   livePrice?: number;
   candles?: Candle[];
   report?: ResearchReportSnapshot | null;
-  isMarketFrozen?: boolean;
+  maxHeight?: number;
 }
 
 export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
@@ -43,12 +43,10 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
   livePrice: propLivePrice,
   candles = [],
   report = null,
-  isMarketFrozen = false,
+  maxHeight,
 }) => {
   const isLight = theme === 'light';
   const [activeViewMode, setActiveViewMode] = useState<'Candles' | 'Line'>('Candles');
-  const [isAutoSimActive, setIsAutoSimActive] = useState<boolean>(true);
-  const [simRunCount, setSimRunCount] = useState<number>(1);
   const [selectedScenario, setSelectedScenario] = useState<string>('Support breakdown - 32% of paths');
   const [isHowToUseOpen, setIsHowToUseOpen] = useState<boolean>(false);
   const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({
@@ -57,15 +55,6 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
     sessions: false,
     distribution: false,
   });
-
-  // Continuous real-time Monte Carlo simulation pulse (respects Global State Freeze)
-  React.useEffect(() => {
-    if (!isOpen || !isAutoSimActive || isMarketFrozen) return;
-    const timer = setInterval(() => {
-      setSimRunCount((c) => c + 1);
-    }, 2200);
-    return () => clearInterval(timer);
-  }, [isOpen, isAutoSimActive, isMarketFrozen]);
 
   const vaSnapshot = computeLiveVisionAtlasSnapshot({
     pair,
@@ -78,13 +67,12 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
 
   const decimals = vaSnapshot.priceDecimals;
   const activePrice = vaSnapshot.livePrice;
-  const simDriftPct = (((simRunCount % 7) - 3) * 0.00025);
   const keySupport = vaSnapshot.quantum.hardSupport.toFixed(decimals);
   const keyResistance = vaSnapshot.quantum.hardResistance.toFixed(decimals);
-  const breakoutThreshold = (vaSnapshot.quantum.expectedUpper * (1 + simDriftPct)).toFixed(decimals);
+  const breakoutThreshold = vaSnapshot.quantum.expectedUpper.toFixed(decimals);
   const rejectionRange = `${vaSnapshot.zones[1].min.toFixed(decimals)} / ${vaSnapshot.zones[2].min.toFixed(decimals)}`;
-  const rangeMin = (vaSnapshot.quantum.expectedLower * (1 - simDriftPct)).toFixed(decimals);
-  const rangeMax = (vaSnapshot.quantum.expectedUpper * (1 + simDriftPct)).toFixed(decimals);
+  const rangeMin = vaSnapshot.quantum.expectedLower.toFixed(decimals);
+  const rangeMax = vaSnapshot.quantum.expectedUpper.toFixed(decimals);
 
   if (!isOpen) return null;
 
@@ -112,11 +100,14 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
   };
 
   return (
-    <div className={`absolute top-2 left-2 z-30 w-[94vw] sm:w-[330px] max-w-[340px] max-h-[calc(100%-20px)] overflow-y-auto rounded-xl border shadow-2xl backdrop-blur-md select-none transition-all ${
-      isLight 
-        ? 'bg-white/95 border-slate-300 text-slate-800' 
-        : 'bg-terminal-950/95 border-terminal-border text-slate-100'
-    }`}>
+    <div
+      style={maxHeight ? { maxHeight: `${maxHeight}px`, minHeight: 0 } : { maxHeight: 'calc(100dvh - 12rem)', minHeight: 0 }}
+      className={`min-h-0 absolute top-2 left-2 z-30 w-[94vw] sm:w-[330px] max-w-[340px] overflow-y-auto rounded-xl border shadow-2xl backdrop-blur-md select-none transition-all ${
+        isLight
+          ? 'bg-white/95 border-slate-300 text-slate-800'
+          : 'bg-terminal-950/95 border-terminal-border text-slate-100'
+      }`}
+    >
       {/* Header */}
       <div className="p-3 border-b border-slate-200 dark:border-terminal-border flex items-start justify-between gap-2">
         <div>
@@ -140,35 +131,16 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5">
             <button
-              type="button"
-              onClick={() => setSimRunCount((c) => c + 1)}
+              onClick={() => {}}
               className="px-2.5 py-1 rounded bg-slate-900 text-white dark:bg-cyan-600 font-bold text-[11px] flex items-center gap-1 hover:opacity-90 shadow-sm"
             >
-              <span>Run #{simRunCount}</span>
+              <span>Run again</span>
             </button>
             <button
-              type="button"
-              onClick={() => setIsAutoSimActive((p) => !p)}
-              className={`px-2 py-1 rounded border font-bold text-[11px] flex items-center gap-1 ${
-                isAutoSimActive && !isMarketFrozen
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                  : 'border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300'
-              }`}
-              title="Toggle continuous real-time Quantum simulation"
-            >
-              <Play className="w-3 h-3" />
-              <span>{isMarketFrozen ? 'Frozen' : isAutoSimActive ? 'Live' : 'Paused'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSimRunCount(1);
-                setIsAutoSimActive(true);
-                onChangeHorizon?.(5);
-              }}
+              onClick={() => {}}
               className="px-2 py-1 rounded border border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300 font-medium text-[11px] hover:bg-slate-100 dark:hover:bg-terminal-900"
             >
-              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
             </button>
           </div>
 
