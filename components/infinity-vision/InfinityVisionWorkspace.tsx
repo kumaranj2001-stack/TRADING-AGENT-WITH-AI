@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { CurrencyPair, TimeFrame, Candle } from '@/lib/types';
 import { InfinityVisionToolbar, ChartViewMode } from './InfinityVisionToolbar';
 import { InfinityVisionOhlcBar } from './InfinityVisionOhlcBar';
@@ -20,6 +21,11 @@ import { visionSystemLogger } from '@/lib/visionSystemLogger';
 import { VisionAtlasWebSocketClient } from '@/lib/visionAtlasWebSocket';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
+import {
+  evaluateVisionFrameworks,
+  VisionFrameworkId,
+  VisionQualityFilter,
+} from '@/lib/research/VisionFrameworkAnalyzer';
 import { BrowserStorageManager } from '@/lib/browserStorage';
 
 export interface InfinityVisionWorkspaceProps {
@@ -87,15 +93,42 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const [liveLatencyMs, setLiveLatencyMs] = useState<number>(12);
   const [isInterrupted, setIsInterrupted] = useState<boolean>(false);
 
-  // Interactive panels visibility states
-  const [isQuantumVisionOpen, setIsQuantumVisionOpen] = useState<boolean>(false);
+  // Interactive panels visibility states (Quantum Vision runs continuously by default)
+  const [isQuantumVisionOpen, setIsQuantumVisionOpen] = useState<boolean>(true);
   const [isMarketDnaOpen, setIsMarketDnaOpen] = useState<boolean>(false);
-  const [isVisionAtlasLabOpen, setIsVisionAtlasLabOpen] = useState<boolean>(false);
+  const [isVisionAtlasLabOpen, setIsVisionAtlasLabOpen] = useState<boolean>(true);
   const [isLiquidityOpen, setIsLiquidityOpen] = useState<boolean>(false);
   const [isIndicatorsOpen, setIsIndicatorsOpen] = useState<boolean>(false);
-  const [activeRightSidebarMode, setActiveRightSidebarMode] = useState<'scenarios' | 'market_dna' | 'vision_atlas'>('scenarios');
+  const [isWorkspaceFullscreen, setIsWorkspaceFullscreen] = useState<boolean>(false);
+  const [activeRightSidebarMode, setActiveRightSidebarMode] = useState<'scenarios' | 'market_dna' | 'vision_atlas'>('vision_atlas');
   const [horizonCandles, setHorizonCandles] = useState<number>(5);
+  const [activeFrameworks, setActiveFrameworks] = useState<VisionFrameworkId[]>([
+    'ICT',
+    'SMC',
+    'PRICE_ACTION',
+    'ELLIOTT_WAVE',
+    'FUSION',
+  ]);
+  const [combineMode, setCombineMode] = useState<boolean>(true);
+  const [qualityFilter, setQualityFilter] = useState<VisionQualityFilter>('ALL_AB');
   const [syncedReport, setSyncedReport] = useState<ResearchReportSnapshot | null>(null);
+
+  useEffect(() => {
+    if (!isWorkspaceFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsWorkspaceFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow || '';
+    };
+  }, [isWorkspaceFullscreen]);
 
   // 🔄 Architecturally synchronize Vision Atlas with AI Multi-Agent Research Engine outputs
   useEffect(() => {
@@ -391,10 +424,32 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
     }
   };
 
-  return (
-    <div className={`w-full flex flex-col font-sans select-none overflow-hidden ${
-      theme === 'light' ? 'bg-slate-100 text-slate-900' : 'bg-terminal-950 text-slate-100'
-    }`}>
+  const frameworkEval = useMemo(
+    () =>
+      evaluateVisionFrameworks({
+        symbol: selectedPair,
+        timeframe: selectedTf,
+        candles: liveCandles,
+        livePrice,
+        activeFrameworks,
+        combineMode,
+        qualityFilter,
+      }),
+    [selectedPair, selectedTf, liveCandles, livePrice, activeFrameworks, combineMode, qualityFilter]
+  );
+
+  const isSessionFrozen = MarketSessionManager.isMarketFrozen(selectedPair);
+
+  const workspaceNode = (
+    <div
+      className={`${
+        isWorkspaceFullscreen
+          ? 'fixed inset-0 z-[100] w-screen h-screen'
+          : 'w-full'
+      } flex flex-col font-sans select-none overflow-hidden ${
+        theme === 'light' ? 'bg-slate-100 text-slate-900' : 'bg-terminal-950 text-slate-100'
+      }`}
+    >
       {/* 🚀 PRIMARY CONTROL ROW (Begins directly with VISION pair selector & timeframe chips) */}
       <InfinityVisionToolbar
         selectedPair={selectedPair}
@@ -413,6 +468,8 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
         onToggleLiquidity={handleToggleLiquidity}
         isIndicatorsOpen={isIndicatorsOpen}
         onToggleIndicators={handleToggleIndicators}
+        isFullscreen={isWorkspaceFullscreen}
+        onToggleFullscreen={() => setIsWorkspaceFullscreen((p) => !p)}
         isMobileSidebarOpen={isMobileRightSidebarOpen}
         onToggleMobileSidebar={() => setIsMobileRightSidebarOpen(!isMobileRightSidebarOpen)}
         theme={theme}
@@ -485,6 +542,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
           livePrice={livePrice}
           candles={liveCandles}
           report={syncedReport}
+          isMarketFrozen={isSessionFrozen}
         />
 
         {/* Center Floating Liquidity Heatmap Window */}
@@ -517,14 +575,17 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             latencyMs={liveLatencyMs}
             isInterrupted={isInterrupted}
             indicatorSettings={indicatorSettings}
+            frameworkEval={frameworkEval}
+            isWorkspaceFullscreen={isWorkspaceFullscreen}
+            onToggleWorkspaceFullscreen={() => setIsWorkspaceFullscreen((p) => !p)}
             onReconnect={handleReconnect}
           />
         </div>
 
-        {/* Right Sidebar: Dynamic Mode (Scenarios & Zones vs Market DNA vs Vision Atlas Lab) */}
+        {/* Right Sidebar: Dynamic Mode (Scenarios & Zones vs Market DNA vs Expanded Vision Tools) */}
         <div className={`
           ${isMobileRightSidebarOpen ? 'fixed inset-y-0 right-0 z-50 w-[320px] sm:w-[350px] shadow-2xl flex' : 'hidden lg:flex'}
-          lg:static w-[320px] lg:w-[350px] shrink-0 border-l flex flex-col transition-all ${
+          lg:static w-[320px] lg:w-[360px] shrink-0 border-l flex flex-col min-h-0 overflow-hidden transition-all ${
           theme === 'light' 
             ? 'bg-white border-slate-200 shadow-sm' 
             : 'bg-terminal-950 border-terminal-border'
@@ -575,6 +636,12 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
               livePrice={livePrice}
               candles={liveCandles}
               report={syncedReport}
+              activeFrameworks={activeFrameworks}
+              combineMode={combineMode}
+              qualityFilter={qualityFilter}
+              onChangeFrameworks={setActiveFrameworks}
+              onChangeCombineMode={setCombineMode}
+              onChangeQualityFilter={setQualityFilter}
               onSimulate={() => setIsQuantumVisionOpen(true)}
             />
           )}
@@ -600,4 +667,9 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       />
     </div>
   );
+
+  if (isWorkspaceFullscreen && typeof document !== 'undefined') {
+    return createPortal(workspaceNode, document.body);
+  }
+  return workspaceNode;
 };

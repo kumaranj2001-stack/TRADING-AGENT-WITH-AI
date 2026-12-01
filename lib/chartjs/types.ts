@@ -5,6 +5,7 @@
 
 import { Chart, Plugin } from 'chart.js';
 import { Candle } from '../types';
+import type { VisionFrameworkEvaluationResult } from '../research/VisionFrameworkAnalyzer';
 
 export type ChartDrawingType = 'crosshair' | 'trendline' | 'horizontal' | 'rectangle';
 
@@ -30,16 +31,22 @@ export interface VisionAtlasOverlayState {
   showMarketDna?: boolean;
   showLiquidityHeatmap?: boolean;
   horizonCandles?: number;
+  frameworkEval?: VisionFrameworkEvaluationResult | null;
 }
 
 export interface TradePlanOverlayState {
   enabled: boolean;
   currency?: string;
+  entryPrice?: number;
   entryMin?: number;
   entryMax?: number;
   stopLoss?: number;
   target1?: number;
   target2?: number;
+  targetZoneMin?: number;
+  targetZoneMax?: number;
+  setupGrade?: string;
+  frameworkLabel?: string;
   invalidationLevel?: number;
   supports?: number[];
   resistances?: number[];

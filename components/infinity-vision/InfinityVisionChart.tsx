@@ -45,6 +45,7 @@ import {
   ChartUserDrawing,
   QriChartJsPluginData,
 } from '@/lib/chartjs/types';
+import type { VisionFrameworkEvaluationResult } from '@/lib/research/VisionFrameworkAnalyzer';
 
 Chart.register(
   LineController,
@@ -73,6 +74,9 @@ export interface InfinityVisionChartProps {
   latencyMs?: number;
   isInterrupted?: boolean;
   indicatorSettings?: Record<string, boolean>;
+  frameworkEval?: VisionFrameworkEvaluationResult | null;
+  isWorkspaceFullscreen?: boolean;
+  onToggleWorkspaceFullscreen?: () => void;
   onReconnect?: () => void;
   onSelectZone?: (zoneName: string) => void;
 }
@@ -94,6 +98,9 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   latencyMs = 12,
   isInterrupted = false,
   indicatorSettings = {},
+  frameworkEval = null,
+  isWorkspaceFullscreen,
+  onToggleWorkspaceFullscreen,
   onReconnect,
 }) => {
   const isLight = theme === 'light';
@@ -290,6 +297,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
           showMarketDna: showMarketDna,
           showLiquidityHeatmap: showLiquidityHeatmap,
           horizonCandles,
+          frameworkEval,
         },
         drawings: drawnElements,
         inProgressDrawing,
@@ -326,6 +334,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       showMarketDna,
       showLiquidityHeatmap,
       horizonCandles,
+      frameworkEval,
       drawnElements,
       inProgressDrawing,
     ]
@@ -919,16 +928,16 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setIsFullscreen((prev) => !prev)}
+                onClick={() => (onToggleWorkspaceFullscreen ? onToggleWorkspaceFullscreen() : setIsFullscreen((prev) => !prev))}
                 className={`px-2 py-0.5 rounded border font-bold flex items-center gap-1 text-[10px] ${
-                  isFullscreen
+                  (isWorkspaceFullscreen ?? isFullscreen)
                     ? 'bg-rose-600/20 border-rose-500/50 text-rose-500'
                     : 'bg-slate-200 dark:bg-terminal-800 border-transparent text-slate-700 dark:text-slate-300'
                 }`}
-                title={isFullscreen ? 'Exit Fullscreen (Esc)' : 'Fullscreen Chart'}
+                title={(isWorkspaceFullscreen ?? isFullscreen) ? 'Exit Fullscreen (Esc)' : 'Unrestricted Fullscreen Workspace'}
               >
-                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                <span>{isFullscreen ? 'Exit' : 'Full'}</span>
+                {(isWorkspaceFullscreen ?? isFullscreen) ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span>{(isWorkspaceFullscreen ?? isFullscreen) ? 'Exit' : 'Full'}</span>
               </button>
             </div>
           </div>

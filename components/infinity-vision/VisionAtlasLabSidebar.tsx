@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Compass, 
   HelpCircle, 
@@ -8,15 +8,19 @@ import {
   Volume2, 
   VolumeX, 
   Layers, 
-  Bookmark, 
-  Cpu, 
-  Activity,
-  CheckCircle2,
-  AlertTriangle
+  Filter,
+  Sparkles
 } from 'lucide-react';
 import { Candle, CurrencyPair } from '@/lib/types';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
+import {
+  ALL_VISION_FRAMEWORKS,
+  evaluateVisionFrameworks,
+  VisionFrameworkEvaluationResult,
+  VisionFrameworkId,
+  VisionQualityFilter,
+} from '@/lib/research/VisionFrameworkAnalyzer';
 
 export interface VisionAtlasLabSidebarProps {
   pair: CurrencyPair;
@@ -26,6 +30,13 @@ export interface VisionAtlasLabSidebarProps {
   livePrice?: number;
   candles?: Candle[];
   report?: ResearchReportSnapshot | null;
+  activeFrameworks?: VisionFrameworkId[];
+  combineMode?: boolean;
+  qualityFilter?: VisionQualityFilter;
+  onChangeFrameworks?: (next: VisionFrameworkId[]) => void;
+  onChangeCombineMode?: (combine: boolean) => void;
+  onChangeQualityFilter?: (filter: VisionQualityFilter) => void;
+  onFrameworkEvalChange?: (result: VisionFrameworkEvaluationResult) => void;
 }
 
 export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
@@ -36,6 +47,13 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   livePrice: propLivePrice,
   candles = [],
   report = null,
+  activeFrameworks: propFrameworks,
+  combineMode: propCombine,
+  qualityFilter: propFilter,
+  onChangeFrameworks,
+  onChangeCombineMode,
+  onChangeQualityFilter,
+  onFrameworkEvalChange,
 }) => {
   const isLight = theme === 'light';
   const cleanPair = pair.replace('/', '');
@@ -44,6 +62,39 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   const [voiceSpeed, setVoiceSpeed] = useState<'SLOW' | 'NORMAL' | 'FAST'>('NORMAL');
   const [isExplaining, setIsExplaining] = useState<boolean>(false);
   const [explanationText, setExplanationText] = useState<string>('');
+
+  const [localFrameworks, setLocalFrameworks] = useState<VisionFrameworkId[]>(['ICT', 'SMC', 'PRICE_ACTION']);
+  const [localCombineMode, setLocalCombineMode] = useState<boolean>(true);
+  const [localQualityFilter, setLocalQualityFilter] = useState<VisionQualityFilter>('ALL_AB');
+
+  const activeFrameworks = propFrameworks ?? localFrameworks;
+  const combineMode = propCombine ?? localCombineMode;
+  const qualityFilter = propFilter ?? localQualityFilter;
+
+  const setFrameworks = (next: VisionFrameworkId[]) => {
+    const safeNext: VisionFrameworkId[] = next.length > 0 ? next : ['ICT'];
+    setLocalFrameworks(safeNext);
+    onChangeFrameworks?.(safeNext);
+  };
+
+  const setCombine = (next: boolean) => {
+    setLocalCombineMode(next);
+    onChangeCombineMode?.(next);
+  };
+
+  const setQuality = (next: VisionQualityFilter) => {
+    setLocalQualityFilter(next);
+    onChangeQualityFilter?.(next);
+  };
+
+  const toggleFramework = (id: VisionFrameworkId) => {
+    if (activeFrameworks.includes(id)) {
+      if (activeFrameworks.length === 1) return;
+      setFrameworks(activeFrameworks.filter((f) => f !== id));
+    } else {
+      setFrameworks([...activeFrameworks, id]);
+    }
+  };
 
   const vaSnapshot = computeLiveVisionAtlasSnapshot({
     pair,
@@ -57,17 +108,38 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   const sweepPrice = vaSnapshot.sweepPrice.toFixed(decimals);
   const entryZone = vaSnapshot.zones.find(z => z.id === 'entry')!;
   const dangerZone = vaSnapshot.zones.find(z => z.id === 'danger')!;
-  const entryMin = entryZone.min.toFixed(decimals);
-  const entryMax = entryZone.max.toFixed(decimals);
+  const exactEntryStr = entryZone.min.toFixed(decimals);
   const stopThreshold = dangerZone.max.toFixed(decimals);
+
+  const fwEval = useMemo(
+    () =>
+      evaluateVisionFrameworks({
+        symbol: pair,
+        timeframe,
+        candles,
+        livePrice: activePrice,
+        activeFrameworks,
+        combineMode,
+        qualityFilter,
+      }),
+    [pair, timeframe, candles, activePrice, activeFrameworks, combineMode, qualityFilter]
+  );
+
+  useEffect(() => {
+    onFrameworkEvalChange?.(fwEval);
+  }, [fwEval, onFrameworkEvalChange]);
 
   const handleAnalyseAndExplain = () => {
     setIsExplaining(true);
+    const primary = fwEval.primarySetup;
+    const fwText = primary
+      ? ` Framework ${primary.frameworkLabel} (${primary.grade}) ${primary.bias} Exact Entry: ${primary.entryPoint.toFixed(decimals)}, SL: ${primary.stopLoss.toFixed(decimals)}, Target Zone: ${primary.targetZoneMin.toFixed(decimals)}–${primary.targetZoneMax.toFixed(decimals)} (${primary.riskReward}:1 R:R).`
+      : '';
     const aiContextEn = report
       ? ` Multi-Agent Composite Score is ${report.compositeScore}/100 (Grade ${report.grade}, ${report.signal.replace(/_/g, ' ')}).`
       : '';
-    const textEn = `Institutional Order Flow for ${cleanPair} on ${timeframe} (Live ${activePrice.toFixed(decimals)}): ${vaSnapshot.sweepSummary} with ${vaSnapshot.structureSummary}. Bullish probability is ${vaSnapshot.bullishPct}% vs Bearish ${vaSnapshot.bearishPct}%. Key confluence entry zone sits between ${entryMin} and ${entryMax}; invalidation threshold near ${stopThreshold}.${aiContextEn}`;
-    const textTa = `${cleanPair} ${timeframe} நேரடி பகுப்பாய்வு (விலை ${activePrice.toFixed(decimals)}): ${sweepPrice} இல் பணப்புழக்க ஸ்வீப் கண்டறியப்பட்டது (${vaSnapshot.bullishPct}% Bullish / ${vaSnapshot.bearishPct}% Bearish). ${entryMin} முதல் ${entryMax} வரையிலான பகுதியில் என்ட்ரி மண்டலம் உள்ளது; ஆபத்து எல்லை ${stopThreshold}.`;
+    const textEn = `Institutional Order Flow for ${cleanPair} on ${timeframe} (Live ${activePrice.toFixed(decimals)}): ${vaSnapshot.sweepSummary} with ${vaSnapshot.structureSummary}. Bullish probability is ${vaSnapshot.bullishPct}% vs Bearish ${vaSnapshot.bearishPct}%. Exact Entry Point is ${exactEntryStr}; invalidation threshold near ${stopThreshold}.${fwText}${aiContextEn}`;
+    const textTa = `${cleanPair} ${timeframe} நேரடி பகுப்பாய்வு (விலை ${activePrice.toFixed(decimals)}): ${sweepPrice} இல் பணப்புழக்க ஸ்வீப் (${vaSnapshot.bullishPct}% Bullish / ${vaSnapshot.bearishPct}% Bearish). துல்லிய என்ட்ரி: ${exactEntryStr}; ஸ்டாப் லாஸ்: ${stopThreshold}.`;
     
     const textToSpeak = selectedLanguage === 'ta' ? textTa : textEn;
     setExplanationText(textToSpeak);
@@ -107,6 +179,152 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
       </div>
 
       <div className="p-3.5 space-y-3.5 flex-1">
+        {/* Expanded Vision Tools Management: Methodologies, Unified Combine & A+/A/B Quality Filter */}
+        <div className="p-2.5 rounded-lg border border-cyan-500/40 bg-cyan-500/5 dark:bg-terminal-900/70 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-black text-[11px] uppercase tracking-wider text-cyan-700 dark:text-cyan-300 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-cyan-500" />
+              Vision Framework Manager
+            </span>
+            <button
+              type="button"
+              onClick={() => setCombine(!combineMode)}
+              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                combineMode
+                  ? 'bg-cyan-600 text-white border-cyan-700'
+                  : 'border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300'
+              }`}
+              title="Combine selected methodologies into unified institutional consensus"
+            >
+              {combineMode ? 'Unified: ON' : 'Unified: OFF'}
+            </button>
+          </div>
+
+          {/* 5 Methodology Selector Chips */}
+          <div className="flex flex-wrap gap-1">
+            {ALL_VISION_FRAMEWORKS.map((fw) => {
+              const active = activeFrameworks.includes(fw.id);
+              return (
+                <button
+                  key={fw.id}
+                  type="button"
+                  onClick={() => toggleFramework(fw.id)}
+                  title={fw.description}
+                  className={`px-2 py-1 rounded text-[10px] font-bold border transition-colors ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                      : 'bg-white dark:bg-terminal-950 border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300 hover:border-cyan-500/50'
+                  }`}
+                >
+                  {fw.shortLabel}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                setFrameworks(ALL_VISION_FRAMEWORKS.map((f) => f.id));
+                setCombine(true);
+              }}
+              className="px-2 py-1 rounded text-[10px] font-bold border border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+            >
+              Combine All
+            </button>
+          </div>
+
+          {/* Quality Tier Filtering */}
+          <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-terminal-border/70">
+            <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase">
+              <span className="flex items-center gap-1">
+                <Filter className="w-3 h-3 text-amber-500" />
+                Setup Quality Filter
+              </span>
+              <span className="font-mono text-cyan-600 dark:text-cyan-400">
+                {fwEval.filteredSetups.length}/{fwEval.allEvaluated.length + (combineMode ? 1 : 0)} Active
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1 text-[10px] font-bold">
+              {(
+                [
+                  { id: 'A+_ONLY', label: 'A+ Only' },
+                  { id: 'A+_AND_A', label: 'A+ & A' },
+                  { id: 'ALL_AB', label: 'A+ / A / B' },
+                ] as const
+              ).map((tier) => (
+                <button
+                  key={tier.id}
+                  type="button"
+                  onClick={() => setQuality(tier.id)}
+                  className={`py-1 px-1.5 rounded border transition-colors ${
+                    qualityFilter === tier.id
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-white dark:bg-terminal-950 border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {tier.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Auto-Evaluated Single-Point Setups (No Corridors) */}
+          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5 custom-scrollbar">
+            {fwEval.filteredSetups.length === 0 ? (
+              <div className="p-2 rounded border border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">
+                No setups meet {qualityFilter.replace('_', ' ')} on {cleanPair} ({timeframe}). Widen filter to A+ & A or A+/A/B.
+              </div>
+            ) : (
+              fwEval.filteredSetups.map((setup) => {
+                const gradeBadge =
+                  setup.grade === 'A+'
+                    ? 'bg-emerald-600 text-white'
+                    : setup.grade === 'A'
+                    ? 'bg-cyan-600 text-white'
+                    : 'bg-amber-600 text-white';
+                return (
+                  <div
+                    key={setup.frameworkId}
+                    className="p-2 rounded border border-slate-200 dark:border-terminal-border bg-white/90 dark:bg-terminal-950/90 space-y-1 font-mono text-[10px]"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-slate-900 dark:text-white truncate">
+                        {setup.frameworkLabel}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className={`px-1.5 py-0.5 rounded font-black ${setup.bias === 'BUY' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'}`}>
+                          {setup.bias}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded font-black ${gradeBadge}`}>
+                          {setup.grade} ({setup.score})
+                        </span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 text-[10px] pt-0.5">
+                      <div>
+                        <span className="text-slate-500 block">ENTRY PT</span>
+                        <strong className="text-cyan-600 dark:text-cyan-300">{setup.entryPoint.toFixed(decimals)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">STOP LOSS</span>
+                        <strong className="text-rose-600 dark:text-rose-400">{setup.stopLoss.toFixed(decimals)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">TARGET ZONE</span>
+                        <strong className="text-emerald-600 dark:text-emerald-400">
+                          {setup.target1.toFixed(decimals)}–{setup.target2.toFixed(decimals)}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="text-[9px] text-slate-500 dark:text-slate-400 font-sans leading-tight">
+                      R:R {setup.riskReward}:1 • {setup.rationale}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
         {/* Language Selection: தமிழ் / English */}
         <div className="p-2.5 rounded-lg border border-slate-200 dark:border-terminal-border bg-slate-50 dark:bg-terminal-900/40 space-y-1.5">
           <span className="font-bold text-[11px] text-slate-800 dark:text-white block">
@@ -200,7 +418,9 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
                       <span className="text-slate-700 dark:text-slate-300">{z.name}</span>
                     </span>
                     <span className="font-bold text-slate-900 dark:text-white">
-                      {z.min.toFixed(decimals)} - {z.max.toFixed(decimals)}
+                      {z.id === 'entry'
+                        ? z.min.toFixed(decimals)
+                        : `${z.min.toFixed(decimals)} - ${z.max.toFixed(decimals)}`}
                     </span>
                   </div>
                 );

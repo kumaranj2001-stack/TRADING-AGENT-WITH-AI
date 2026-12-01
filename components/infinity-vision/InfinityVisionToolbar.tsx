@@ -37,6 +37,8 @@ export interface InfinityVisionToolbarProps {
   onToggleLiquidity: () => void;
   isIndicatorsOpen: boolean;
   onToggleIndicators: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   isMobileSidebarOpen?: boolean;
   onToggleMobileSidebar?: () => void;
   theme?: 'light' | 'dark';
@@ -63,6 +65,8 @@ export const InfinityVisionToolbar: React.FC<InfinityVisionToolbarProps> = ({
   onToggleLiquidity,
   isIndicatorsOpen,
   onToggleIndicators,
+  isFullscreen = false,
+  onToggleFullscreen,
   isMobileSidebarOpen = false,
   onToggleMobileSidebar,
   theme = 'light',
@@ -216,7 +220,7 @@ export const InfinityVisionToolbar: React.FC<InfinityVisionToolbarProps> = ({
           <span>MARKET DNA</span>
         </button>
 
-        {/* VISION ATLAS LAB (Dark Slate Pill Button) */}
+        {/* VISION TOOLS (ICT, SMC, PA, EW, Fusion + Audio Desk) */}
         <button
           onClick={onToggleVisionAtlasLab}
           className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-all shadow-xs ${
@@ -226,11 +230,28 @@ export const InfinityVisionToolbar: React.FC<InfinityVisionToolbarProps> = ({
               ? 'bg-slate-200 text-slate-800 border border-slate-300 hover:bg-slate-300'
               : 'bg-terminal-800 text-slate-200 border border-terminal-border hover:bg-terminal-700'
           }`}
-          title="Toggle Vision Atlas Lab Multi-Factor & Audio Desk"
+          title="Toggle Expanded Vision Tools (ICT, SMC, Price Action, Elliott Wave, Fusion & Quality Filter)"
         >
           <Compass className="w-3.5 h-3.5" />
-          <span>VISION ATLAS LAB</span>
+          <span>VISION TOOLS</span>
         </button>
+
+        {onToggleFullscreen && (
+          <button
+            onClick={onToggleFullscreen}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold border transition-colors ${
+              isFullscreen
+                ? 'bg-rose-600 text-white border-rose-700'
+                : isLight
+                ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                : 'bg-terminal-800 border-terminal-border text-cyan-300 hover:text-white'
+            }`}
+            title={isFullscreen ? 'Exit Unrestricted Fullscreen (Esc)' : 'Unrestricted Fullscreen Workspace'}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>{isFullscreen ? 'Exit Full' : 'Fullscreen'}</span>
+          </button>
+        )}
 
         {/* LIQUIDITY (Outline Pill Button) */}
         <button

@@ -189,6 +189,11 @@ export interface PriceLevel {
 }
 
 export interface RealisticTradePlan {
+  entryPrice?: number;
+  entryPoint?: {
+    price: number;
+    note: string;
+  };
   entryZone: {
     min: number;
     max: number;

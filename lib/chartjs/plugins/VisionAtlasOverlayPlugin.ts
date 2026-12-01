@@ -59,14 +59,6 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
             text: '#f59e0b',
           },
           {
-            name: 'CONFLUENCE ENTRY ZONE',
-            min: minC + span * 0.52,
-            max: minC + span * 0.70,
-            fill: 'rgba(6, 182, 212, 0.11)',
-            stroke: 'rgba(6, 182, 212, 0.55)',
-            text: '#06b6d4',
-          },
-          {
             name: 'SAFE ZONE (ACCUMULATION FLOOR)',
             min: minC + span * 0.34,
             max: minC + span * 0.52,
@@ -344,6 +336,103 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
             ctx.fillStyle = w.color;
             ctx.fillText(w.label, chartArea.right - w.width - 78, wy + 3);
           }
+        }
+      }
+
+      // 6b. Expanded Vision Framework Evaluation Overlays (ICT, SMC, PA, Elliott Wave, Fusion)
+      const fwEval = va.frameworkEval;
+      const dec = data.priceDecimals;
+      if (fwEval) {
+        // Elliott Wave ZigZag Polyline & Wave Counts
+        if (fwEval.activeFrameworks.includes('ELLIOTT_WAVE') && fwEval.elliottPivots.length >= 2) {
+          const offsetBase = Math.max(0, candles.length - 80);
+          ctx.save();
+          ctx.strokeStyle = '#a855f7';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          let started = false;
+          for (const p of fwEval.elliottPivots) {
+            const cIdx = Math.min(candles.length - 1, Math.max(0, offsetBase + p.index));
+            const px = xScale.getPixelForValue(cIdx);
+            const py = yScale.getPixelForValue(p.price);
+            if (!started) {
+              ctx.moveTo(px, py);
+              started = true;
+            } else {
+              ctx.lineTo(px, py);
+            }
+          }
+          ctx.stroke();
+
+          ctx.font = 'bold 9px "JetBrains Mono", monospace';
+          for (const p of fwEval.elliottPivots) {
+            const cIdx = Math.min(candles.length - 1, Math.max(0, offsetBase + p.index));
+            const px = xScale.getPixelForValue(cIdx);
+            const py = yScale.getPixelForValue(p.price);
+            ctx.fillStyle = '#c084fc';
+            ctx.beginPath();
+            ctx.arc(px, py, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillText(p.label, px - 7, p.kind === 'HIGH' ? py - 7 : py + 12);
+          }
+          ctx.restore();
+        }
+
+        // Render primary qualifying setup directly onto chart (Single-Point Entry, SL & Target Zone)
+        const primary = fwEval.primarySetup;
+        if (primary) {
+          // Designated Target Zone Band
+          const yt1 = yScale.getPixelForValue(primary.targetZoneMax);
+          const yt2 = yScale.getPixelForValue(primary.targetZoneMin);
+          const tzTop = Math.min(yt1, yt2);
+          const tzH = Math.max(6, Math.abs(yt2 - yt1));
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.12)';
+          ctx.fillRect(chartArea.left + 4, tzTop, Math.max(10, chartArea.right - chartArea.left - 8), tzH);
+          ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(chartArea.left + 4, tzTop, Math.max(10, chartArea.right - chartArea.left - 8), tzH);
+
+          const drawExactLine = (price: number, text: string, color: string, solid: boolean) => {
+            if (!Number.isFinite(price)) return;
+            const y = yScale.getPixelForValue(price);
+            if (y < chartArea.top + 4 || y > chartArea.bottom - 4) return;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = solid ? 2 : 1.4;
+            if (!solid) ctx.setLineDash([5, 3]);
+            ctx.beginPath();
+            ctx.moveTo(chartArea.left + 4, y);
+            ctx.lineTo(chartArea.right - 4, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = 'bold 9px "JetBrains Mono", monospace';
+            ctx.fillStyle = color;
+            ctx.fillText(text, chartArea.left + 10, Math.max(chartArea.top + 13, y - 4));
+          };
+
+          drawExactLine(
+            primary.entryPoint,
+            `[${primary.grade}] ${primary.frameworkLabel} ${primary.bias} ENTRY: ${primary.entryPoint.toFixed(dec)}`,
+            '#22d3ee',
+            true
+          );
+          drawExactLine(
+            primary.stopLoss,
+            `SL (${primary.frameworkLabel}): ${primary.stopLoss.toFixed(dec)}`,
+            '#f43f5e',
+            false
+          );
+          drawExactLine(
+            primary.target1,
+            `TARGET ZONE TP1: ${primary.target1.toFixed(dec)} (${primary.riskReward}:1)`,
+            '#10b981',
+            false
+          );
+          drawExactLine(
+            primary.target2,
+            `TP2 RUNNER: ${primary.target2.toFixed(dec)}`,
+            '#34d399',
+            false
+          );
         }
       }
 

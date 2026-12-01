@@ -109,10 +109,15 @@ export class ResearchEngineOrchestrator {
       const maxAllowedDev = 0.08; // Strictly anchor entry, stop & targets within 8% of live Chart.js spot
       const atrSafe = Math.max(brief.volatility.atr14 || spot * 0.012, spot * 0.002);
 
-      const entryMid = (validTech.tradePlan.entryZone.min + validTech.tradePlan.entryZone.max) / 2;
-      if (!Number.isFinite(entryMid) || Math.abs(entryMid - spot) / spot > maxAllowedDev) {
-        validTech.tradePlan.entryZone.min = roundP(spot - atrSafe * 0.3);
-        validTech.tradePlan.entryZone.max = roundP(spot + atrSafe * 0.15);
+      const rawEntry = validTech.tradePlan.entryPrice ?? (validTech.tradePlan.entryZone.min + validTech.tradePlan.entryZone.max) / 2;
+      const singleEntry = (!Number.isFinite(rawEntry) || Math.abs(rawEntry - spot) / spot > maxAllowedDev)
+        ? roundP(spot)
+        : roundP(rawEntry);
+      validTech.tradePlan.entryPrice = singleEntry;
+      validTech.tradePlan.entryZone.min = singleEntry;
+      validTech.tradePlan.entryZone.max = singleEntry;
+      if (validTech.tradePlan.entryPoint) {
+        validTech.tradePlan.entryPoint.price = singleEntry;
       }
 
       const sl = validTech.tradePlan.stopLoss.price;
@@ -256,6 +261,11 @@ export class ResearchEngineOrchestrator {
             ? (canonSig.probability >= 85 ? 'STRONG_BUY' : 'BUY')
             : (canonSig.probability >= 75 ? 'AVOID' : 'CAUTION');
         if (techRes.status === 'SUCCESS' && techRes.tradePlan && canonSig.entry > 0) {
+          techRes.tradePlan.entryPrice = canonSig.entry;
+          techRes.tradePlan.entryPoint = {
+            price: canonSig.entry,
+            note: techRes.tradePlan.entryZone.note,
+          };
           techRes.tradePlan.entryZone = {
             ...techRes.tradePlan.entryZone,
             min: canonSig.entry,

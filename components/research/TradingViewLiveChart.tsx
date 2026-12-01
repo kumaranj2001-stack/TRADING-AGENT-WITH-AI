@@ -59,6 +59,11 @@ import { QuantumVisionDrawer } from '../infinity-vision/QuantumVisionDrawer';
 import { LiquidityHeatmapModal } from '../infinity-vision/LiquidityHeatmapModal';
 import { MarketDnaSidebar } from '../infinity-vision/MarketDnaSidebar';
 import { VisionAtlasLabSidebar } from '../infinity-vision/VisionAtlasLabSidebar';
+import {
+  evaluateVisionFrameworks,
+  VisionFrameworkId,
+  VisionQualityFilter,
+} from '@/lib/research/VisionFrameworkAnalyzer';
 
 Chart.register(
   LineController,
@@ -165,6 +170,15 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   const [showLiquidityModal, setShowLiquidityModal] = useState<boolean>(false);
   const [activeVisionPanel, setActiveVisionPanel] = useState<'none' | 'lab' | 'dna'>('none');
   const [quantumHorizon, setQuantumHorizon] = useState<number>(6);
+  const [activeFrameworks, setActiveFrameworks] = useState<VisionFrameworkId[]>([
+    'ICT',
+    'SMC',
+    'PRICE_ACTION',
+    'ELLIOTT_WAVE',
+    'FUSION',
+  ]);
+  const [combineMode, setCombineMode] = useState<boolean>(true);
+  const [qualityFilter, setQualityFilter] = useState<VisionQualityFilter>('ALL_AB');
 
   const [activeIndicators, setActiveIndicators] = useState<string[]>([
     'RSI',
@@ -425,6 +439,23 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
           showMarketDna: activeVisionPanel === 'dna' || enableVisionAtlasPlugin,
           showLiquidityHeatmap: showLiquidityModal || enableVisionAtlasPlugin,
           horizonCandles: quantumHorizon,
+          frameworkEval: evaluateVisionFrameworks({
+            symbol: canonicalSymbol,
+            timeframe,
+            candles: sliced.map((c) => ({
+              time: c.time,
+              timestamp: c.timestamp,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+              volume: c.volume,
+            })),
+            livePrice: currentTelemetry.livePrice,
+            activeFrameworks,
+            combineMode,
+            qualityFilter,
+          }),
         },
         tradePlan: enableTradePlanPlugin ? tradePlanOverlay : { enabled: false },
       };
@@ -461,6 +492,9 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
       timeframe,
       priceDecimals,
       theme,
+      activeFrameworks,
+      combineMode,
+      qualityFilter,
     ]
   );
 
@@ -1281,6 +1315,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
             livePrice={telemetry?.livePrice}
             candles={visionCandles}
             report={activeReport}
+            isMarketFrozen={isMarketFrozen}
           />
 
           <LiquidityHeatmapModal
@@ -1328,7 +1363,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
           </div>
 
           {activeVisionPanel !== 'none' && (
-            <div className="w-64 sm:w-72 md:w-[300px] shrink-0 border-l border-terminal-border bg-terminal-950 flex flex-col min-h-0">
+            <div className="w-72 sm:w-80 md:w-[340px] shrink-0 border-l border-terminal-border bg-terminal-950 flex flex-col min-h-0 overflow-hidden">
               {activeVisionPanel === 'lab' ? (
                 <VisionAtlasLabSidebar
                   pair={canonicalSymbol as CurrencyPair}
@@ -1337,6 +1372,12 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
                   livePrice={telemetry?.livePrice}
                   candles={visionCandles}
                   report={activeReport}
+                  activeFrameworks={activeFrameworks}
+                  combineMode={combineMode}
+                  qualityFilter={qualityFilter}
+                  onChangeFrameworks={setActiveFrameworks}
+                  onChangeCombineMode={setCombineMode}
+                  onChangeQualityFilter={setQualityFilter}
                   onSimulate={() => setShowQuantumDrawer(true)}
                 />
               ) : (
