@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     const count = Number.isFinite(parsedCount) ? Math.min(Math.max(parsedCount, 10), 300) : 60;
 
     // 4. Ingest real-time live OHLCV bar data from Unified SSOT Market Stream
-    const { candles, livePrice, ssotVerified } = await RealMarketDataService.fetchRealLiveCandles(pair, timeframe, count);
+    const { candles, livePrice, ssotVerified, dataSource } = await RealMarketDataService.fetchRealLiveCandles(pair, timeframe, count);
     LiveMarketFeedManager.setCanonicalFeed(pair, timeframe, candles);
     const session = getActiveTradingSession();
     const sessionInfo = MarketSessionManager.getMarketSessionInfo(pair);
@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
 
     // 5. Ingest all live rates strictly calibrated with the active pair's verified price
     const rates = await RealMarketDataService.fetchAllLiveRates(pair, livePrice);
+    const currencyStrength = RealMarketDataService.getLatestCurrencyStrength();
 
     return NextResponse.json({
       success: true,
@@ -53,16 +54,16 @@ export async function GET(req: NextRequest) {
         timeframe,
         candles,
         rates,
-        currencyStrength: CURRENCY_STRENGTH_INDEX,
+        currencyStrength: currencyStrength.length > 0 ? currencyStrength : CURRENCY_STRENGTH_INDEX,
         activeSession: session,
         sessionInfo,
         isMarketFrozen: sessionInfo.isFrozen,
         calendar: macroCalendarIngestionEngine.getMergedCalendar({ todayOnly: false, limit: 25 }).events,
         ssotVerification: {
-          provider: 'UNIFIED_BROKER_BENCHMARK_STREAM',
+          provider: dataSource || 'TRADINGVIEW_YAHOO_OHLCV',
           verifiedPrice: livePrice,
           freshnessTimestamp: Date.now(),
-          isParityGuaranteed: true,
+          isParityGuaranteed: ssotVerified,
           deviationTolerancePercent: 0.05,
           upstreamConnected: ssotVerified,
           marketStatus: sessionInfo.status,

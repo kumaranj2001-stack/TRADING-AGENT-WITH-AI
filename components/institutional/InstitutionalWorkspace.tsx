@@ -26,6 +26,7 @@ export interface InstitutionalWorkspaceProps {
   initialSection?: InstitutionalSuiteSection;
   selectedPair?: CurrencyPair | string;
   timeframe?: TimeFrame;
+  isMarketFrozen?: boolean;
   onSelectPair?: (pair: CurrencyPair) => void;
   onSyncToDebate?: (scenarioNote: string) => void;
   onBackToTerminal?: () => void;
@@ -48,6 +49,7 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
   initialSection = 'execution',
   selectedPair = 'XAU/USD',
   timeframe = '1h',
+  isMarketFrozen = false,
   onSelectPair,
   onSyncToDebate,
   onBackToTerminal,
@@ -147,10 +149,14 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
 
   useEffect(() => {
     const targetSym = symbol;
+    if (isMarketFrozen) {
+      return;
+    }
     const es = new EventSource(
       `/api/institutional/stream?symbol=${encodeURIComponent(targetSym)}&timeframe=${encodeURIComponent(timeframe)}`
     );
     es.onmessage = (ev) => {
+      if (isMarketFrozen) return;
       try {
         const pkt = JSON.parse(ev.data);
         if (pkt?.symbol && pkt.symbol !== symbolRef.current) return;
@@ -166,7 +172,7 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
       }
     };
     return () => es.close();
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, isMarketFrozen]);
 
   const postAndPatch = async (
     endpoint: string,
@@ -316,10 +322,12 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
 
         {/* Real-Time Institutional SSE Status Ticker */}
         <div className="flex flex-wrap items-center justify-between gap-2 bg-terminal-950 px-3 py-2 rounded-lg border border-terminal-border text-xs font-mono">
-          <div className="flex items-center gap-2 text-emerald-400">
-            <Radio className="w-3.5 h-3.5 animate-pulse" />
+          <div className={`flex items-center gap-2 ${isMarketFrozen ? 'text-sky-400' : 'text-emerald-400'}`}>
+            <Radio className={`w-3.5 h-3.5 ${isMarketFrozen ? '' : 'animate-pulse'}`} />
             <span>
-              {activeOverview || activePulse
+              {isMarketFrozen
+                ? `❄️ GLOBAL STATE FROZEN • SSE STREAM PAUSED (${symbol} • ${timeframe.toUpperCase()})`
+                : activeOverview || activePulse
                 ? `SSE STREAM SYNCED (${symbol} • ${timeframe.toUpperCase()})`
                 : `SYNCING STREAM (${symbol} • ${timeframe.toUpperCase()})...`}
             </span>

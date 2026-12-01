@@ -272,19 +272,15 @@ export function generateCandles(pair: CurrencyPair, timeframe: TimeFrame, count:
     const timeMs = startTime + i * intervalMs;
     const timeStr = new Date(timeMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     
-    const harmonicA = Math.sin(i / 5.2) * volatility * 0.42;
-    const harmonicB = Math.cos(i / 2.8) * volatility * 0.28;
+    const wave = Math.sin(i / 5) * volatility * 0.6;
+    const randomStep = (Math.random() - 0.49) * volatility * 1.4;
     const open = currentClose;
     const decimalPlaces = getSymbolDecimals(pair);
 
-    const isFinalBar = i === count - 1;
-    const close = isFinalBar
-      ? Number(basePrice.toFixed(decimalPlaces))
-      : Number((open + harmonicA + harmonicB).toFixed(decimalPlaces));
-    const wick = Math.abs(Math.cos(i * 0.65)) * volatility * 0.35;
-    const high = Number((Math.max(open, close) + wick).toFixed(decimalPlaces));
-    const low = Number((Math.min(open, close) - wick).toFixed(decimalPlaces));
-    const volume = Math.floor(18000 + Math.abs(Math.sin(i * 0.45)) * 25000);
+    const close = Number((open + wave + randomStep).toFixed(decimalPlaces));
+    const high = Number((Math.max(open, close) + Math.random() * volatility * 0.7).toFixed(decimalPlaces));
+    const low = Number((Math.min(open, close) - Math.random() * volatility * 0.7).toFixed(decimalPlaces));
+    const volume = Math.floor(10000 + Math.random() * 50000);
 
     candles.push({
       time: timeStr,

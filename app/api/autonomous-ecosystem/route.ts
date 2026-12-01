@@ -12,7 +12,7 @@ import { asynchronousReflectionAgent } from '@/lib/memory/AsynchronousReflection
 import { continuousFineTuningPipeline } from '@/lib/memory/ContinuousFineTuningPipeline';
 import { deterministicRiskFirewall } from '@/lib/governance/DeterministicRiskFirewall';
 import { hardwareKillSwitch } from '@/lib/governance/HardwareKillSwitch';
-import { generateCandles } from '@/lib/marketData';
+import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 
 export async function GET() {
@@ -85,8 +85,8 @@ export async function POST(req: NextRequest) {
       case 'EXECUTE_CYCLE': {
         const symbol: CurrencyPair = body.symbol || 'XAU/USD';
         const timeframe: TimeFrame = body.timeframe || '1h';
-        const candles = generateCandles(symbol, timeframe, 60);
-        const currentPrice = candles[candles.length - 1].close;
+        const { candles, livePrice } = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60);
+        const currentPrice = candles[candles.length - 1]?.close || livePrice;
 
         const trace = await directedStateGraphOrchestrator.executeCycle(
           symbol,

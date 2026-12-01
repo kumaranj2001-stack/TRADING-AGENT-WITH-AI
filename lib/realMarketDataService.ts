@@ -1,5 +1,6 @@
-import { Candle, CurrencyPair, TimeFrame } from './types';
-import { BASE_PRICES, TRADINGVIEW_SCANNER_MAP } from './marketData';
+import { Candle, CurrencyPair, CurrencyStrength, TimeFrame } from './types';
+import { BASE_PRICES, CURRENCY_STRENGTH_INDEX, TRADINGVIEW_SCANNER_MAP, getSymbolDecimals } from './marketData';
+import { canonicalMarketStore } from './canonicalMarketStore';
 
 export const YAHOO_SYMBOL_MAP: Record<CurrencyPair, string> = {
   'EUR/USD': 'EURUSD=X',
@@ -33,10 +34,14 @@ export const YAHOO_SYMBOL_MAP: Record<CurrencyPair, string> = {
 export interface LiveMarketQuote {
   pair: CurrencyPair;
   price: number;
+  bid?: number;
+  ask?: number;
   prevClose: number;
   change24h: number;
   high24h: number;
   low24h: number;
+  volume?: number;
+  source?: 'TRADINGVIEW_GLOBAL' | 'TRADINGVIEW_INDIA' | 'BINANCE_SPOT' | 'YAHOO_FINANCE' | 'CACHED_LAST';
   timestamp: number;
 }
 
@@ -68,198 +73,359 @@ const INTERVAL_MAP: Record<TimeFrame, { interval: string; range: string }> = {
  */
 export class RealMarketDataService {
   private static quoteCache: Map<CurrencyPair, { quote: LiveMarketQuote; fetchedAt: number }> = new Map();
-  private static candleCache: Map<string, { candles: Candle[]; fetchedAt: number }> = new Map();
+  private static candleCache: Map<string, { candles: Candle[]; fetchedAt: number; source: string; ssotVerified: boolean }> = new Map();
+  private static liveCurrencyStrength: CurrencyStrength[] = [...CURRENCY_STRENGTH_INDEX];
   private static CACHE_TTL_MS = 3000; // 3-second freshness window
+  private static CANDLE_CACHE_TTL_MS = 10000; // 10-second historical bar cache window
+
+  public static getLatestCurrencyStrength(): CurrencyStrength[] {
+    return this.liveCurrencyStrength;
+  }
+
+  public static computeLiveCurrencyStrength(quotes: LiveMarketQuote[]): CurrencyStrength[] {
+    const chg = new Map<CurrencyPair, number>();
+    for (const q of quotes) {
+      if (Number.isFinite(q.change24h)) chg.set(q.pair, q.change24h);
+    }
+
+    const avg = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0);
+    const usdChanges = [
+      -(chg.get('EUR/USD') ?? 0),
+      -(chg.get('GBP/USD') ?? 0),
+      chg.get('USD/JPY') ?? 0,
+      -(chg.get('AUD/USD') ?? 0),
+      chg.get('USD/CAD') ?? 0,
+      chg.get('USD/CHF') ?? 0,
+      -(chg.get('NZD/USD') ?? 0),
+      chg.get('USD/INR') ?? 0,
+    ];
+    const usdDelta = avg(usdChanges);
+
+    const rawDeltas: Array<{ currency: string; delta: number }> = [
+      { currency: 'USD', delta: usdDelta },
+      { currency: 'XAU (Gold)', delta: (chg.get('XAU/USD') ?? 0) + usdDelta * 0.35 },
+      { currency: 'INR', delta: -(chg.get('USD/INR') ?? 0) + usdDelta * 0.5 },
+      { currency: 'EUR', delta: (chg.get('EUR/USD') ?? 0) + usdDelta },
+      { currency: 'GBP', delta: (chg.get('GBP/USD') ?? 0) + usdDelta },
+      { currency: 'JPY', delta: -(chg.get('USD/JPY') ?? 0) + usdDelta },
+      { currency: 'AUD', delta: (chg.get('AUD/USD') ?? 0) + usdDelta },
+      { currency: 'CAD', delta: -(chg.get('USD/CAD') ?? 0) + usdDelta },
+      { currency: 'CHF', delta: -(chg.get('USD/CHF') ?? 0) + usdDelta },
+      { currency: 'NZD', delta: (chg.get('NZD/USD') ?? 0) + usdDelta },
+    ];
+
+    const computed: CurrencyStrength[] = rawDeltas.map((item) => {
+      const score = Number(Math.max(1.0, Math.min(9.9, 5.5 + item.delta * 2.2)).toFixed(1));
+      const trend: CurrencyStrength['trend'] =
+        item.delta >= 0.15 ? 'STRENGTHENING' : item.delta <= -0.15 ? 'WEAKENING' : 'STABLE';
+      return { currency: item.currency, score, trend };
+    });
+
+    this.liveCurrencyStrength = computed;
+    return computed;
+  }
 
   /**
-   * Authoritative TradingView Global Scanner Ingestion (OANDA Live Feed SSOT)
-   * Fetches real-time bid, ask, close, high, low, change directly from TradingView OANDA ticker.
+   * Authoritative TradingView Global + India Scanner Ingestion
+   * Fetches real-time bid, ask, close, high, low, change directly from TradingView endpoints.
    */
   public static async fetchTradingViewQuotes(pairs?: CurrencyPair[]): Promise<Map<CurrencyPair, LiveMarketQuote>> {
     const targetPairs = pairs || (Object.keys(TRADINGVIEW_SCANNER_MAP) as CurrencyPair[]);
+    const globalTickers: string[] = [];
+    const indiaTickers: string[] = [];
     const tickerToPairMap = new Map<string, CurrencyPair>();
-    const tickers: string[] = [];
 
     for (const p of targetPairs) {
       const ticker = TRADINGVIEW_SCANNER_MAP[p];
-      if (ticker) {
-        tickers.push(ticker);
-        tickerToPairMap.set(ticker, p);
+      if (!ticker) continue;
+      tickerToPairMap.set(ticker, p);
+      if (ticker.startsWith('NSE:')) {
+        indiaTickers.push(ticker);
+      } else {
+        globalTickers.push(ticker);
       }
     }
 
     const resultMap = new Map<CurrencyPair, LiveMarketQuote>();
     const now = Date.now();
 
-    try {
-      const res = await fetch('https://scanner.tradingview.com/global/scan', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        },
-        body: JSON.stringify({
-          symbols: { tickers },
-          columns: ['name', 'close', 'bid', 'ask', 'change', 'high', 'low', 'volume'],
-        }),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(2500),
-      });
+    const scanEndpoint = async (url: string, tickers: string[], src: 'TRADINGVIEW_GLOBAL' | 'TRADINGVIEW_INDIA') => {
+      if (tickers.length === 0) return;
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          },
+          body: JSON.stringify({
+            symbols: { tickers },
+            columns: ['name', 'close', 'bid', 'ask', 'change', 'high', 'low', 'volume'],
+          }),
+          cache: 'no-store',
+          signal: AbortSignal.timeout(3000),
+        });
 
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.data && Array.isArray(json.data)) {
-          for (const item of json.data) {
-            const sym = item.s;
-            const p = tickerToPairMap.get(sym);
-            if (!p) continue;
-            const d = item.d;
-            if (!d || d.length < 5) continue;
-            const close = typeof d[1] === 'number' ? d[1] : BASE_PRICES[p];
-            const change24h = typeof d[4] === 'number' ? Number(d[4].toFixed(2)) : 0;
-            const high24h = typeof d[5] === 'number' ? d[5] : close * 1.005;
-            const low24h = typeof d[6] === 'number' ? d[6] : close * 0.995;
-            const prevClose = change24h !== 0 ? Number((close / (1 + change24h / 100)).toFixed(5)) : close;
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.data && Array.isArray(json.data)) {
+            for (const item of json.data) {
+              const sym = item.s;
+              const p = tickerToPairMap.get(sym);
+              if (!p) continue;
+              const d = item.d;
+              if (!d || d.length < 5) continue;
+              const close = typeof d[1] === 'number' && d[1] > 0 ? d[1] : (this.quoteCache.get(p)?.quote.price ?? BASE_PRICES[p]);
+              const bid = typeof d[2] === 'number' && d[2] > 0 ? d[2] : undefined;
+              const ask = typeof d[3] === 'number' && d[3] > 0 ? d[3] : undefined;
+              const change24h = typeof d[4] === 'number' ? Number(d[4].toFixed(2)) : 0;
+              const high24h = typeof d[5] === 'number' && d[5] > 0 ? d[5] : close * 1.005;
+              const low24h = typeof d[6] === 'number' && d[6] > 0 ? d[6] : close * 0.995;
+              const volume = typeof d[7] === 'number' ? d[7] : undefined;
+              const dec = getSymbolDecimals(p);
+              const prevClose = change24h !== 0 ? Number((close / (1 + change24h / 100)).toFixed(dec)) : close;
 
-            const quote: LiveMarketQuote = {
-              pair: p,
-              price: close,
-              prevClose,
-              change24h,
-              high24h,
-              low24h,
-              timestamp: now,
-            };
-            resultMap.set(p, quote);
-            this.quoteCache.set(p, { quote, fetchedAt: now });
+              const quote: LiveMarketQuote = {
+                pair: p,
+                price: close,
+                bid: bid && ask && ask > bid ? bid : undefined,
+                ask: bid && ask && ask > bid ? ask : undefined,
+                prevClose,
+                change24h,
+                high24h,
+                low24h,
+                volume,
+                source: src,
+                timestamp: now,
+              };
+              resultMap.set(p, quote);
+              this.quoteCache.set(p, { quote, fetchedAt: now });
+
+              if (bid && ask && ask > bid) {
+                canonicalMarketStore.publishQuote({
+                  symbol: p,
+                  timeframe: '1h',
+                  bid,
+                  ask,
+                  mid: close,
+                  timestamp: now,
+                  source: src,
+                  latencyMs: 25,
+                });
+              }
+            }
           }
         }
+      } catch (err: any) {
+        console.warn(`[RealMarketDataService] ${src} scan failed:`, err?.message || err);
       }
-    } catch (err: any) {
-      console.warn('[RealMarketDataService] TradingView scanner fetch failed:', err.message);
-    }
+    };
+
+    await Promise.all([
+      scanEndpoint('https://scanner.tradingview.com/global/scan', globalTickers, 'TRADINGVIEW_GLOBAL'),
+      scanEndpoint('https://scanner.tradingview.com/india/scan', indiaTickers, 'TRADINGVIEW_INDIA'),
+    ]);
 
     return resultMap;
   }
 
   /**
-   * Fetch real live OHLCV candle bars from global market feeds (Yahoo Finance / Binance / OANDA)
-   * strictly anchored to the TradingView SSOT live tick.
+   * Fetch genuine historical OHLCV klines from Binance Spot REST for supported crypto assets.
    */
-  public static async fetchUpstreamCandles(
+  private static async fetchBinanceKlines(
     pair: CurrencyPair,
-    timeframe: TimeFrame = '1h',
-    count: number = 60
+    timeframe: TimeFrame,
+    count: number,
+    options?: { startDate?: string; endDate?: string }
   ): Promise<Candle[]> {
-    // 1. Direct institutional crypto feed via Binance API if applicable
-    if (pair === 'BTC/USD' || pair === 'ETH/USD') {
-      try {
-        const binanceSymbol = pair === 'BTC/USD' ? 'BTCUSDT' : 'ETHUSDT';
-        const binanceInterval = timeframe === '1d' ? '1d' : timeframe === '4h' ? '4h' : timeframe === '15m' ? '15m' : timeframe === '5m' ? '5m' : timeframe === '1m' ? '1m' : '1h';
-        const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${binanceSymbol}&interval=${binanceInterval}&limit=${Math.min(count, 120)}`, {
-          signal: AbortSignal.timeout(2500),
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const klines = await res.json();
-          if (Array.isArray(klines) && klines.length >= 10) {
-            return klines.map((k: any) => {
-              const ts = Number(k[0]);
-              const d = new Date(ts);
-              return {
-                time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`,
-                timestamp: ts,
-                open: parseFloat(k[1]),
-                high: parseFloat(k[2]),
-                low: parseFloat(k[3]),
-                close: parseFloat(k[4]),
-                volume: parseFloat(k[5]),
-              };
-            });
-          }
-        }
-      } catch {
-        // Fallback to Yahoo Finance
-      }
+    const binanceSym = pair === 'BTC/USD' ? 'BTCUSDT' : pair === 'ETH/USD' ? 'ETHUSDT' : null;
+    if (!binanceSym) return [];
+
+    const tfMap: Record<TimeFrame, string> = {
+      '1m': '1m',
+      '5m': '5m',
+      '15m': '15m',
+      '1h': '1h',
+      '4h': '4h',
+      '1d': '1d',
+    };
+    const interval = tfMap[timeframe] || '1h';
+    const limit = Math.min(500, Math.max(20, count));
+    const params = new URLSearchParams({
+      symbol: binanceSym,
+      interval,
+      limit: String(limit),
+    });
+    if (options?.startDate) {
+      const st = Date.parse(options.startDate);
+      if (Number.isFinite(st)) params.set('startTime', String(st));
+    }
+    if (options?.endDate) {
+      const et = Date.parse(options.endDate);
+      if (Number.isFinite(et)) params.set('endTime', String(et + 86399000));
     }
 
-    // 2. Global multi-asset feed via Yahoo Finance Chart API
-    const yahooSymbol = YAHOO_SYMBOL_MAP[pair];
-    if (yahooSymbol) {
-      try {
-        const cfg = INTERVAL_MAP[timeframe] || { interval: '1h', range: '5d' };
-        const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${cfg.interval}&range=${cfg.range}`, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
-          signal: AbortSignal.timeout(3000),
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const result = json?.chart?.result?.[0];
-          const timestamps: number[] = result?.timestamp || [];
-          const quote = result?.indicators?.quote?.[0] || {};
-          const opens = quote.open || [];
-          const highs = quote.high || [];
-          const lows = quote.low || [];
-          const closes = quote.close || [];
-          const volumes = quote.volume || [];
-
-          const bars: Candle[] = [];
-          for (let i = 0; i < timestamps.length; i++) {
-            const o = opens[i];
-            const h = highs[i];
-            const l = lows[i];
-            const c = closes[i];
-            if (typeof o === 'number' && typeof h === 'number' && typeof l === 'number' && typeof c === 'number') {
-              const ts = timestamps[i] * 1000;
-              const d = new Date(ts);
-              bars.push({
-                time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`,
-                timestamp: ts,
-                open: Number(o.toFixed(5)),
-                high: Number(h.toFixed(5)),
-                low: Number(l.toFixed(5)),
-                close: Number(c.toFixed(5)),
-                volume: typeof volumes[i] === 'number' ? Math.round(volumes[i]) : 15000,
-              });
-            }
-          }
-          if (bars.length >= 10) {
-            return bars.slice(-count);
-          }
-        }
-      } catch {
-        // Upstream network timeout
-      }
+    try {
+      const res = await fetch(`https://api.binance.com/api/v3/klines?${params.toString()}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!res.ok) return [];
+      const rows = await res.json();
+      if (!Array.isArray(rows)) return [];
+      const dec = getSymbolDecimals(pair);
+      return rows
+        .map((k: any[]) => {
+          const ts = Number(k[0]);
+          const o = Number(Number(k[1]).toFixed(dec));
+          const h = Number(Number(k[2]).toFixed(dec));
+          const l = Number(Number(k[3]).toFixed(dec));
+          const c = Number(Number(k[4]).toFixed(dec));
+          const v = Math.round(Number(k[5]) || 0);
+          if (![o, h, l, c].every(Number.isFinite)) return null;
+          const d = new Date(ts);
+          return {
+            time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`,
+            timestamp: ts,
+            open: o,
+            high: h,
+            low: l,
+            close: c,
+            volume: v,
+          } as Candle;
+        })
+        .filter((x): x is Candle => Boolean(x));
+    } catch {
+      return [];
     }
-
-    return [];
   }
 
   /**
-   * Fetch real live OHLCV candle bars from global market feeds strictly anchored to OANDA TradingView tick.
+   * Fetch genuine historical OHLCV bars from Yahoo Finance v8 Chart API.
+   */
+  private static async fetchYahooOhlcv(
+    pair: CurrencyPair,
+    timeframe: TimeFrame,
+    count: number,
+    options?: { startDate?: string; endDate?: string }
+  ): Promise<{ candles: Candle[]; livePrice?: number }> {
+    const yahooSym = YAHOO_SYMBOL_MAP[pair];
+    if (!yahooSym) return { candles: [] };
+
+    const cfg = INTERVAL_MAP[timeframe] || INTERVAL_MAP['1h'];
+    const params = new URLSearchParams({ interval: cfg.interval });
+
+    if (options?.startDate && options?.endDate) {
+      const p1 = Math.floor(Date.parse(options.startDate) / 1000);
+      const p2 = Math.floor(Date.parse(options.endDate) / 1000) + 86399;
+      if (Number.isFinite(p1) && Number.isFinite(p2) && p2 > p1) {
+        params.set('period1', String(p1));
+        params.set('period2', String(p2));
+      } else {
+        params.set('range', cfg.range);
+      }
+    } else {
+      params.set('range', count > 120 && cfg.interval === '1h' ? '3mo' : cfg.range);
+    }
+
+    try {
+      const res = await fetch(
+        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?${params.toString()}`,
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(4000),
+        }
+      );
+      if (!res.ok) return { candles: [] };
+      const json = await res.json();
+      const result = json?.chart?.result?.[0];
+      if (!result) return { candles: [] };
+
+      const timestamps: number[] = result.timestamp || [];
+      const quote = result.indicators?.quote?.[0] || {};
+      const opens: number[] = quote.open || [];
+      const highs: number[] = quote.high || [];
+      const lows: number[] = quote.low || [];
+      const closes: number[] = quote.close || [];
+      const volumes: number[] = quote.volume || [];
+      const dec = getSymbolDecimals(pair);
+
+      const rawBars: Candle[] = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const o = opens[i];
+        const h = highs[i];
+        const l = lows[i];
+        const c = closes[i];
+        if (typeof o !== 'number' || typeof h !== 'number' || typeof l !== 'number' || typeof c !== 'number') continue;
+        const tsMs = timestamps[i] * 1000;
+        const d = new Date(tsMs);
+        rawBars.push({
+          time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`,
+          timestamp: tsMs,
+          open: Number(o.toFixed(dec)),
+          high: Number(h.toFixed(dec)),
+          low: Number(l.toFixed(dec)),
+          close: Number(c.toFixed(dec)),
+          volume: typeof volumes[i] === 'number' ? Math.round(volumes[i]) : 0,
+        });
+      }
+
+      let finalBars = rawBars;
+      if (timeframe === '4h' && rawBars.length >= 8) {
+        const agg: Candle[] = [];
+        for (let i = 0; i < rawBars.length; i += 4) {
+          const chunk = rawBars.slice(i, i + 4);
+          if (chunk.length === 0) continue;
+          agg.push({
+            time: chunk[0].time,
+            timestamp: chunk[0].timestamp,
+            open: chunk[0].open,
+            high: Math.max(...chunk.map((b) => b.high)),
+            low: Math.min(...chunk.map((b) => b.low)),
+            close: chunk[chunk.length - 1].close,
+            volume: chunk.reduce((acc, b) => acc + b.volume, 0),
+          });
+        }
+        finalBars = agg;
+      }
+
+      const regularPrice = typeof result.meta?.regularMarketPrice === 'number' ? result.meta.regularMarketPrice : undefined;
+      return {
+        candles: finalBars.slice(-count),
+        livePrice: regularPrice,
+      };
+    } catch {
+      return { candles: [] };
+    }
+  }
+
+  /**
+   * Fetch real live OHLCV candle bars from authoritative upstream exchanges/feeds
+   * (Binance Spot Klines for Crypto, Yahoo Finance Chart OHLCV for FX/Metals/Equities/Indices,
+   * anchored to TradingView Global/India Scanners).
    */
   public static async fetchRealLiveCandles(
     pair: CurrencyPair,
     timeframe: TimeFrame = '1h',
-    count: number = 60
-  ): Promise<{ candles: Candle[]; livePrice: number; ssotVerified: boolean }> {
-    const cacheKey = `${pair}_${timeframe}_${count}`;
+    count: number = 60,
+    options?: { startDate?: string; endDate?: string }
+  ): Promise<{ candles: Candle[]; livePrice: number; ssotVerified: boolean; dataSource?: string }> {
+    const isHistoricalWindow = Boolean(options?.startDate || options?.endDate);
+    const cacheKey = `${pair}_${timeframe}_${count}_${options?.startDate || ''}_${options?.endDate || ''}`;
     const cached = this.candleCache.get(cacheKey);
     const now = Date.now();
 
-    // Check if we have fresh cached quote or fetch live from TradingView
     let liveQuote = this.quoteCache.get(pair)?.quote;
-    if (!liveQuote || (now - (this.quoteCache.get(pair)?.fetchedAt || 0)) > this.CACHE_TTL_MS) {
+    if (!isHistoricalWindow && (!liveQuote || now - (this.quoteCache.get(pair)?.fetchedAt || 0) > this.CACHE_TTL_MS)) {
       const tvQuotes = await this.fetchTradingViewQuotes([pair]);
       if (tvQuotes.has(pair)) {
         liveQuote = tvQuotes.get(pair);
       }
     }
 
-    const livePrice = liveQuote ? liveQuote.price : (BASE_PRICES[pair] || 100.0);
-
-    if (cached && (now - cached.fetchedAt) < this.CACHE_TTL_MS && cached.candles.length > 0) {
+    if (!isHistoricalWindow && cached && now - cached.fetchedAt < this.CANDLE_CACHE_TTL_MS && cached.candles.length > 0) {
+      const livePrice = liveQuote?.price || cached.candles[cached.candles.length - 1].close;
       const lastIdx = cached.candles.length - 1;
       const updatedCandles = [...cached.candles];
       updatedCandles[lastIdx] = {
@@ -268,55 +434,97 @@ export class RealMarketDataService {
         high: Math.max(updatedCandles[lastIdx].high, livePrice),
         low: Math.min(updatedCandles[lastIdx].low, livePrice),
       };
-      return { candles: updatedCandles, livePrice, ssotVerified: true };
+      return { candles: updatedCandles, livePrice, ssotVerified: cached.ssotVerified, dataSource: cached.source };
     }
 
-    // First attempt to fetch genuine upstream OHLCV candles
     let upstreamCandles: Candle[] = [];
-    try {
-      upstreamCandles = await this.fetchUpstreamCandles(pair, timeframe, count);
-    } catch {}
+    let dataSource = 'OFFLINE_CACHE';
+    let ssotVerified = false;
+
+    if (pair === 'BTC/USD' || pair === 'ETH/USD') {
+      upstreamCandles = await this.fetchBinanceKlines(pair, timeframe, count, options);
+      if (upstreamCandles.length >= 10) {
+        dataSource = 'BINANCE_SPOT_OHLCV';
+        ssotVerified = true;
+      }
+    }
+
+    if (upstreamCandles.length < 10) {
+      const yf = await this.fetchYahooOhlcv(pair, timeframe, count, options);
+      if (yf.candles.length >= 10) {
+        upstreamCandles = yf.candles;
+        dataSource = liveQuote ? 'TRADINGVIEW_YAHOO_OHLCV' : 'YAHOO_FINANCE_OHLCV';
+        ssotVerified = true;
+        if (!liveQuote && yf.livePrice && yf.livePrice > 0) {
+          liveQuote = {
+            pair,
+            price: yf.livePrice,
+            prevClose: yf.livePrice,
+            change24h: 0,
+            high24h: yf.livePrice,
+            low24h: yf.livePrice,
+            source: 'YAHOO_FINANCE',
+            timestamp: now,
+          };
+        }
+      }
+    }
+
+    const livePrice = isHistoricalWindow && upstreamCandles.length > 0
+      ? upstreamCandles[upstreamCandles.length - 1].close
+      : liveQuote?.price || (upstreamCandles.length > 0 ? upstreamCandles[upstreamCandles.length - 1].close : BASE_PRICES[pair] || 100.0);
 
     if (upstreamCandles.length > 0) {
-      const lastIdx = upstreamCandles.length - 1;
-      upstreamCandles[lastIdx] = {
-        ...upstreamCandles[lastIdx],
-        close: livePrice,
-        high: Math.max(upstreamCandles[lastIdx].high, livePrice),
-        low: Math.min(upstreamCandles[lastIdx].low, livePrice),
-      };
-      this.candleCache.set(cacheKey, { candles: upstreamCandles, fetchedAt: now });
-      return { candles: upstreamCandles, livePrice, ssotVerified: true };
+      if (!isHistoricalWindow && liveQuote?.price && liveQuote.price > 0) {
+        const lastIdx = upstreamCandles.length - 1;
+        upstreamCandles[lastIdx] = {
+          ...upstreamCandles[lastIdx],
+          close: liveQuote.price,
+          high: Math.max(upstreamCandles[lastIdx].high, liveQuote.price),
+          low: Math.min(upstreamCandles[lastIdx].low, liveQuote.price),
+        };
+      }
+      this.candleCache.set(cacheKey, { candles: upstreamCandles, fetchedAt: now, source: dataSource, ssotVerified });
+      return { candles: upstreamCandles, livePrice, ssotVerified, dataSource };
     }
 
-    // Deterministic calibrated candle series anchored strictly to the live OANDA quote
-    const calibratedCandles = this.generateLiveCalibratedCandles(pair, timeframe, count, livePrice);
-    this.candleCache.set(cacheKey, { candles: calibratedCandles, fetchedAt: now });
-    return { candles: calibratedCandles, livePrice, ssotVerified: true };
+    // Offline / blocked upstream fallback: anchor flat bars cleanly around live/last-known quote without sinusoidal invention
+    const fallbackCandles = this.buildFlatAnchorCandles(pair, timeframe, count, livePrice);
+    const hasLiveQuote = Boolean(liveQuote && liveQuote.price > 0);
+    return {
+      candles: fallbackCandles,
+      livePrice,
+      ssotVerified: hasLiveQuote,
+      dataSource: hasLiveQuote ? 'TRADINGVIEW_QUOTE_ONLY' : 'OFFLINE_FLAT_ANCHOR',
+    };
   }
 
   /**
-   * Fetch real live quotes for all supported assets in parallel via TradingView Global Scanner.
+   * Fetch real live quotes for all supported assets in parallel via TradingView Global + India Scanners.
    */
   public static async fetchAllLiveRates(activePair?: CurrencyPair, activeLivePrice?: number): Promise<LiveMarketQuote[]> {
     const pairs = Object.keys(BASE_PRICES) as CurrencyPair[];
     const now = Date.now();
 
-    // Query TradingView scanner for all 23 assets in single ~50ms request
     const tvQuotes = await this.fetchTradingViewQuotes(pairs);
 
     const quotes: LiveMarketQuote[] = [];
     for (const p of pairs) {
       if (p === activePair && activeLivePrice && !Number.isNaN(activeLivePrice)) {
-        const base = BASE_PRICES[p] || activeLivePrice;
-        const change24h = Number((((activeLivePrice - base) / base) * 100).toFixed(2));
+        const tvMatch = tvQuotes.get(p);
+        const base = tvMatch?.prevClose || BASE_PRICES[p] || activeLivePrice;
+        const change24h = tvMatch?.change24h ?? Number((((activeLivePrice - base) / base) * 100).toFixed(2));
         quotes.push({
           pair: p,
           price: activeLivePrice,
+          bid: tvMatch?.bid,
+          ask: tvMatch?.ask,
           prevClose: base,
           change24h,
-          high24h: Math.max(activeLivePrice, base * 1.004),
-          low24h: Math.min(activeLivePrice, base * 0.996),
+          high24h: tvMatch?.high24h || Math.max(activeLivePrice, base * 1.004),
+          low24h: tvMatch?.low24h || Math.min(activeLivePrice, base * 0.996),
+          volume: tvMatch?.volume,
+          source: tvMatch?.source || 'CACHED_LAST',
           timestamp: now,
         });
         continue;
@@ -329,7 +537,7 @@ export class RealMarketDataService {
       }
 
       const cached = this.quoteCache.get(p);
-      if (cached && (now - cached.fetchedAt) < this.CACHE_TTL_MS) {
+      if (cached && (now - cached.fetchedAt) < 30000) {
         quotes.push(cached.quote);
         continue;
       }
@@ -339,11 +547,16 @@ export class RealMarketDataService {
         pair: p,
         price: base,
         prevClose: base,
-        change24h: 0.12,
-        high24h: base * 1.003,
-        low24h: base * 0.997,
+        change24h: 0,
+        high24h: base,
+        low24h: base,
+        source: 'CACHED_LAST',
         timestamp: now,
       });
+    }
+
+    if (tvQuotes.size > 0) {
+      this.computeLiveCurrencyStrength(quotes);
     }
 
     return quotes;
@@ -389,55 +602,17 @@ export class RealMarketDataService {
   }
 
   /**
-   * Fallback live-calibrated candle generator using true 2026 baseline quotes.
+   * Offline flat anchor fallback (used only when both Binance/Yahoo OHLCV and cached bars are unreachable).
+   * Never fabricates sinusoidal wave trends or synthetic volatility.
    */
-  private static generateLiveCalibratedCandles(
+  private static buildFlatAnchorCandles(
     pair: CurrencyPair,
     timeframe: TimeFrame,
     count: number,
     basePrice: number
   ): Candle[] {
-    const isIndian = pair === 'NIFTY 50' || pair === 'BANK NIFTY' || 
-                     pair === 'RELIANCE' || pair === 'TCS' || 
-                     pair === 'HDFC BANK' || pair === 'INFY';
-    const isGold = pair === 'XAU/USD';
-    const isSilver = pair === 'XAG/USD';
-    const isPlatinum = pair === 'XPT/USD';
-    const isCopper = pair === 'COPPER';
-    const isOil = pair === 'WTI_CRUDE' || pair === 'BRENT_CRUDE';
-    const isJpy = pair.includes('JPY');
-    const isRupee = pair.includes('/INR');
-    const isCryptoOrUsEquity = pair === 'BTC/USD' || pair === 'ETH/USD' || pair === 'NVDA';
-
-    let decimals = 5;
-    let volatility = basePrice * 0.0012;
-
-    if (isGold) {
-      decimals = 2;
-      volatility = 18.50; // ~$18-20 candle swings on $4,070 Gold
-    } else if (isCryptoOrUsEquity) {
-      decimals = 2;
-      volatility = basePrice * 0.0022;
-    } else if (isSilver) {
-      decimals = 3;
-      volatility = 0.65;
-    } else if (isIndian) {
-      decimals = 2;
-      volatility = basePrice * 0.0015;
-    } else if (isOil) {
-      decimals = 2;
-      volatility = 0.95;
-    } else if (isJpy || isRupee) {
-      decimals = 3;
-      volatility = 0.22;
-    } else if (isCopper) {
-      decimals = 4;
-      volatility = 0.04;
-    }
-
-    const candles: Candle[] = [];
-    let currentClose = basePrice;
-    const now = Date.now();
+    const decimals = getSymbolDecimals(pair);
+    const snapped = Number(basePrice.toFixed(decimals));
     const intervals: Record<TimeFrame, number> = {
       '1m': 60 * 1000,
       '5m': 5 * 60 * 1000,
@@ -447,35 +622,23 @@ export class RealMarketDataService {
       '1d': 24 * 60 * 60 * 1000,
     };
     const stepMs = intervals[timeframe] || 3600000;
+    const now = Date.now();
     const startTime = now - count * stepMs;
 
+    const candles: Candle[] = [];
     for (let i = 0; i < count; i++) {
       const timeMs = startTime + i * stepMs;
       const d = new Date(timeMs);
-      const timeStr = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
-      const wave = Math.sin(i / 6) * volatility * 0.48 + Math.cos(i / 3.2) * volatility * 0.24;
-      const open = currentClose;
-      const isFinalBar = i === count - 1;
-      const close = isFinalBar
-        ? Number(basePrice.toFixed(decimals))
-        : Number((open + wave).toFixed(decimals));
-      const wickFactor = Math.abs(Math.cos(i * 0.71)) * volatility * 0.42;
-      const high = Number((Math.max(open, close) + wickFactor).toFixed(decimals));
-      const low = Number((Math.min(open, close) - wickFactor).toFixed(decimals));
-
       candles.push({
-        time: timeStr,
+        time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`,
         timestamp: timeMs,
-        open,
-        high,
-        low,
-        close,
-        volume: Math.floor(18000 + Math.abs(Math.sin(i * 0.43)) * 28000),
+        open: snapped,
+        high: snapped,
+        low: snapped,
+        close: snapped,
+        volume: 0,
       });
-
-      currentClose = close;
     }
-
     return candles;
   }
 }

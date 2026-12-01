@@ -90,6 +90,20 @@ export class InstitutionalHubService {
       riskAudit: journalRiskAuditEngine.getSnapshot({ symbol: ctx.symbol, timeframe }),
     };
   }
+
+  public async getLiveOverview(symbol: string = 'XAU/USD', timeframe: TimeFrame = '1h'): Promise<InstitutionalOverviewPayload> {
+    const base = this.getFullOverview(symbol, timeframe);
+    const [liveExecution, liveCrypto] = await Promise.all([
+      executionBridgeEngine.getLiveSnapshot({ symbol: base.symbol, timeframe }),
+      cryptoOnChainEngine.getLiveSnapshot({ asset: base.symbol }),
+    ]);
+    return {
+      ...base,
+      spotPrice: liveExecution.spotPrice || base.spotPrice,
+      execution: liveExecution,
+      crypto: liveCrypto,
+    };
+  }
 }
 
 export const institutionalHubService = InstitutionalHubService.getInstance();

@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     const category = searchParams.get('category') || 'ALL';
     const impact = searchParams.get('impact') || 'ALL';
 
-    const headlines = realTimeNewsEngine.scrapeNewsForSymbol(symbol, impactSort, category, impact);
+    const headlines = await realTimeNewsEngine.fetchLiveRssForSymbol(symbol, impactSort, category, impact);
     const synthesis = realTimeNewsEngine.synthesizeSentiment(headlines);
     const sources = realTimeNewsEngine.getMonitoredSources();
     const server24HCount = realTimeNewsEngine.get24HourServerBuffer(symbol).length;

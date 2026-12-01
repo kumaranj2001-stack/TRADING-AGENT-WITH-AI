@@ -1,6 +1,7 @@
 import { BaseAgent } from './BaseAgent';
 import { CurrencyPair, ForexAnalysis, SignalDirection } from '../types';
-import { CURRENCY_STRENGTH_INDEX, getActiveTradingSession } from '../marketData';
+import { getActiveTradingSession } from '../marketData';
+import { RealMarketDataService } from '../realMarketDataService';
 
 export class ForexMarketAnalystAgent extends BaseAgent {
   constructor() {
@@ -14,14 +15,15 @@ export class ForexMarketAnalystAgent extends BaseAgent {
   public analyze(pair: CurrencyPair): ForexAnalysis {
     const [base, quote] = pair.split('/');
     const session = getActiveTradingSession();
+    const liveStrengthIndex = RealMarketDataService.getLatestCurrencyStrength();
 
-    // 1. Currency Strength Meter lookup
-    const baseCS = CURRENCY_STRENGTH_INDEX.find(c => c.currency === base)?.score || 5.0;
-    const quoteCS = CURRENCY_STRENGTH_INDEX.find(c => c.currency === quote)?.score || 5.0;
+    // 1. Live Currency Strength Meter lookup (derived from real-time FX spot moves)
+    const baseCS = liveStrengthIndex.find(c => c.currency === base)?.score || 5.0;
+    const quoteCS = liveStrengthIndex.find(c => c.currency === quote)?.score || 5.0;
     const strengthDelta = baseCS - quoteCS; // -10 to +10
 
     // 2. DXY Trend evaluation
-    const usdCS = CURRENCY_STRENGTH_INDEX.find(c => c.currency === 'USD')?.score || 5.0;
+    const usdCS = liveStrengthIndex.find(c => c.currency === 'USD')?.score || 5.0;
     let dxyTrend: ForexAnalysis['dxyTrend'] = 'RANGING';
     if (usdCS > 7.0) dxyTrend = 'BULLISH';
     else if (usdCS < 4.0) dxyTrend = 'BEARISH';

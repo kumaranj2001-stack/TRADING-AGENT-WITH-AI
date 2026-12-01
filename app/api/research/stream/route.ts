@@ -5,7 +5,9 @@
  */
 
 import { NextRequest } from 'next/server';
-import { liveChartTelemetryService, roundAssetPrice } from '@/lib/research/LiveChartTelemetryService';
+import { liveChartTelemetryService } from '@/lib/research/LiveChartTelemetryService';
+import { MarketSessionManager } from '@/lib/marketSessionManager';
+import type { CurrencyPair } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,6 +16,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const rawSymbol = searchParams.get('symbol') || 'NVDA';
   const rawTf = searchParams.get('timeframe') || '1h';
+  const clientFrozen = searchParams.get('frozen') === '1';
 
   const resolved = liveChartTelemetryService.resolveSymbol(rawSymbol);
   const symbol = resolved.symbol;
@@ -26,7 +29,7 @@ export async function GET(req: NextRequest) {
       let seq = 0;
       let isClosed = false;
       let latestTelemetry = await liveChartTelemetryService.fetchLiveChartTelemetry(symbol, timeframe);
-      let currentLivePrice = latestTelemetry.livePrice;
+      const isFrozen = clientFrozen || MarketSessionManager.isMarketFrozen(symbol as CurrencyPair);
 
       const sendFrame = (payload: any) => {
         if (isClosed) return;
@@ -57,70 +60,55 @@ export async function GET(req: NextRequest) {
         indicatorReadings: latestTelemetry.indicatorReadings,
         priceScale: latestTelemetry.priceScale,
         source: latestTelemetry.source,
+        isFrozen,
         timestamp: Date.now(),
       });
 
-      // 2. Refresh authoritative live market quote & OHLCV candles every 3.5 seconds from upstream
+      if (isFrozen) {
+        req.signal.addEventListener('abort', () => {
+          isClosed = true;
+          try {
+            controller.close();
+          } catch {}
+        });
+        return;
+      }
+
+      // 2. Poll authoritative live market quote & OHLCV candles from upstream (Zero Math.random jitter!)
       const quoteRefreshInterval = setInterval(async () => {
         if (isClosed) return;
+        if (MarketSessionManager.isMarketFrozen(symbol as CurrencyPair)) return;
         try {
           const fresh = await liveChartTelemetryService.fetchLiveChartTelemetry(symbol, timeframe);
           latestTelemetry = fresh;
-          currentLivePrice = fresh.livePrice;
+          sendFrame({
+            seq: seq++,
+            type: 'TICK',
+            symbol: latestTelemetry.symbol,
+            tvSymbol: latestTelemetry.tvSymbol,
+            timeframe: latestTelemetry.timeframe,
+            livePrice: latestTelemetry.livePrice,
+            open: latestTelemetry.open,
+            high: latestTelemetry.high,
+            low: latestTelemetry.low,
+            close: latestTelemetry.close,
+            prevClose: latestTelemetry.prevClose,
+            volume: latestTelemetry.volume,
+            changePercent: latestTelemetry.changePercent,
+            currency: latestTelemetry.currency,
+            candles: latestTelemetry.recentCandles || [],
+            indicatorReadings: latestTelemetry.indicatorReadings,
+            priceScale: latestTelemetry.priceScale,
+            source: latestTelemetry.source,
+            isFrozen: false,
+            timestamp: Date.now(),
+          });
         } catch {}
-      }, 3500);
-
-      // 3. High-frequency cadence (450ms) streaming canonical live verified quote
-      const tickInterval = setInterval(() => {
-        if (isClosed) return;
-        const tickPrice = roundAssetPrice(
-          latestTelemetry.livePrice,
-          resolved.assetClass,
-          symbol
-        );
-        currentLivePrice = tickPrice;
-
-        const prevScale = latestTelemetry.priceScale;
-        const updatedScale = prevScale
-          ? {
-              ...prevScale,
-              minPrice: Math.min(prevScale.minPrice, currentLivePrice),
-              maxPrice: Math.max(prevScale.maxPrice, currentLivePrice),
-              rangeSpan: Math.max(
-                prevScale.atr14,
-                Math.max(prevScale.maxPrice, currentLivePrice) - Math.min(prevScale.minPrice, currentLivePrice)
-              ),
-              recommendedMinY: Math.min(prevScale.recommendedMinY, currentLivePrice - prevScale.atr14 * 0.35),
-              recommendedMaxY: Math.max(prevScale.recommendedMaxY, currentLivePrice + prevScale.atr14 * 0.35),
-            }
-          : undefined;
-
-        sendFrame({
-          seq: seq++,
-          type: 'TICK',
-          symbol: latestTelemetry.symbol,
-          tvSymbol: latestTelemetry.tvSymbol,
-          timeframe: latestTelemetry.timeframe,
-          livePrice: currentLivePrice,
-          open: latestTelemetry.open,
-          high: Math.max(latestTelemetry.high, currentLivePrice),
-          low: Math.min(latestTelemetry.low, currentLivePrice),
-          close: currentLivePrice,
-          prevClose: latestTelemetry.prevClose,
-          volume: latestTelemetry.volume,
-          changePercent: latestTelemetry.changePercent,
-          currency: latestTelemetry.currency,
-          indicatorReadings: latestTelemetry.indicatorReadings,
-          priceScale: updatedScale,
-          source: latestTelemetry.source,
-          timestamp: Date.now(),
-        });
-      }, 450);
+      }, 3000);
 
       req.signal.addEventListener('abort', () => {
         isClosed = true;
         clearInterval(quoteRefreshInterval);
-        clearInterval(tickInterval);
         try {
           controller.close();
         } catch {}

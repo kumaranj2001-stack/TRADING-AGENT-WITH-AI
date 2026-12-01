@@ -159,7 +159,7 @@ export interface ChartLiveContext {
   indicatorReadings: ChartIndicatorReadings;
   recentCandles?: ChartOHLCVBar[];
   priceScale?: ChartPriceScaleMetadata;
-  source: 'CHART_WIDGET_EVENT' | 'TRADINGVIEW_SCANNER' | 'YAHOO_FINANCE' | 'SYNTHETIC_FALLBACK';
+  source: 'CHART_WIDGET_EVENT' | 'TRADINGVIEW_SCANNER' | 'YAHOO_FINANCE' | 'BINANCE_SPOT' | 'QUOTE_ONLY_ANCHOR';
   timestamp: number;
 }
 

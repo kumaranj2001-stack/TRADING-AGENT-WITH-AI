@@ -441,13 +441,7 @@ export class MacroCalendarIngestionEngine {
       }),
     ]);
 
-    const primaryEvents = EXPANDED_PRIMARY_MACRO_DATABASE.map(e => this.normalizeEvent(e, 'Primary Macro Wire'));
-    const legacyEvents = MACRO_ECONOMIC_CALENDAR.map(e => this.normalizeEvent(e, 'Primary Macro Wire'));
-    for (const leg of legacyEvents) {
-      if (!primaryEvents.some(p => p.name === leg.name && p.date === leg.date)) {
-        primaryEvents.push(leg);
-      }
-    }
+    const hasLiveFf = ffEvents.some((e) => (e.timestampEpochMs || 0) >= Date.parse('2026-11-20T00:00:00Z'));
 
     const mergedMap = new Map<string, MacroIndicator>();
 
@@ -511,12 +505,20 @@ export class MacroCalendarIngestionEngine {
       }
     };
 
-    ingestLiveBatch(primaryEvents, 'Primary Macro Wire');
-    ingestLiveBatch(cbEvents, 'Central Bank Direct Wires');
-    ingestLiveBatch(bbgEvents, 'Bloomberg Terminal');
-    ingestLiveBatch(invEvents, 'Investing.com & DailyFX');
-    ingestLiveBatch(teEvents, 'TradingEconomics Desk');
-    ingestLiveBatch(ffEvents, 'Forex Factory Feed');
+    if (hasLiveFf) {
+      // Authoritative live ForexFactory schedule for current week — never inject stale hardcoded 2026-11-16 mock dates!
+      ingestLiveBatch(ffEvents, 'Forex Factory Live Feed');
+    } else {
+      const primaryEvents = EXPANDED_PRIMARY_MACRO_DATABASE.map(e => this.normalizeEvent({ ...e, date: getRelativeDateIso(0) }, 'Offline Anchor'));
+      const legacyEvents = MACRO_ECONOMIC_CALENDAR.map(e => this.normalizeEvent(e, 'Offline Anchor'));
+      for (const leg of legacyEvents) {
+        if (!primaryEvents.some(p => p.name === leg.name && p.date === leg.date)) {
+          primaryEvents.push(leg);
+        }
+      }
+      ingestLiveBatch(primaryEvents, 'Offline Anchor');
+      ingestLiveBatch(ffEvents, 'Forex Factory Feed');
+    }
 
     const mergedList = Array.from(mergedMap.values());
     mergedList.sort((a, b) => (a.timestampEpochMs || 0) - (b.timestampEpochMs || 0));

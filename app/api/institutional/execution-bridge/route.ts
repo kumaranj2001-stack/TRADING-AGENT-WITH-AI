@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     success: true,
-    data: executionBridgeEngine.getSnapshot({ symbol, timeframe, algorithm, orderUnits, side }),
+    data: await executionBridgeEngine.getLiveSnapshot({ symbol, timeframe, algorithm, orderUnits, side }),
   });
 }
 

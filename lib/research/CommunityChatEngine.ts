@@ -310,10 +310,8 @@ export class CommunityChatEngine {
     const assignedBadge: CommunityChatMessage['badge'] = 
       params.badge || (params.badges && params.badges[0]) || 'PRO TRADER';
 
-    const msgSeq = ((this as any).msgSeq || 0) + 1;
-    (this as any).msgSeq = msgSeq;
     const newMessage: CommunityChatMessage = {
-      id: `chat_${cleanSym}_${now}_${msgSeq}`,
+      id: `chat_${cleanSym}_${now}_${Math.floor(Math.random() * 1000)}`,
       username: params.username || 'You (Trader)',
       badge: assignedBadge,
       ticker: cleanSym,

@@ -338,6 +338,7 @@ export class ForexFactoryIngestionEngine {
   private cache: Map<string, MacroIndicator[]> = new Map();
   private lastScrapeTimestamp: number = 0;
   private userAgentIndex: number = 0;
+  private lastScrapeSuccess: boolean = false;
   private highFrequencyModeActive: boolean = false;
   private highFrequencyPollTimer: NodeJS.Timeout | null = null;
   private subscribers: Set<(events: MacroIndicator[]) => void> = new Set();
@@ -532,37 +533,20 @@ export class ForexFactoryIngestionEngine {
       // In offline/sandboxed environments, smoothly continue to fallback
     }
 
-    // 2. Merge with Authoritative Canonical Seed for Current Trading Date (Nov 16, 2026)
-    // Ensures scheduled November 16 CPI releases and intraday releases are always present
-    const combinedRaw = [...FOREX_FACTORY_CANONICAL_SEED];
-    if (sourceSuccess && rawEvents.length > 0) {
-      // Integrate any live external scraped events
-      for (const liveItem of rawEvents) {
-        const liveDate = liveItem.date ? liveItem.date.slice(0, 10) : '';
-        const exists = combinedRaw.some(
-          c => c.country === liveItem.country && 
-               c.title.toLowerCase() === liveItem.title.toLowerCase() &&
-               (c.date ? c.date.slice(0, 10) : '') === liveDate
-        );
-        if (!exists) {
-          combinedRaw.push(liveItem);
-        } else if (liveItem.actual && liveItem.actual !== '') {
-          // If live print captured, update actual immediately
-          const target = combinedRaw.find(
-            c => c.country === liveItem.country && 
-                 c.title.toLowerCase() === liveItem.title.toLowerCase() &&
-                 (c.date ? c.date.slice(0, 10) : '') === liveDate
-          );
-          if (target) {
-            target.actual = liveItem.actual;
-          }
-        }
-      }
-    }
+    // 2. When live ForexFactory CDN returns real events for this week, use ONLY genuine live events!
+    // Never inject stale hardcoded 2026-11-16 rows onto live calendar data.
+    const combinedRaw: ForexFactoryRawItem[] =
+      sourceSuccess && rawEvents.length > 0
+        ? rawEvents
+        : FOREX_FACTORY_CANONICAL_SEED.map((item) => ({
+            ...item,
+            date: resolveDynamicMacroDate(item.date),
+          }));
 
     const normalized = combinedRaw.map(item => this.normalizeForexFactoryItem(item));
     normalized.sort((a, b) => (a.timestampEpochMs || 0) - (b.timestampEpochMs || 0));
 
+    this.lastScrapeSuccess = sourceSuccess && rawEvents.length > 0;
     this.cache.set(cacheKey, normalized);
     this.lastScrapeTimestamp = now;
 
@@ -640,7 +624,7 @@ export class ForexFactoryIngestionEngine {
       mediumImpactCount: cached.filter(e => e.impact === 'MEDIUM').length,
       lowImpactCount: cached.filter(e => e.impact === 'LOW').length,
       currentTradingDate: getRelativeDateIso(0),
-      sourceStatus: this.highFrequencyModeActive ? 'ONLINE_ACTIVE' : 'CDN_FALLBACK_ACTIVE',
+      sourceStatus: this.lastScrapeSuccess ? 'ONLINE_ACTIVE' : 'CDN_FALLBACK_ACTIVE',
       activeHeaderUserAgent: ROTATING_USER_AGENTS[this.userAgentIndex % ROTATING_USER_AGENTS.length],
     };
   }

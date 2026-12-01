@@ -410,57 +410,44 @@ export class LiveChartTelemetryService {
       };
     }
 
-    // Fetch TradingView Scanner + Yahoo Finance candles in parallel
-    const [tvData, yfData] = await Promise.all([
+    // Fetch TradingView Scanner + Yahoo Finance + Binance Klines in parallel
+    const [tvData, yfData, binanceBars] = await Promise.all([
       this.fetchTradingViewScanner(resolved, tf),
       this.fetchYahooCandles(resolved, tf),
+      this.fetchBinanceCryptoCandles(resolved, tf),
     ]);
 
-    let candles = yfData.candles;
-    const lastYahooCandle = candles.length > 0 ? candles[candles.length - 1] : undefined;
+    let candles = binanceBars.length >= 10 ? binanceBars : yfData.candles;
+    if (candles.length < 24 && binanceBars.length === 0) {
+      const fallbackTf = tf === '1m' || tf === '5m' ? '15m' : tf === '15m' ? '1h' : '1d';
+      const widerYahoo = await this.fetchYahooCandles(resolved, fallbackTf);
+      if (widerYahoo.candles.length > candles.length) {
+        candles = widerYahoo.candles;
+      }
+    }
+    const lastUpstreamCandle = candles.length > 0 ? candles[candles.length - 1] : undefined;
 
     const livePrice =
       tvData?.close ||
+      lastUpstreamCandle?.close ||
       yfData.livePrice ||
-      lastYahooCandle?.close ||
       resolved.fallbackPrice;
 
-    // If upstream historical bars are unavailable or sparse, synthesize a deterministic ATR-calibrated
-    // historical window strictly anchored backwards from the authoritative live spot price so chart panning
-    // and indicators stay consistent across all symbols and timeframes.
-    if (candles.length < 24) {
-      const dec = getAssetDecimals(resolved.assetClass, resolved.symbol);
-      const tfMinutesMap: Record<string, number> = {
-        '1m': 1, '5m': 5, '15m': 15, '30m': 30, '1h': 60, '4h': 240, '1d': 1440, '1w': 10080,
-      };
-      const stepMs = (tfMinutesMap[tf] || 60) * 60000;
-      const barCount = 120;
-      const anchorVol = livePrice * (resolved.assetClass === 'FOREX' ? 0.0018 : resolved.assetClass === 'METALS' ? 0.0042 : 0.0075);
-      const driftRatio = ((tvData?.changePercent ?? 0) / 100) / Math.max(24, barCount);
-      const generated: ChartOHLCVBar[] = [];
-      let cursorClose = livePrice;
-      const alignedNow = Math.floor(now / stepMs) * stepMs;
-
-      for (let i = 0; i < barCount; i++) {
-        const idxFromEnd = i;
-        const ts = alignedNow - idxFromEnd * stepMs;
-        const wave = Math.sin((barCount - i) * 0.42) * anchorVol * 0.65 + Math.cos((barCount - i) * 0.19) * anchorVol * 0.35;
-        const close = i === 0 ? livePrice : cursorClose;
-        const open = close - wave - close * driftRatio;
-        const wickHi = Math.abs(Math.sin((i + 1) * 1.7)) * anchorVol * 0.45;
-        const wickLo = Math.abs(Math.cos((i + 2) * 1.3)) * anchorVol * 0.45;
-        generated.unshift({
-          timestamp: ts,
-          time: new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          open: roundAssetPrice(open, resolved.assetClass, resolved.symbol),
-          high: roundAssetPrice(Math.max(open, close) + wickHi, resolved.assetClass, resolved.symbol),
-          low: roundAssetPrice(Math.max(livePrice * 0.2, Math.min(open, close) - wickLo), resolved.assetClass, resolved.symbol),
-          close: roundAssetPrice(close, resolved.assetClass, resolved.symbol),
-          volume: Math.round((tvData?.volume || 150000) / 24),
-        });
-        cursorClose = open;
-      }
-      candles = generated;
+    // If upstream historical bars are unavailable (offline sandbox), anchor cleanly to live quote without synthetic wave generation
+    if (candles.length === 0) {
+      const alignedNow = Math.floor(now / 3600000) * 3600000;
+      const pRounded = roundAssetPrice(livePrice, resolved.assetClass, resolved.symbol);
+      candles = [
+        {
+          timestamp: alignedNow,
+          time: new Date(alignedNow).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          open: pRounded,
+          high: roundAssetPrice(tvData?.high || pRounded, resolved.assetClass, resolved.symbol),
+          low: roundAssetPrice(tvData?.low || pRounded, resolved.assetClass, resolved.symbol),
+          close: pRounded,
+          volume: tvData?.volume || 0,
+        },
+      ];
     }
 
     const lastCandle = candles[candles.length - 1];
@@ -554,7 +541,7 @@ export class LiveChartTelemetryService {
       indicatorReadings,
       recentCandles: finalCandles,
       priceScale,
-      source: tvData ? 'TRADINGVIEW_SCANNER' : yfData.candles.length > 0 ? 'YAHOO_FINANCE' : 'SYNTHETIC_FALLBACK',
+      source: binanceBars.length >= 10 ? 'BINANCE_SPOT' : tvData ? 'TRADINGVIEW_SCANNER' : yfData.candles.length > 0 ? 'YAHOO_FINANCE' : 'QUOTE_ONLY_ANCHOR',
       timestamp: now,
     };
 
@@ -676,6 +663,64 @@ export class LiveChartTelemetryService {
     }
 
     return null;
+  }
+
+  private async fetchBinanceCryptoCandles(
+    resolved: SymbolResolution,
+    timeframe: string
+  ): Promise<ChartOHLCVBar[]> {
+    const clean = resolved.symbol.toUpperCase();
+    const binanceSym = clean.startsWith('BTC')
+      ? 'BTCUSDT'
+      : clean.startsWith('ETH')
+      ? 'ETHUSDT'
+      : clean.startsWith('SOL')
+      ? 'SOLUSDT'
+      : null;
+    if (!binanceSym) return [];
+
+    const tfMap: Record<string, string> = {
+      '1m': '1m',
+      '5m': '5m',
+      '15m': '15m',
+      '30m': '30m',
+      '1h': '1h',
+      '4h': '4h',
+      '1d': '1d',
+      '1w': '1w',
+    };
+    const interval = tfMap[timeframe] || '1h';
+    try {
+      const res = await fetch(
+        `https://api.binance.com/api/v3/klines?symbol=${binanceSym}&interval=${interval}&limit=160`,
+        { cache: 'no-store', signal: AbortSignal.timeout(3500) }
+      );
+      if (!res.ok) return [];
+      const rows = await res.json();
+      if (!Array.isArray(rows)) return [];
+      return rows
+        .map((k: any[]) => {
+          const tsMs = Number(k[0]);
+          const o = Number(k[1]);
+          const h = Number(k[2]);
+          const l = Number(k[3]);
+          const c = Number(k[4]);
+          const v = Math.round(Number(k[5]) || 0);
+          if (![o, h, l, c].every(Number.isFinite)) return null;
+          return {
+            timestamp: tsMs,
+            time: new Date(tsMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            open: roundAssetPrice(o, resolved.assetClass, resolved.symbol),
+            high: roundAssetPrice(h, resolved.assetClass, resolved.symbol),
+            low: roundAssetPrice(l, resolved.assetClass, resolved.symbol),
+            close: roundAssetPrice(c, resolved.assetClass, resolved.symbol),
+            volume: v,
+          } as ChartOHLCVBar;
+        })
+        .filter((x): x is ChartOHLCVBar => Boolean(x));
+    } catch {
+      return [];
+    }
   }
 
   private async fetchYahooCandles(

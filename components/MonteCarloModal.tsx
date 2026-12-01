@@ -40,9 +40,10 @@ export const MonteCarloModal: React.FC<MonteCarloModalProps> = ({
       } catch {
         // Fallback to current balance state
       }
-      const res = await fetch(`/api/var?pair=${encodeURIComponent(pair)}&balance=${encodeURIComponent(String(liveBal))}&risk=1.5`, {
-        cache: 'no-store',
-      });
+      const res = await fetch(
+        `/api/var?pair=${encodeURIComponent(pair)}&balance=${encodeURIComponent(String(liveBal))}&risk=1.5&run=${simRunId + 1}`,
+        { cache: 'no-store' }
+      );
       const json = await res.json();
       if (json.success && json.data) {
         setData(json.data.monteCarlo);

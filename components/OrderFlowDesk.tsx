@@ -33,6 +33,7 @@ interface OrderFlowDeskProps {
   isFullPage?: boolean;
   onClose?: () => void;
   selectedPair?: CurrencyPair;
+  isMarketFrozen?: boolean;
   onSelectPair?: (pair: CurrencyPair) => void;
   onExecuteTrade?: (trade: {
     symbol: CurrencyPair;
@@ -48,6 +49,7 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
   isFullPage = true,
   onClose,
   selectedPair: initialPair = 'XAU/USD',
+  isMarketFrozen = false,
   onSelectPair,
   onExecuteTrade,
 }) => {
@@ -122,19 +124,22 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
     }
 
     symbolRef.current = symbol;
-    if (MarketSessionManager.isMarketFrozen(symbol)) {
+    const frozenNow = isMarketFrozen || MarketSessionManager.isMarketFrozen(symbol);
+    if (frozenNow) {
       setIsStreaming(false);
+      return;
     }
 
     try {
-      const sse = new EventSource(`/api/order-flow/stream?symbol=${encodeURIComponent(symbol)}`);
+      const sse = new EventSource(`/api/order-flow/stream?symbol=${encodeURIComponent(symbol)}${frozenNow ? '&frozen=1' : ''}`);
       eventSourceRef.current = sse;
 
       sse.onopen = () => {
-        setIsStreaming(!MarketSessionManager.isMarketFrozen(symbolRef.current));
+        setIsStreaming(!isMarketFrozen && !MarketSessionManager.isMarketFrozen(symbolRef.current));
       };
 
       sse.onmessage = (event) => {
+        if (isMarketFrozen) return;
         try {
           const data = JSON.parse(event.data);
           const msgSymbol = data.symbol || data.payload?.symbol;
@@ -148,7 +153,7 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
             setLiveBuyingPct(data.payload.volumeProfile.buyingPressurePercent);
             if (data.isFrozen) setIsStreaming(false);
           } else if (data.type === 'ORDER_FLOW_TICK') {
-            if (data.isFrozen || MarketSessionManager.isMarketFrozen(symbolRef.current)) {
+            if (isMarketFrozen || data.isFrozen || MarketSessionManager.isMarketFrozen(symbolRef.current)) {
               setIsStreaming(false);
               return;
             }
@@ -177,7 +182,7 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
         eventSourceRef.current = null;
       }
     };
-  }, [symbol]);
+  }, [symbol, isMarketFrozen]);
 
   const handlePairChange = (newPair: CurrencyPair) => {
     setSymbol(newPair);

@@ -104,37 +104,20 @@ export const DedicatedNewsTerminal: React.FC<DedicatedNewsTerminalProps> = ({
     }
   }, [isOpen, selectedPair]);
 
-  // 3. Second-by-Second Real-Time Clock & Mission-Critical Uninterrupted Wire Stream
-  // Strictly continuous: pause button and stream halting are permanently removed
+  // 3. Real-Time Clock & Live RSS Wire Polling (Zero local fake headline generation)
   useEffect(() => {
     if (!isOpen) return;
 
-    // Real-time second counter
     const clockInterval = setInterval(() => {
       const now = new Date();
       setCurrentTimeStr(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     }, 1000);
 
-    // Second-by-second streaming ticker countdown (uninterrupted 24/7 active feed)
     const streamInterval = setInterval(() => {
       setStreamTimerSeconds((prev) => {
         if (prev <= 1) {
-          // Trigger new real-time wire soundbite from one of the 38 sources
-          const newEvent = realTimeNewsEngine.generateLiveSecondBySecondEvent(selectedPair);
-          
-          // Capture into persistent daily memory with automatic deduplication
-          NewsMemoryStorage.recordMemory(newEvent);
-
-          // Prepend to active articles list (maintaining high-throughput buffer)
-          setArticles((curr) => [newEvent, ...curr.slice(0, 75)]);
-          setSourcesList(realTimeNewsEngine.getMonitoredSources());
-
-          // Refresh memory analytics
-          setThreads(NewsMemoryStorage.getChronologicalStoryThreads());
-          setReflections(NewsMemoryStorage.generateDailyReflections());
-          setTotalMemoriesCount(NewsMemoryStorage.getMemories().length);
-
-          return 3; // Reset timer to 3 seconds for continuous second-by-second updates
+          void loadData();
+          return 12;
         }
         return prev - 1;
       });

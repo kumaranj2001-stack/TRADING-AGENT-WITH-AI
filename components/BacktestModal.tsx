@@ -51,6 +51,9 @@ const TIMEFRAMES: TimeFrame[] = ['15m', '1h', '4h', '1d'];
 export const BacktestView: React.FC<BacktestViewProps> = ({ defaultPair = 'EUR/USD', onBackToTerminal }) => {
   const [selectedPair, setSelectedPair] = useState<CurrencyPair>(defaultPair);
   const [selectedTf, setSelectedTf] = useState<TimeFrame>('1h');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
+  const [dataSourceLabel, setDataSourceLabel] = useState<string>('');
   const [isRunning, setIsRunning] = useState(false);
   const [summary, setSummary] = useState<BacktestSummary | null>(null);
   const [scenarios, setScenarios] = useState<BacktestScenarioItem[]>([]);
@@ -78,13 +81,19 @@ export const BacktestView: React.FC<BacktestViewProps> = ({ defaultPair = 'EUR/U
       const res = await fetch('/api/backtest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pair: selectedPair, timeframe: selectedTf, count: 140 }),
+        body: JSON.stringify({
+          pair: selectedPair,
+          timeframe: selectedTf,
+          count: 140,
+          ...(startDate && endDate ? { startDate, endDate } : {}),
+        }),
       });
       const data = await res.json();
       if (data.success) {
         setSummary(data.data.summary);
         setScenarios(data.data.scenarios);
         setEquityCurve(data.data.equityCurve || []);
+        setDataSourceLabel(data.data.dataSource || '');
       }
     } catch (e) {
       console.error(e);
@@ -132,6 +141,23 @@ export const BacktestView: React.FC<BacktestViewProps> = ({ defaultPair = 'EUR/U
               </option>
             ))}
           </select>
+
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="bg-terminal-950 border border-terminal-border rounded-lg px-2 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
+            aria-label="Backtest Start Date"
+            title="Optional Historical Start Date"
+          />
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="bg-terminal-950 border border-terminal-border rounded-lg px-2 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
+            aria-label="Backtest End Date"
+            title="Optional Historical End Date"
+          />
 
           <button
             onClick={runBacktest}

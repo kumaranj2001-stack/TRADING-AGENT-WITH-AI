@@ -44,7 +44,8 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // 2. Query the normalized, deduplicated Dual-Pipeline Calendar Ingestion Engine
+    // 2. Ensure live ForexFactory multi-portal refresh has completed before serving
+    await macroCalendarIngestionEngine.refreshMultiPortalAggregation().catch(() => {});
     const result = macroCalendarIngestionEngine.getMergedCalendar({
       currency,
       impact: impact && impact !== 'ALL' ? impact : undefined,

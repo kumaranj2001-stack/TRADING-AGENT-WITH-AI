@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { realTimeNewsEngine } from '@/lib/newsEngine';
+import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { CurrencyPair } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 
@@ -13,14 +14,20 @@ export async function GET(req: NextRequest) {
   const impactSort = (searchParams.get('impactSort') || 'ALL') as 'ALL' | 'LOW_TO_HIGH' | 'HIGH_TO_LOW';
   const category = searchParams.get('category') || 'ALL';
   const impact = searchParams.get('impact') || 'ALL';
+  const clientFrozen = searchParams.get('frozen') === '1';
 
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
-    start(controller) {
-      // 1. Immediate initial verified snapshot (0ms latency)
+    async start(controller) {
+      let isClosed = false;
+      const seenIds = new Set<string>();
+      const frozen = clientFrozen || MarketSessionManager.isMarketFrozen(symbol);
+
+      // 1. Immediate initial live RSS snapshot (zero synthetic [FLASH] rotation)
       try {
-        const initialArticles = realTimeNewsEngine.scrapeNewsForSymbol(symbol, impactSort, category, impact);
+        const initialArticles = await realTimeNewsEngine.fetchLiveRssForSymbol(symbol, impactSort, category, impact);
+        initialArticles.forEach((a) => seenIds.add(a.title.toLowerCase()));
         const initialSynthesis = realTimeNewsEngine.synthesizeSentiment(initialArticles);
         const sources = realTimeNewsEngine.getMonitoredSources();
 
@@ -30,34 +37,47 @@ export async function GET(req: NextRequest) {
             articles: initialArticles,
             synthesis: initialSynthesis,
             sources,
+            isFrozen: frozen,
             timestamp: Date.now(),
           })}\n\n`)
         );
       } catch (err) {
-        console.error('SSE initial snapshot error:', err);
+        console.error('SSE initial RSS news snapshot error:', err);
       }
 
-      // 2. Continuous Second-by-Second Real-Time Push Stream
-      const interval = setInterval(() => {
-        try {
-          const tick = realTimeNewsEngine.generateLiveWireTick(symbol);
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({
-              type: 'TICK',
-              article: tick,
-              timestamp: Date.now(),
-            })}\n\n`)
-          );
-        } catch (err) {
-          clearInterval(interval);
-          try {
-            controller.close();
-          } catch {}
-        }
-      }, 1500);
+      if (frozen) {
+        req.signal.addEventListener('abort', () => {
+          isClosed = true;
+          try { controller.close(); } catch {}
+        });
+        return;
+      }
 
-      // Handle client disconnect
+      // 2. Poll real RSS wires every 12 seconds and push only genuine newly arrived headlines
+      const interval = setInterval(async () => {
+        if (isClosed) return;
+        if (MarketSessionManager.isMarketFrozen(symbol)) return;
+        try {
+          const freshArticles = await realTimeNewsEngine.fetchLiveRssForSymbol(symbol, impactSort, category, impact);
+          const freshNew = freshArticles.filter((a) => !seenIds.has(a.title.toLowerCase()));
+          for (const article of freshNew.slice(0, 3)) {
+            seenIds.add(article.title.toLowerCase());
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify({
+                type: 'TICK',
+                article,
+                timestamp: Date.now(),
+              })}\n\n`)
+            );
+          }
+        } catch {
+          clearInterval(interval);
+          try { controller.close(); } catch {}
+        }
+      }, 12000);
+
       req.signal.addEventListener('abort', () => {
+        isClosed = true;
         clearInterval(interval);
       });
     },

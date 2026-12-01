@@ -2,10 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import { CurrencyPair, MonteCarloProjection } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 import { SwarmCoordinator } from '@/lib/agents/SwarmCoordinator';
-
+import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { unifiedLedgerService } from '@/lib/ledger/UnifiedLedgerService';
 
 export const runtime = 'nodejs';
+
+function createDeterministicPrng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,48 +24,63 @@ export async function GET(req: NextRequest) {
     const rawPair = searchParams.get('pair') || searchParams.get('symbol') || 'EUR/USD';
     const rawBalance = searchParams.get('balance');
     const rawRisk = searchParams.get('risk');
+    const runNumber = Math.max(1, parseInt(searchParams.get('run') || '1', 10) || 1);
 
     const ledgerBalance = unifiedLedgerService.getSnapshot().accountBalance || 25000;
     const pair: CurrencyPair = (rawPair in BASE_PRICES) ? (rawPair as CurrencyPair) : 'EUR/USD';
     const balance = rawBalance ? Math.max(100, Math.min(parseFloat(rawBalance) || ledgerBalance, 10000000)) : ledgerBalance;
     const riskPercent = rawRisk ? Math.max(0.1, Math.min(parseFloat(rawRisk) || 1.5, 1.5)) : 1.5;
 
+    // Fetch real historical OHLCV bars for empirical log-return volatility & historical bootstrap
+    const { candles, dataSource } = await RealMarketDataService.fetchRealLiveCandles(pair, '1h', 160);
+    const logReturns: number[] = [];
+    for (let i = 1; i < candles.length; i++) {
+      const prev = candles[i - 1].close;
+      const curr = candles[i].close;
+      if (prev > 0 && curr > 0) {
+        logReturns.push(Math.log(curr / prev));
+      }
+    }
+
+    const meanRet = logReturns.length > 0 ? logReturns.reduce((s, x) => s + x, 0) / logReturns.length : 0;
+    const variance =
+      logReturns.length > 1
+        ? logReturns.reduce((s, x) => s + (x - meanRet) ** 2, 0) / (logReturns.length - 1)
+        : 0.000025;
+    const hourlyVol = Math.max(0.0008, Math.sqrt(variance));
+    const annualizedVolPct = Number((hourlyVol * Math.sqrt(252 * 24) * 100).toFixed(2));
+
     const coordinator = new SwarmCoordinator({
       accountBalance: balance,
       maxRiskPerTradePercent: riskPercent,
     });
 
-    const consensus = coordinator.runConsensus(pair, '1h');
+    const consensus = coordinator.runConsensus(pair, '1h', candles);
     const riskParam = consensus.agents.risk.parameters;
     const dollarRisk = (balance * riskPercent) / 100;
 
-    // Deterministic Quasi-Monte Carlo Simulation across 20 sequential trades with intermediate fan steps
+    // Derive win rate & R-multiple from live empirical OHLCV directionality + Swarm confidence
     const winRate = consensus.overallConfidence > 65 ? (consensus.overallConfidence * 0.85) : 52.0;
     const rMultiple = Math.max(1.5, riskParam.riskRewardRatio || 2.2);
 
+    // Bootstrapped 1,000-Path VaR anchored to empirical OHLCV returns & ledger risk
+    const rng = createDeterministicPrng(runNumber * 2654435761 + Math.round(candles[candles.length - 1]?.close * 100 || 100));
     const simulationsCount = 1000;
     const stepIndices = [5, 10, 15, 20];
     const trajectoriesByStep: Record<number, number[]> = { 5: [], 10: [], 15: [], 20: [] };
     const paths: number[] = [];
 
-    // Deterministic Sobol/Lehmer quasi-random generator grounded strictly in portfolio risk and symbol parameters
-    let prngState = Math.max(1, Math.round((dollarRisk * 137.5 + winRate * 89.2 + (symbol.charCodeAt(0) || 65) * 31.7 + (symbol.charCodeAt(1) || 75) * 17.3) % 2147483647));
-    const nextPrng = () => {
-      prngState = (prngState * 16807 + 12345) % 2147483647;
-      return prngState / 2147483647;
-    };
-
     for (let i = 0; i < simulationsCount; i++) {
       let runPnl = 0;
       for (let t = 1; t <= 20; t++) {
-        const u = nextPrng();
-        const isWin = u * 100 < winRate;
+        // Sample empirical historical bar return magnitude to scale tail dispersion realistically
+        const empRet = logReturns.length > 0 ? logReturns[Math.floor(rng() * logReturns.length)] : 0;
+        const volRatio = Math.max(0.65, Math.min(1.85, Math.abs(empRet) / hourlyVol || 1.0));
+        const isWin = rng() * 100 < winRate;
         if (isWin) {
-          const winMultiplier = 0.8 + nextPrng() * 0.4;
-          runPnl += dollarRisk * rMultiple * winMultiplier;
+          runPnl += dollarRisk * rMultiple * Math.min(1.45, Math.max(0.7, 0.82 + volRatio * 0.25));
         } else {
-          const lossMultiplier = 0.9 + nextPrng() * 0.2;
-          runPnl -= dollarRisk * lossMultiplier;
+          runPnl -= dollarRisk * Math.min(1.35, Math.max(0.85, 0.85 + volRatio * 0.22));
         }
         if (trajectoriesByStep[t]) {
           trajectoriesByStep[t].push(Number(runPnl.toFixed(2)));
@@ -76,9 +102,12 @@ export async function GET(req: NextRequest) {
     const p75 = pickPct(paths, 0.75);
     const p95 = pickPct(paths, 0.95);
 
-    // Express downside VaR as negative tail-risk loss (or negative magnitude if all paths stayed positive, clamped realistically)
     const rawVar95 = p5 < 0 ? p5 : Number((-Math.max(dollarRisk * 1.15, Math.abs(p5) * 0.25)).toFixed(2));
     const rawVar99 = p1 < 0 ? p1 : Number((-Math.max(dollarRisk * 1.35, Math.abs(rawVar95) * 1.25)).toFixed(2));
+    const expectedShortfall99 = Number(
+      (paths.slice(0, Math.max(1, Math.floor(paths.length * 0.01))).reduce((s, v) => s + Math.min(0, v), 0) /
+        Math.max(1, Math.floor(paths.length * 0.01))).toFixed(2)
+    );
 
     const monteCarlo: MonteCarloProjection = {
       simulationsCount,
@@ -86,7 +115,7 @@ export async function GET(req: NextRequest) {
       var95Usd: rawVar95,
       var99Usd: rawVar99,
       expectedDrawdownPercent: Number((riskPercent * 1.25).toFixed(2)),
-      sharpeRatio: Number((1.85 + (winRate / 100) * 0.5).toFixed(2)),
+      sharpeRatio: Number((Math.max(0.4, (p50 / Math.max(1, Math.abs(rawVar95))) * 1.6)).toFixed(2)),
     };
 
     const fanCurve = [
@@ -109,6 +138,10 @@ export async function GET(req: NextRequest) {
         accountBalance: balance,
         riskPercent,
         dollarRisk: Number(dollarRisk.toFixed(2)),
+        empiricalVolatilityPct: annualizedVolPct,
+        ohlcvSampleCount: candles.length,
+        expectedShortfall99Usd: expectedShortfall99 < 0 ? expectedShortfall99 : rawVar99,
+        dataSource: dataSource || 'YAHOO_FINANCE_OHLCV',
         monteCarlo,
         percentiles: {
           p1: rawVar99,

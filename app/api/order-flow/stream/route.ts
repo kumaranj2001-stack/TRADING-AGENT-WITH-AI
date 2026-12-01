@@ -11,12 +11,13 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const rawSymbol = searchParams.get('symbol') || 'XAU/USD';
   const symbol: CurrencyPair = (rawSymbol in BASE_PRICES) ? (rawSymbol as CurrencyPair) : 'XAU/USD';
+  const clientFrozen = searchParams.get('frozen') === '1';
 
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
     start(controller) {
-      const frozen = MarketSessionManager.isMarketFrozen(symbol);
+      const frozen = clientFrozen || MarketSessionManager.isMarketFrozen(symbol);
       // 1. Send initial full order flow snapshot keyed strictly by symbol
       const initialReport = orderFlowEngine.analyzeOrderFlow(symbol);
       controller.enqueue(

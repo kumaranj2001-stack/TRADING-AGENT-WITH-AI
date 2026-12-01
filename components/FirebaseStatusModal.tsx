@@ -60,9 +60,35 @@ export const FirebaseStatusModal: React.FC<FirebaseStatusModalProps> = ({
   const recommendedRules = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      // Allows read/write for autonomous trading agent backend
-      allow read, write: if true;
+    function hasValidTimestamp() {
+      return !('updatedAt' in request.resource.data) || request.resource.data.updatedAt is number;
+    }
+    match /portfolios/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.balance is number
+                   && request.resource.data.balance >= 0
+                   && request.resource.data.balance <= 100000000
+                   && hasValidTimestamp();
+    }
+    match /riskConfigs/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.maxDailyDrawdownPercent <= 15
+                   && request.resource.data.maxRiskPerTradePercent <= 5
+                   && hasValidTimestamp();
+    }
+    match /riskRatioConfigs/{docId} {
+      allow read: if true;
+      allow write: if (!('zeroVetoEnforced' in request.resource.data) || request.resource.data.zeroVetoEnforced == false)
+                   && hasValidTimestamp();
+    }
+    match /{collection}/{docId} {
+      allow read, write: if collection in [
+        'settings', 'journals', 'trades', 'consensus_history',
+        'unified_ledger', 'news_memories', 'narrative_threads',
+        'news_24h_buffer', 'macro_historical_archive', 'latched_states',
+        'execution_telemetry', 'invalid_criteria', 'diagnostic_reasoning',
+        'vision_atlas_logs', 'macro_intelligence_history', 'diagnostics'
+      ];
     }
   }
 }`;

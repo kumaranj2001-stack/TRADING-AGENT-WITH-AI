@@ -26,8 +26,16 @@ export async function POST(req: NextRequest) {
     const rawTf = typeof body?.timeframe === 'string' ? body.timeframe : '1h';
     const timeframe: TimeFrame = VALID_TIMEFRAMES.includes(rawTf as TimeFrame) ? (rawTf as TimeFrame) : '1h';
     const count = Math.min(240, Math.max(80, Number(body?.count) || 140));
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    const startDate = typeof body?.startDate === 'string' && dateRe.test(body.startDate) ? body.startDate : undefined;
+    const endDate = typeof body?.endDate === 'string' && dateRe.test(body.endDate) ? body.endDate : undefined;
 
-    const { candles } = await RealMarketDataService.fetchRealLiveCandles(pair, timeframe, count);
+    const { candles, dataSource } = await RealMarketDataService.fetchRealLiveCandles(
+      pair,
+      timeframe,
+      count,
+      startDate && endDate ? { startDate, endDate } : undefined
+    );
     const coordinator = new SwarmCoordinator();
     const riskManager = new RiskManager(DEFAULT_RISK_CONFIG);
 
@@ -87,14 +95,18 @@ export async function POST(req: NextRequest) {
       timestamp: Date.now(),
     });
 
-    // Restore full candle array in canonical cache after historical replay
-    LiveMarketFeedManager.setCanonicalFeed(pair, timeframe, candles);
+    // Restore live candle array only when not querying an older historical date range
+    if (!startDate && !endDate) {
+      LiveMarketFeedManager.setCanonicalFeed(pair, timeframe, candles);
+    }
 
     return NextResponse.json({
       success: true,
       data: {
         targetPair: pair,
         timeframe,
+        dataSource: dataSource || 'YAHOO_FINANCE_OHLCV',
+        dateRange: startDate && endDate ? { startDate, endDate } : null,
         summary: replay.summary,
         scenarios: replay.scenarios,
         equityCurve: replay.equityCurve,

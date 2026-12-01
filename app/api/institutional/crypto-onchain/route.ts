@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     success: true,
-    data: cryptoOnChainEngine.getSnapshot({ asset, sqlQuery }),
+    data: await cryptoOnChainEngine.getLiveSnapshot({ asset, sqlQuery }),
   });
 }
 
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({
       success: true,
-      data: cryptoOnChainEngine.getSnapshot({
+      data: await cryptoOnChainEngine.getLiveSnapshot({
         asset: body?.asset || body?.symbol || 'BTC/USD',
         sqlQuery: body?.sqlQuery,
       }),

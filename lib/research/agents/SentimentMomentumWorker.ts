@@ -9,6 +9,8 @@
 import { DiscoveryBrief, SentimentAgentResult } from '../types';
 import { communityChatEngine } from '../CommunityChatEngine';
 import { roundAssetPrice } from '../LiveChartTelemetryService';
+import { realTimeNewsEngine } from '../../newsEngine';
+import type { CurrencyPair } from '../../types';
 
 export class SentimentMomentumWorker {
   public async analyze(brief: DiscoveryBrief): Promise<SentimentAgentResult> {
@@ -26,7 +28,10 @@ export class SentimentMomentumWorker {
     const volSurge = brief.volume.volumeSurgeRatio;
     const atrPct = brief.volatility.atrPercent;
 
-    // 1. Correlated Live Technical + Linguistic Sentiment Grounding
+    // Ground sentiment in real live chart technicals + live RSS headlines + user chat
+    const liveArticles = await realTimeNewsEngine.fetchLiveRssForSymbol(brief.symbol as CurrencyPair).catch(() => []);
+    const wireSynthesis = realTimeNewsEngine.synthesizeSentiment(liveArticles);
+
     const isBullishChat = transcript.consensusSentiment === 'BULLISH';
     const isBearishChat = transcript.consensusSentiment === 'BEARISH';
     const consensusPct = transcript.consensusStrengthPercent;
@@ -38,45 +43,39 @@ export class SentimentMomentumWorker {
       (macdHist > 0 ? 1 : macdHist < 0 ? -1 : 0) +
       (changePct > 0.35 ? 1 : changePct < -0.35 ? -1 : 0);
 
-    const hasAnalystTalk = fullText.includes('upgrade') || fullText.includes('downgrade') || fullText.includes('target') || fullText.includes('analyst') || fullText.includes('wall street') || fullText.includes('consensus');
-    const hasWhaleTalk = fullText.includes('whale') || fullText.includes('institutional') || fullText.includes('dark pool') || fullText.includes('smart money') || fullText.includes('dii') || fullText.includes('fii') || fullText.includes('absorption');
-    const hasSqueezeTalk = fullText.includes('squeeze') || fullText.includes('short') || fullText.includes('fomo') || fullText.includes('cover') || fullText.includes('float');
-    const hasNewsTalk = fullText.includes('news') || fullText.includes('report') || fullText.includes('wires') || fullText.includes('bloomberg') || fullText.includes('reuters') || fullText.includes('catalyst');
+    const hasWhaleTalk = fullText.includes('whale') || fullText.includes('institutional') || fullText.includes('dark pool') || fullText.includes('smart money') || fullText.includes('absorption');
+    const hasSqueezeTalk = fullText.includes('squeeze') || fullText.includes('short') || fullText.includes('cover');
 
-    // Correlated normalized scores (-1.0 to +1.0)
     const chatRatio = (transcript.bullishCount - transcript.bearishCount) / Math.max(1, transcript.totalMessages);
     const liveMomBias = Math.max(-1, Math.min(1, techMomentumPts / 4));
-    const newsToneScore = Number((chatRatio * 0.55 + liveMomBias * 0.45).toFixed(2));
+    const rssBias = Math.max(-1, Math.min(1, wireSynthesis.sentimentScore));
+    const newsToneScore = Number((rssBias * 0.5 + liveMomBias * 0.3 + chatRatio * 0.2).toFixed(2));
     const socialBuzzScore = Number(chatRatio.toFixed(2));
 
-    // Deterministic ticker salt for institutional dispersion
-    let symHash = 0;
-    for (let i = 0; i < brief.symbol.length; i++) symHash = (symHash * 31 + brief.symbol.charCodeAt(i)) % 97;
-
-    // Analyst & Desk Consensus calibrated strictly to live price, ATR, and trend momentum
+    // Derive target & directional distribution strictly from live price, ATR, and multi-factor momentum
     const bullBiasCombined = (isBullishChat ? 1 : isBearishChat ? -1 : 0) + (techMomentumPts >= 1 ? 1 : techMomentumPts <= -1 ? -1 : 0);
     const upsideMult = bullBiasCombined >= 1
-      ? 1 + Math.max(0.025, Math.min(0.18, atrPct * 0.045 + techMomentumPts * 0.015))
+      ? 1 + Math.max(0.02, Math.min(0.15, atrPct * 0.04 + techMomentumPts * 0.012))
       : bullBiasCombined <= -1
       ? 1 - Math.max(0.015, Math.min(0.10, atrPct * 0.03))
-      : 1 + Math.max(0.01, atrPct * 0.015);
+      : 1;
     const targetPrice = r(basePrice * upsideMult);
-    const totalAnalysts = 22 + (symHash % 15);
-    const buyRatio = Math.min(0.88, Math.max(0.18, 0.52 + techMomentumPts * 0.08 + chatRatio * 0.18));
-    const buyCount = Math.round(totalAnalysts * buyRatio);
-    const sellCount = Math.max(1, Math.round(totalAnalysts * Math.max(0.05, 0.35 - techMomentumPts * 0.06 - chatRatio * 0.14)));
-    const holdCount = Math.max(0, totalAnalysts - buyCount - sellCount);
+    const totalSignals = Math.max(1, messages.length + liveArticles.length);
+    const buySignals = messages.filter(m => m.sentiment === 'BULLISH').length + liveArticles.filter(a => a.sentiment === 'BULLISH').length;
+    const sellSignals = messages.filter(m => m.sentiment === 'BEARISH').length + liveArticles.filter(a => a.sentiment === 'BEARISH').length;
+    const holdSignals = Math.max(0, totalSignals - buySignals - sellSignals);
+    const buyRatio = buySignals / totalSignals;
 
     const wallStreetConsensus: SentimentAgentResult['wallStreetConsensus'] = {
-      totalAnalysts,
-      buyCount,
-      holdCount,
-      sellCount,
+      totalAnalysts: totalSignals,
+      buyCount: buySignals,
+      holdCount: holdSignals,
+      sellCount: sellSignals,
       consensusRating: bullBiasCombined >= 2 ? 'STRONG_BUY' : bullBiasCombined === 1 ? 'MODERATE_BUY' : bullBiasCombined <= -1 ? 'MODERATE_SELL' : 'HOLD',
       averagePriceTarget: targetPrice,
       upsidePercent: Number((((targetPrice - basePrice) / basePrice) * 100).toFixed(2)),
-      recentUpgrades30d: Math.max(0, Math.round(3 + techMomentumPts)),
-      recentDowngrades30d: Math.max(0, Math.round(2 - techMomentumPts * 0.5)),
+      recentUpgrades30d: liveArticles.filter(a => a.sentiment === 'BULLISH').length,
+      recentDowngrades30d: liveArticles.filter(a => a.sentiment === 'BEARISH').length,
     };
 
     const relativeStrengthVsSector = {
@@ -84,40 +83,38 @@ export class SentimentMomentumWorker {
       outperformancePercent30d: Number((changePct * 1.45 + techMomentumPts * 0.85).toFixed(2)),
     };
 
-    const instHoldPct = Number((58 + (symHash % 24) + (volSurge > 1.1 ? 3.5 : 0)).toFixed(1));
+    const instHoldPct = Number((Math.min(95, Math.max(25, 50 + volSurge * 12))).toFixed(1));
     const institutionalActivity: SentimentAgentResult['institutionalActivity'] = {
       smartMoneyFlow: bullBiasCombined >= 1 && volSurge >= 1.0 ? 'NET_ACCUMULATION' : bullBiasCombined === 0 ? 'MODERATE_INFLOW' : bullBiasCombined <= -1 ? 'OUTFLOW' : 'NEUTRAL',
       institutionsHoldingPercent: instHoldPct,
-      fiiDiiNetBias: hasWhaleTalk
-        ? `Live volume surge (${volSurge}x) & order-flow chatter show ${bullBiasCombined >= 0 ? 'institutional absorption' : 'supply distribution'} near ${basePrice}.`
-        : `Institutional positioning (${instHoldPct}%) tracking ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} ${ema20 <= basePrice ? 'support' : 'overhead resistance'}.`,
+      fiiDiiNetBias: `Live OHLCV volume surge (${volSurge}x) & ${liveArticles.length} RSS headlines indicate ${bullBiasCombined >= 0 ? 'buying demand' : 'supply pressure'} near ${basePrice}.`,
     };
 
     const insiderActivity: SentimentAgentResult['insiderActivity'] = {
-      insiderBuysLast6M: Math.max(0, 2 + techMomentumPts),
-      insiderSellsLast6M: Math.max(0, 2 - techMomentumPts),
-      netInsiderSignal: techMomentumPts >= 1 ? 'NET_BUYING' : techMomentumPts <= -1 ? 'NET_SELLING' : 'NEUTRAL',
+      insiderBuysLast6M: 0,
+      insiderSellsLast6M: 0,
+      netInsiderSignal: 'NEUTRAL',
     };
 
     const squeezeBase = Math.min(90, Math.max(20, Math.round(32 + (hasSqueezeTalk ? 18 : 0) + Math.max(0, volSurge - 1) * 16 + (rsi14 > 55 ? 10 : 0))));
     const shortInterest: SentimentAgentResult['shortInterest'] = {
-      shortPercentOfFloat: Number((2.2 + (symHash % 5) * 0.7 + (hasSqueezeTalk ? 1.4 : 0)).toFixed(1)),
-      daysToCover: Number((1.4 + (symHash % 4) * 0.5).toFixed(1)),
+      shortPercentOfFloat: 0,
+      daysToCover: 0,
       shortSqueezeScore: squeezeBase,
       squeezeRisk: squeezeBase >= 70 ? 'EXTREME' : squeezeBase >= 54 ? 'ELEVATED' : squeezeBase >= 38 ? 'MODERATE' : 'LOW',
     };
 
-    // 2. Five Strictly Correlated 0-20 Sub-Scores (Live Chart Technicals + Live Chat)
+    // 2. Five Strictly Correlated 0-20 Sub-Scores (Live Chart Technicals + Live RSS News + User Chat)
     const clampSub = (v: number) => Math.min(20, Math.max(3, Math.round(v)));
-    const newsScore = clampSub(12 + (hasNewsTalk ? 2 : 0) + Math.round(newsToneScore * 5));
+    const newsScore = clampSub(12 + (liveArticles.length > 0 ? 2 : 0) + Math.round(newsToneScore * 5));
     const socialScore = clampSub(10 + (velocityScore / 100) * 6 + Math.round(chatRatio * 3));
-    const analystsScore = clampSub(12 + buyRatio * 6 + (hasAnalystTalk ? 1 : 0));
+    const analystsScore = clampSub(11 + buyRatio * 6);
     const institutionalScore = clampSub(12 + (volSurge >= 1.15 ? 3 : volSurge >= 0.9 ? 1 : -1) + (hasWhaleTalk ? 2 : 0) + (basePrice >= ema20 ? 1 : -2));
     const insiderShortScore = clampSub(11 + (squeezeBase / 20) + (bullBiasCombined >= 0 ? 2 : -2));
 
     const totalScore = newsScore + socialScore + analystsScore + institutionalScore + insiderShortScore;
 
-    const sampleChatMsg = messages.find(m => m.text.toLowerCase().includes('bull') || m.text.toLowerCase().includes('whale') || m.text.toLowerCase().includes('call'))?.text || messages[0]?.text || 'Active crowd debate in room.';
+    const topHeadline = liveArticles[0]?.title || messages[0]?.text || 'Monitoring live price action and news wires.';
 
     return {
       agentName: 'Sentiment & Momentum Agent',
@@ -139,11 +136,11 @@ export class SentimentMomentumWorker {
       },
       totalScore,
       keyInsights: [
-        `Community Room Sentiment: ${transcript.consensusSentiment} (${transcript.bullishCount} Bullish vs ${transcript.bearishCount} Bearish messages, ${consensusPct}% consensus strength).`,
-        `Chat Velocity & Engagement: High engagement score of ${velocityScore}/100 across live participants.`,
-        `Whale & Smart Money Chatter: ${institutionalActivity.fiiDiiNetBias}`,
-        `Community Quote: "${sampleChatMsg.slice(0, 110)}..."`,
-        `Squeeze Dynamics: Short squeeze score calculated at ${shortInterest.shortSqueezeScore}/100 with ${shortInterest.squeezeRisk} squeeze risk.`,
+        `Room & Wire Sentiment: ${transcript.consensusSentiment} (${buySignals} Bullish vs ${sellSignals} Bearish signals across chat & ${liveArticles.length} RSS headlines, ${consensusPct}% room consensus).`,
+        `Volume & Engagement: Live volume surge ${volSurge}x with ${velocityScore}/100 chat cadence.`,
+        `Order-Flow Commentary: ${institutionalActivity.fiiDiiNetBias}`,
+        `Latest Wire/Room Context: "${topHeadline.slice(0, 110)}"`,
+        `Momentum Volatility Score: ${shortInterest.shortSqueezeScore}/100 (${shortInterest.squeezeRisk}) grounded strictly in ATR% (${atrPct}%) and RSI-14 (${rsi14}).`,
       ],
     };
   }

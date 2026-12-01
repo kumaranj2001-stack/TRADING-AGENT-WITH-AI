@@ -131,65 +131,18 @@ export const CommunityLiveChatFeed: React.FC<CommunityLiveChatFeedProps> = ({
     }
   }, [messages.length]);
 
-  // Correlated live community commentary aligned strictly to active chart indicators & price action
+  // Refresh synced room telemetry cleanly from live market & RSS wire state (Zero synthetic bot spam or Math.random ticks)
   useEffect(() => {
     if (!isStreamingActive) return;
 
-    const interval = setInterval(async () => {
+    const interval = setInterval(() => {
       const ctx = chartTelemetryRef.current;
-      const spot = ctx?.livePrice || report?.brief.pricing.currentPrice || resolvedSym.fallbackPrice;
-      const ema20 = ctx?.indicatorReadings?.ema20 ?? spot;
-      const rsi = ctx?.indicatorReadings?.rsi14 ?? report?.technical.rsi14 ?? 50;
-      const atr = ctx?.indicatorReadings?.atr14 ?? Math.max(spot * 0.012, spot * 0.002);
-      const tfLabel = (ctx?.timeframe || activeTimeframe).toUpperCase();
-      const fmtSpot = formatAssetPrice(spot, resolvedSym.assetClass, cleanCanonical);
-      const fmtEma = formatAssetPrice(ema20, resolvedSym.assetClass, cleanCanonical);
-      const isBull = spot >= ema20 && rsi >= 51;
-      const isBear = spot < ema20 && rsi <= 49;
-      const sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = isBull ? 'BULLISH' : isBear ? 'BEARISH' : 'NEUTRAL';
-
-      const pool = isBull
-        ? [
-            { name: 'AlphaSeeker_99', badge: 'PRO TRADER', text: `${activeTag} (${tfLabel}) holding above EMA-20 (${fmtEma}) at ${fmtSpot}. RSI-14 at ${rsi}; continuation setups favored.` },
-            { name: 'DeltaNeutral_Quant', badge: 'ALGO SCALPER', text: `Order flow bid absorption near ${formatAssetPrice(spot - atr * 0.5, resolvedSym.assetClass, cleanCanonical)} on ${tfLabel}. Buyers maintaining control.` },
-          ]
-        : isBear
-        ? [
-            { name: 'BearishDesk_FX', badge: 'CHARTIST', text: `${activeTag} (${tfLabel}) pressured below EMA-20 (${fmtEma}) at ${fmtSpot}. RSI-14 softening (${rsi}); watching support test.` },
-            { name: 'RiskHedge_Quant', badge: 'MACRO ANALYST', text: `Sellers defending overhead supply above ${formatAssetPrice(spot + atr * 0.6, resolvedSym.assetClass, cleanCanonical)}. Disciplined risk management priority.` },
-          ]
-        : [
-            { name: 'EquilibriumDesk', badge: 'CHARTIST', text: `${activeTag} (${tfLabel}) balanced around ${fmtSpot} (RSI-14: ${rsi}, EMA-20: ${fmtEma}). Awaiting decisive range break.` },
-          ];
-
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      try {
-        const res = await fetch('/api/research/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            symbol: cleanCanonical,
-            username: pick.name,
-            message: pick.text,
-            sentiment,
-            badges: [pick.badge],
-            chartContext: ctx,
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.message) {
-            setMessages((prev) => [...prev.slice(-24), data.message]);
-            onMessageDispatched?.(data.message, data.transcript);
-          }
-        }
-      } catch {}
-
-      setOnlineCount((prev) => Math.max(850, prev + Math.floor(Math.random() * 7 - 3)));
-    }, 22000);
+      const tfKey = ctx?.timeframe || activeTimeframe;
+      fetchSyncedChatRoom(cleanCanonical, tfKey, ctx);
+    }, 15000);
 
     return () => clearInterval(interval);
-  }, [isStreamingActive, cleanCanonical, activeTimeframe, activeTag, resolvedSym.assetClass, resolvedSym.fallbackPrice, report?.technical.rsi14, report?.brief.pricing.currentPrice]);
+  }, [isStreamingActive, cleanCanonical, activeTimeframe]);
 
   // Handle user dispatch directly to server buffer so all 5 subagents receive the live comment
   const handleSendMessage = async (e?: React.FormEvent) => {

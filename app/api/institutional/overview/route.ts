@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { institutionalHubService } from '@/lib/institutional/InstitutionalHubService';
 import { PdfReportGenerator } from '@/lib/research/PdfReportGenerator';
-import type { TimeFrame } from '@/lib/types';
+import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { BASE_PRICES } from '@/lib/marketData';
+import type { CurrencyPair, TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,8 +15,18 @@ export async function GET(req: NextRequest) {
   const timeframe = (searchParams.get('timeframe') as TimeFrame) || '1h';
   const format = searchParams.get('format');
 
+  if (symbol in BASE_PRICES) {
+    try {
+      const { candles } = await RealMarketDataService.fetchRealLiveCandles(symbol as CurrencyPair, timeframe, 80);
+      if (candles.length > 0) {
+        LiveMarketFeedManager.setCanonicalFeed(symbol as CurrencyPair, timeframe, candles);
+      }
+    } catch {}
+  }
+
+  const overview = await institutionalHubService.getLiveOverview(symbol, timeframe);
+
   if (format === 'tear-sheet-html') {
-    const overview = institutionalHubService.getFullOverview(symbol, timeframe);
     const html = PdfReportGenerator.generateInstitutionalTearSheetHtml({
       symbol: overview.symbol,
       spotPrice: overview.spotPrice,
@@ -34,6 +47,6 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     success: true,
-    data: institutionalHubService.getFullOverview(symbol, timeframe),
+    data: overview,
   });
 }

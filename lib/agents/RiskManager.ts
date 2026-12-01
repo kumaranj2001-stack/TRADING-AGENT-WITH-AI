@@ -15,6 +15,7 @@ import { PIP_VALUES } from '../marketData';
 import { JournalStorageManager } from '../journalStorage';
 import { riskRatioController } from '../riskRatioController';
 import { eventDrivenMacroTelemetryEngine, RiskGovernancePipedTelemetry } from '../eventDrivenMacroTelemetryEngine';
+import { macroCalendarIngestionEngine } from '../macroCalendarIngestionEngine';
 import { OrderFlowEngine } from '../orderFlowEngine';
 import { executionPreTradeGuards } from '../governance/ExecutionPreTradeGuards';
 
@@ -65,14 +66,18 @@ export class RiskManagerAgent extends BaseAgent {
     const vetoReasons: string[] = [];
     const adjustmentsMade: string[] = [];
 
-    // 0. Event-Driven Macro Telemetry & Liquidity Vacuum Defense Guardrail
+    // 0. Event-Driven Macro Telemetry & Liquidity Vacuum Defense Guardrail (grounded in live Calendar Engine)
+    const liveMacroEvents = macroCalendarIngestionEngine.getHighImpactEventsForSymbol(pair);
+    const latestPrinted = liveMacroEvents.find(
+      (ev) => typeof ev.actualNumeric === 'number' && typeof ev.forecastNumeric === 'number'
+    );
     const macroTelemetry = macroTelemetryPiped || eventDrivenMacroTelemetryEngine.generateRiskGovernanceTelemetry({
       symbol: pair,
       currentPrice,
-      catalystId: 'macro-pulse-live',
-      actualNumeric: 4.5,
-      forecastNumeric: 4.75,
-      previousNumeric: 4.75,
+      catalystId: latestPrinted?.id || 'macro-pulse-live',
+      actualNumeric: latestPrinted?.actualNumeric ?? 0,
+      forecastNumeric: latestPrinted?.forecastNumeric ?? 0,
+      previousNumeric: latestPrinted?.previousNumeric ?? 0,
       direction: swarmConsensusDirection === 'SELL' ? 'SELL' : 'BUY',
     });
 

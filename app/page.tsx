@@ -724,11 +724,14 @@ export default function Home() {
     }
     setCandles(newCandles);
 
-    // 4. Update selected pair, ref, and segment
+    // 4. Update selected pair, ref, segment, and session freeze state atomically
     setSelectedPair(newPair);
     selectedPairRef.current = newPair;
     const newSegment = getMarketSegmentForSymbol(newPair);
     setMarketSegment(newSegment);
+    const nextSession = MarketSessionManager.getMarketSessionInfo(newPair);
+    setSessionInfo(nextSession);
+    setIsMarketFrozen(nextSession.isFrozen);
 
     // 5. Update tradingStore Single Source of Truth
     tradingStore.setActivePair(newPair);
@@ -737,10 +740,12 @@ export default function Home() {
     AutonomousSwarmEngine.updateScope(newPair, timeframe);
     LiveMarketFeedManager.startLiveFeed(newPair, timeframe);
 
-    // 7. Trigger immediate fetch & swarm cycle for new pair
+    // 7. Trigger immediate fetch & swarm cycle strictly against freshly fetched candles
     try {
       await fetchMarketData(newPair, timeframe);
-      const fresh = await triggerSwarm(newPair, timeframe, newCandles);
+      if (selectedPairRef.current !== newPair) return;
+      const latestCandles = LiveMarketFeedManager.getCanonicalCandles(newPair, timeframe);
+      const fresh = await triggerSwarm(newPair, timeframe, latestCandles);
       if (selectedPairRef.current === newPair && fresh) {
         setConsensus(fresh);
       }
@@ -1550,6 +1555,7 @@ export default function Home() {
             isFullPage={true}
             onClose={() => setActiveTab('terminal')}
             selectedPair={selectedPair}
+            isMarketFrozen={isMarketFrozen}
             onSelectPair={handleSelectPair}
             onExecuteTrade={(trade) => {
               if (trade.symbol !== selectedPair) {
@@ -1655,6 +1661,7 @@ export default function Home() {
             })()}
             selectedPair={selectedPair}
             timeframe={timeframe}
+            isMarketFrozen={isMarketFrozen}
             onSelectPair={handleSelectPair}
             onSyncToDebate={(scenarioNote) => {
               handleCustomDebatePrompt(scenarioNote);
