@@ -1,8 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { visionAtlasEngine } from '@/lib/visionAtlasEngine';
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
+import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { getSymbolDecimals, BASE_PRICES } from '@/lib/marketData';
+import {
+  evaluateEntryZoneModules,
+  evaluateLiveScenarioProjection,
+  evaluateVisionStrategies,
+  getVisionTwoMonthAccessPass,
+  RiskRewardTargetMode,
+  ScenarioSimulatorCondition,
+  SetupQualityFilter,
+  VisionStrategyId,
+} from '@/lib/research/VisionStrategiesEngine';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
-import { BASE_PRICES } from '@/lib/marketData';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,21 +26,52 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const rawSymbol = searchParams.get('symbol') || searchParams.get('pair') || 'XAU/USD';
     const rawTf = searchParams.get('timeframe') || '1h';
+    const lookbackDays = Number(searchParams.get('lookbackDays') || 0);
+    const rrModeParam = searchParams.get('rrMode');
+    const rrTargetMode: RiskRewardTargetMode =
+      rrModeParam === '1:1' || rrModeParam === '2:1+' ? rrModeParam : 'STRUCTURAL';
+    const qualityParam = searchParams.get('quality');
+    const qualityFilter: SetupQualityFilter =
+      qualityParam === 'A+' || qualityParam === 'A+_A' ? qualityParam : 'A+_A_B';
 
     const symbol: CurrencyPair = (rawSymbol in BASE_PRICES) ? (rawSymbol as CurrencyPair) : 'XAU/USD';
     const timeframe: TimeFrame = (['1m', '5m', '15m', '1h', '4h', '1d'].includes(rawTf)) ? (rawTf as TimeFrame) : '1h';
 
-    // Hydrate live TradingView candles before building AnalysisPayload
-    const hydrated = await hydrateServerSymbolFeed(symbol, timeframe, 60);
-    const payload = visionAtlasEngine.generateAnalysisPayload(
+    // Hydrate live TradingView candles (or 60-day daily retrospective candles when lookbackDays >= 30)
+    const fetchTf: TimeFrame = lookbackDays >= 30 ? '1d' : timeframe;
+    const candleCount = lookbackDays >= 30 ? Math.min(120, Math.max(60, lookbackDays + 15)) : 60;
+    const hydrated = await hydrateServerSymbolFeed(symbol, fetchTf, candleCount);
+    const activeCandles = hydrated.candles.length > 0 ? hydrated.candles : undefined;
+
+    const payload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe, activeCandles);
+    const decimals = getSymbolDecimals(symbol);
+    const strategyEvaluation = evaluateVisionStrategies({
+      candles: activeCandles || payload.telemetry ? activeCandles || [] : [],
+      symbol,
+      timeframe: fetchTf,
+      priceDecimals: decimals,
+      activeStrategies: ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'],
+      qualityFilter,
+      unifiedMode: true,
+      rrTargetMode,
+      dataScope: lookbackDays >= 30 ? 'HISTORICAL_60D' : 'LIVE',
+    });
+
+    const scenarioProjection = evaluateLiveScenarioProjection({
+      candles: activeCandles || [],
       symbol,
       timeframe,
-      hydrated.candles.length > 0 ? hydrated.candles : undefined
-    );
+      priceDecimals: decimals,
+      condition: 'BULLISH_CONTINUATION',
+      livePrice: hydrated.livePrice || payload.telemetry?.currentPrice,
+    });
 
     return NextResponse.json({
       success: true,
+      accessPass: getVisionTwoMonthAccessPass(),
       data: payload,
+      strategyEvaluation,
+      scenarioProjection,
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -43,6 +85,44 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { action, report } = body;
+
+    if (action === 'simulate_scenario') {
+      const rawSym = String(body.symbol || 'XAU/USD');
+      const symbol: CurrencyPair = (rawSym in BASE_PRICES) ? (rawSym as CurrencyPair) : 'XAU/USD';
+      const timeframe = (['1m', '5m', '15m', '1h', '4h', '1d'].includes(body.timeframe)) ? (body.timeframe as TimeFrame) : '1h';
+      const condition: ScenarioSimulatorCondition =
+        body.condition || 'BULLISH_CONTINUATION';
+
+      const hydrated = await hydrateServerSymbolFeed(symbol, timeframe, 60);
+      const projection = evaluateLiveScenarioProjection({
+        candles: hydrated.candles,
+        symbol,
+        timeframe,
+        priceDecimals: getSymbolDecimals(symbol),
+        condition,
+        livePrice: hydrated.livePrice,
+      });
+      return NextResponse.json({ success: true, data: projection });
+    }
+
+    if (action === 'entry_zone_scan') {
+      const rawSym = String(body.symbol || 'XAU/USD');
+      const symbol: CurrencyPair = (rawSym in BASE_PRICES) ? (rawSym as CurrencyPair) : 'XAU/USD';
+      const timeframe = (['1m', '5m', '15m', '1h', '4h', '1d'].includes(body.timeframe)) ? (body.timeframe as TimeFrame) : '1h';
+      const lookbackDays = Number(body.lookbackDays || 60);
+      const real = await RealMarketDataService.fetchRealLiveCandles(symbol, lookbackDays >= 30 ? '1d' : timeframe, 90);
+      const entryZonesByCategory = evaluateEntryZoneModules({
+        candles: real.candles,
+        symbol,
+        timeframe,
+        priceDecimals: getSymbolDecimals(symbol),
+      });
+      return NextResponse.json({
+        success: true,
+        accessPass: getVisionTwoMonthAccessPass(),
+        data: entryZonesByCategory,
+      });
+    }
 
     if (action === 'save_report' && report) {
       const id = report.id || `rep-${Date.now()}`;

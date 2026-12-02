@@ -466,6 +466,92 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
           ctx.fillStyle = '#67e8f9';
           ctx.fillText(hud, chartArea.left + 15, chartArea.top + 21);
         }
+
+        // 9. Vision Tools Entry Zone Module (Daily Sweep / SMC Entries / Long Term Swing)
+        const ez = strat.activeEntryZone;
+        if (strat.showEntryZone && ez) {
+          const drawEzLine = (price: number, label: string, color: string, fill: string, dashed = false) => {
+            if (!Number.isFinite(price)) return;
+            const y = yScale.getPixelForValue(price);
+            if (y < chartArea.top + 2 || y > chartArea.bottom - 2) return;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = dashed ? 1.3 : 1.9;
+            if (dashed) ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(chartArea.left + 10, y);
+            ctx.lineTo(chartArea.right - 6, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = 'bold 8.5px "JetBrains Mono", monospace';
+            const txt = `${label} ${price.toFixed(dec)}`;
+            const tw = ctx.measureText(txt).width + 10;
+            const px = chartArea.left + 12;
+            const py = Math.max(chartArea.top + 28, Math.min(chartArea.bottom - 18, y - 8));
+            ctx.fillStyle = fill;
+            ctx.fillRect(px, py, tw, 15);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(txt, px + 5, py + 10.5);
+          };
+
+          drawEzLine(ez.sweepLevel, `SWEEP (${ez.categoryLabel.toUpperCase()})`, '#a855f7', 'rgba(126, 34, 206, 0.88)', true);
+          drawEzLine(ez.entryTrigger, `EZ ${ez.direction} TRIGGER`, '#22d3ee', 'rgba(14, 116, 144, 0.92)', false);
+          drawEzLine(ez.tightStopLoss, 'TIGHT EZ SL', '#fb7185', 'rgba(159, 18, 57, 0.90)', true);
+          drawEzLine(ez.holdTarget1, `HOLD TP1 (1:${ez.riskReward})`, '#34d399', 'rgba(6, 95, 70, 0.90)', true);
+        }
+
+        // 10. Atlas Lab Live Scenario Simulator (Structural High/Low SL + TP + Trajectory Path)
+        const sim = strat.scenarioProjection;
+        if (sim && sim.projectedPath && sim.projectedPath.length >= 2) {
+          const isSimBull = sim.direction === 'BUY';
+          const accent = isSimBull ? '#10b981' : '#f43f5e';
+          const lastIdx = candles.length - 1;
+          const totalLabels = Array.isArray(chart.data.labels) ? chart.data.labels.length : candles.length;
+          const stepPx = Math.max(12, (chartArea.right - chartArea.left) / Math.max(14, totalLabels));
+
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2.1;
+          ctx.setLineDash([6, 3]);
+          ctx.beginPath();
+          sim.projectedPath.forEach((pt, idx) => {
+            const targetIdx = lastIdx + pt.step;
+            const px =
+              targetIdx < totalLabels
+                ? xScale.getPixelForValue(targetIdx)
+                : xScale.getPixelForValue(lastIdx) + pt.step * stepPx * 0.9;
+            const clippedX = Math.min(chartArea.right - 10, Math.max(chartArea.left + 8, px));
+            const clippedY = Math.max(chartArea.top + 8, Math.min(chartArea.bottom - 8, yScale.getPixelForValue(pt.price)));
+            if (idx === 0) ctx.moveTo(clippedX, clippedY);
+            else ctx.lineTo(clippedX, clippedY);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Draw structural SL & TP markers
+          const simLevels: Array<{ price: number; label: string; color: string }> = [
+            { price: sim.structuralStopLoss, label: 'SIM STRUCTURAL SL', color: '#f43f5e' },
+            { price: sim.structuralTakeProfit1, label: 'SIM STRUCTURAL TP1', color: '#10b981' },
+          ];
+          for (const lvl of simLevels) {
+            const y = yScale.getPixelForValue(lvl.price);
+            if (y < chartArea.top + 4 || y > chartArea.bottom - 4) continue;
+            ctx.strokeStyle = lvl.color;
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([2, 3]);
+            ctx.beginPath();
+            ctx.moveTo(Math.max(chartArea.left + 8, xScale.getPixelForValue(Math.max(0, lastIdx - 12))), y);
+            ctx.lineTo(chartArea.right - 8, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = 'bold 8.5px "JetBrains Mono", monospace';
+            const tag = `${lvl.label} ${lvl.price.toFixed(dec)}`;
+            const tw = ctx.measureText(tag).width + 10;
+            const lx = chartArea.left + 12;
+            ctx.fillStyle = lvl.color;
+            ctx.fillRect(lx, Math.max(chartArea.top + 46, Math.min(chartArea.bottom - 18, y - 7)), tw, 14);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(tag, lx + 5, Math.max(chartArea.top + 56, Math.min(chartArea.bottom - 8, y + 3)));
+          }
+        }
       }
 
       ctx.restore();

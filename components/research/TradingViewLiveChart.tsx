@@ -61,9 +61,13 @@ import { MarketDnaSidebar } from '../infinity-vision/MarketDnaSidebar';
 import { VisionAtlasLabSidebar } from '../infinity-vision/VisionAtlasLabSidebar';
 import { VisionToolsDropdown } from '../infinity-vision/VisionToolsDropdown';
 import {
+  EntryZoneCategory,
+  EntryZoneSetup,
   evaluateVisionStrategies,
   lockVisionSetup,
+  RiskRewardTargetMode,
   SetupQualityFilter,
+  StrategyDataScope,
   unlockVisionSetup,
   VisionStrategyId,
 } from '@/lib/research/VisionStrategiesEngine';
@@ -177,6 +181,10 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   const [unifiedStrategyMode, setUnifiedStrategyMode] = useState<boolean>(false);
   const [showEntryZoneOverlay, setShowEntryZoneOverlay] = useState<boolean>(true);
   const [qualityFilter, setQualityFilter] = useState<SetupQualityFilter>('A+_A_B');
+  const [rrTargetMode, setRrTargetMode] = useState<RiskRewardTargetMode>('STRUCTURAL');
+  const [strategyDataScope, setStrategyDataScope] = useState<StrategyDataScope>('LIVE');
+  const [activeEntryZoneTab, setActiveEntryZoneTab] = useState<EntryZoneCategory>('daily_sweep');
+  const [selectedEntryZoneId, setSelectedEntryZoneId] = useState<string | null>(null);
 
   const [activeIndicators, setActiveIndicators] = useState<string[]>([
     'RSI',
@@ -271,13 +279,26 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
     return evaluateVisionStrategies({
       candles: slice,
       symbol: canonicalSymbol,
-      timeframe,
+      timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe,
       priceDecimals,
       activeStrategies,
       qualityFilter,
       unifiedMode: unifiedStrategyMode,
+      rrTargetMode,
+      dataScope: strategyDataScope,
     });
-  }, [researchCandlesVisible, visibleCount, panOffset, canonicalSymbol, timeframe, priceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode]);
+  }, [researchCandlesVisible, visibleCount, panOffset, canonicalSymbol, timeframe, priceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode, rrTargetMode, strategyDataScope]);
+
+  const activeEntryZoneSetup: EntryZoneSetup | null = useMemo(() => {
+    const list = strategySummary.entryZonesByCategory?.[activeEntryZoneTab] || [];
+    if (selectedEntryZoneId) {
+      const exact = Object.values(strategySummary.entryZonesByCategory || {})
+        .flat()
+        .find((ez) => ez.id === selectedEntryZoneId);
+      if (exact) return exact;
+    }
+    return list[0] || null;
+  }, [strategySummary.entryZonesByCategory, activeEntryZoneTab, selectedEntryZoneId]);
 
   const handleToggleStrategy = useCallback(
     (id: VisionStrategyId) => {
@@ -303,14 +324,15 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
 
   const strategyOverlayState = useMemo(
     () => ({
-      enabled: unifiedStrategyMode || activeStrategies.length > 0,
+      enabled: unifiedStrategyMode || activeStrategies.length > 0 || Boolean(showEntryZoneOverlay && activeEntryZoneSetup),
       showEntryZone: showEntryZoneOverlay,
       activeStrategies,
       unifiedMode: unifiedStrategyMode,
       qualityFilter,
       setups: strategySummary.filteredSetups,
+      activeEntryZone: activeEntryZoneSetup,
     }),
-    [unifiedStrategyMode, activeStrategies, showEntryZoneOverlay, qualityFilter, strategySummary.filteredSetups]
+    [unifiedStrategyMode, activeStrategies, showEntryZoneOverlay, qualityFilter, strategySummary.filteredSetups, activeEntryZoneSetup]
   );
 
   const lastPropagatedTsRef = useRef<number>(0);
@@ -1069,6 +1091,21 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
               }}
               onUnlockSetup={(strategyId) => {
                 unlockVisionSetup(canonicalSymbol, strategyId);
+              }}
+              rrTargetMode={rrTargetMode}
+              onChangeRrMode={setRrTargetMode}
+              strategyDataScope={strategyDataScope}
+              onChangeDataScope={setStrategyDataScope}
+              activeEntryZoneTab={activeEntryZoneTab}
+              onChangeEntryZoneTab={(tab) => {
+                setActiveEntryZoneTab(tab);
+                setSelectedEntryZoneId(null);
+              }}
+              activeEntryZoneId={activeEntryZoneSetup?.id || null}
+              onSelectEntryZone={(ez) => {
+                setActiveEntryZoneTab(ez.category);
+                setSelectedEntryZoneId(ez.id);
+                setShowEntryZoneOverlay(true);
               }}
             />
 

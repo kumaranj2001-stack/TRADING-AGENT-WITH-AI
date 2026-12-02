@@ -5,7 +5,13 @@
 
 import { Chart, Plugin } from 'chart.js';
 import { Candle } from '../types';
-import type { SetupQualityFilter, VisionStrategyId, VisionStrategySetup } from '../research/VisionStrategiesEngine';
+import type {
+  EntryZoneSetup,
+  LiveScenarioProjection,
+  SetupQualityFilter,
+  VisionStrategyId,
+  VisionStrategySetup,
+} from '../research/VisionStrategiesEngine';
 
 export type ChartDrawingType = 'crosshair' | 'trendline' | 'horizontal' | 'rectangle';
 
@@ -40,6 +46,8 @@ export interface VisionStrategyChartOverlayState {
   unifiedMode: boolean;
   qualityFilter: SetupQualityFilter;
   setups: VisionStrategySetup[];
+  activeEntryZone?: EntryZoneSetup | null;
+  scenarioProjection?: LiveScenarioProjection | null;
 }
 
 export interface TradePlanOverlayState {

@@ -23,9 +23,15 @@ import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
 import { BrowserStorageManager } from '@/lib/browserStorage';
 import {
+  EntryZoneCategory,
+  EntryZoneSetup,
+  evaluateLiveScenarioProjection,
   evaluateVisionStrategies,
   lockVisionSetup,
+  RiskRewardTargetMode,
+  ScenarioSimulatorCondition,
   SetupQualityFilter,
+  StrategyDataScope,
   unlockVisionSetup,
   VisionStrategyId,
 } from '@/lib/research/VisionStrategiesEngine';
@@ -113,6 +119,12 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const [unifiedStrategyMode, setUnifiedStrategyMode] = useState<boolean>(false);
   const [showEntryZoneOverlay, setShowEntryZoneOverlay] = useState<boolean>(true);
   const [qualityFilter, setQualityFilter] = useState<SetupQualityFilter>('A+_A_B');
+  const [rrTargetMode, setRrTargetMode] = useState<RiskRewardTargetMode>('STRUCTURAL');
+  const [strategyDataScope, setStrategyDataScope] = useState<StrategyDataScope>('LIVE');
+  const [historicalCandles60d, setHistoricalCandles60d] = useState<Candle[]>([]);
+  const [activeEntryZoneTab, setActiveEntryZoneTab] = useState<EntryZoneCategory>('daily_sweep');
+  const [selectedEntryZoneId, setSelectedEntryZoneId] = useState<string | null>(null);
+  const [activeScenarioCondition, setActiveScenarioCondition] = useState<ScenarioSimulatorCondition | null>(null);
   const mainBodyRef = useRef<HTMLDivElement>(null);
   const [drawerMaxHeight, setDrawerMaxHeight] = useState<number>(480);
 
@@ -147,24 +159,72 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
     };
   }, [isWorkspaceFullscreen]);
 
+  useEffect(() => {
+    if (strategyDataScope !== 'HISTORICAL_60D') return;
+    let cancelled = false;
+    fetch(`/api/market?pair=${encodeURIComponent(selectedPair)}&timeframe=1d&count=90`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (!cancelled && json?.success && Array.isArray(json.data?.candles) && json.data.candles.length > 0) {
+          setHistoricalCandles60d(json.data.candles);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [strategyDataScope, selectedPair]);
+
   const workspacePriceDecimals = useMemo(
     () => liveMarketAnchorConstraintEngine.getTightVarianceSpec(selectedPair).decimals,
     [selectedPair]
   );
 
+  const strategyCandlesSource = useMemo(() => {
+    if (strategyDataScope === 'HISTORICAL_60D' && historicalCandles60d.length >= 12) {
+      return historicalCandles60d;
+    }
+    return liveCandles.slice(-90);
+  }, [strategyDataScope, historicalCandles60d, liveCandles]);
+
   const strategySummary = useMemo(
     () =>
       evaluateVisionStrategies({
-        candles: liveCandles.slice(-60),
+        candles: strategyCandlesSource,
         symbol: selectedPair,
-        timeframe: selectedTf,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf,
         priceDecimals: workspacePriceDecimals,
         activeStrategies,
         qualityFilter,
         unifiedMode: unifiedStrategyMode,
+        rrTargetMode,
+        dataScope: strategyDataScope,
       }),
-    [liveCandles, selectedPair, selectedTf, workspacePriceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode]
+    [strategyCandlesSource, selectedPair, selectedTf, workspacePriceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode, rrTargetMode, strategyDataScope]
   );
+
+  const activeEntryZoneSetup: EntryZoneSetup | null = useMemo(() => {
+    const list = strategySummary.entryZonesByCategory?.[activeEntryZoneTab] || [];
+    if (selectedEntryZoneId) {
+      const exact = Object.values(strategySummary.entryZonesByCategory || {})
+        .flat()
+        .find((ez) => ez.id === selectedEntryZoneId);
+      if (exact) return exact;
+    }
+    return list[0] || null;
+  }, [strategySummary.entryZonesByCategory, activeEntryZoneTab, selectedEntryZoneId]);
+
+  const scenarioProjection = useMemo(() => {
+    if (!activeScenarioCondition) return null;
+    return evaluateLiveScenarioProjection({
+      candles: liveCandles.slice(-60),
+      symbol: selectedPair,
+      timeframe: selectedTf,
+      priceDecimals: workspacePriceDecimals,
+      condition: activeScenarioCondition,
+      livePrice,
+    });
+  }, [activeScenarioCondition, liveCandles, selectedPair, selectedTf, workspacePriceDecimals, livePrice]);
 
   const handleToggleStrategy = useCallback(
     (id: VisionStrategyId) => {
@@ -193,14 +253,16 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
 
   const strategyOverlayState = useMemo(
     () => ({
-      enabled: unifiedStrategyMode || activeStrategies.length > 0,
+      enabled: unifiedStrategyMode || activeStrategies.length > 0 || Boolean(scenarioProjection) || Boolean(showEntryZoneOverlay && activeEntryZoneSetup),
       showEntryZone: showEntryZoneOverlay,
       activeStrategies,
       unifiedMode: unifiedStrategyMode,
       qualityFilter,
       setups: strategySummary.filteredSetups,
+      activeEntryZone: activeEntryZoneSetup,
+      scenarioProjection,
     }),
-    [unifiedStrategyMode, activeStrategies, showEntryZoneOverlay, qualityFilter, strategySummary.filteredSetups]
+    [unifiedStrategyMode, activeStrategies, showEntryZoneOverlay, qualityFilter, strategySummary.filteredSetups, activeEntryZoneSetup, scenarioProjection]
   );
 
   // 🔄 Architecturally synchronize Vision Atlas with AI Multi-Agent Research Engine continuously (3s cadence when unfrozen)
@@ -561,6 +623,21 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             unlockVisionSetup(selectedPair, strategyId);
             setLiveCandles((prev) => [...prev]);
           },
+          rrTargetMode,
+          onChangeRrMode: setRrTargetMode,
+          strategyDataScope,
+          onChangeDataScope: setStrategyDataScope,
+          activeEntryZoneTab,
+          onChangeEntryZoneTab: (tab) => {
+            setActiveEntryZoneTab(tab);
+            setSelectedEntryZoneId(null);
+          },
+          activeEntryZoneId: activeEntryZoneSetup?.id || null,
+          onSelectEntryZone: (ez) => {
+            setActiveEntryZoneTab(ez.category);
+            setSelectedEntryZoneId(ez.id);
+            setShowEntryZoneOverlay(true);
+          },
         }}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -707,6 +784,8 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
               currentPrice={livePrice}
               candles={liveCandles}
               report={syncedReport}
+              selectedScenarioCondition={activeScenarioCondition}
+              onSelectScenarioCondition={setActiveScenarioCondition}
               onSyncToTerminal={onSyncToTerminal}
             />
           )}
@@ -732,6 +811,8 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
               livePrice={livePrice}
               candles={liveCandles}
               report={syncedReport}
+              selectedScenarioCondition={activeScenarioCondition}
+              onSelectScenarioCondition={setActiveScenarioCondition}
               onSimulate={() => setIsQuantumVisionOpen(true)}
             />
           )}

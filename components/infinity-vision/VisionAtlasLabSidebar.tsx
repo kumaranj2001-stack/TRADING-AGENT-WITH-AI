@@ -17,6 +17,11 @@ import {
 import { Candle, CurrencyPair } from '@/lib/types';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
+import {
+  evaluateLiveScenarioProjection,
+  SCENARIO_SIMULATOR_CONDITIONS,
+  ScenarioSimulatorCondition,
+} from '@/lib/research/VisionStrategiesEngine';
 
 export interface VisionAtlasLabSidebarProps {
   pair: CurrencyPair;
@@ -26,6 +31,8 @@ export interface VisionAtlasLabSidebarProps {
   livePrice?: number;
   candles?: Candle[];
   report?: ResearchReportSnapshot | null;
+  selectedScenarioCondition?: ScenarioSimulatorCondition | null;
+  onSelectScenarioCondition?: (condition: ScenarioSimulatorCondition | null) => void;
 }
 
 export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
@@ -36,6 +43,8 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   livePrice: propLivePrice,
   candles = [],
   report = null,
+  selectedScenarioCondition = null,
+  onSelectScenarioCondition,
 }) => {
   const isLight = theme === 'light';
   const cleanPair = pair.replace('/', '');
@@ -44,6 +53,11 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   const [voiceSpeed, setVoiceSpeed] = useState<'SLOW' | 'NORMAL' | 'FAST'>('NORMAL');
   const [isExplaining, setIsExplaining] = useState<boolean>(false);
   const [explanationText, setExplanationText] = useState<string>('');
+  const [localCondition, setLocalCondition] = useState<ScenarioSimulatorCondition>('BULLISH_CONTINUATION');
+  const [showSimulatorPlot, setShowSimulatorPlot] = useState<boolean>(false);
+
+  const activeCondition: ScenarioSimulatorCondition = selectedScenarioCondition || localCondition;
+  const isSimulatorPlotted = Boolean(selectedScenarioCondition) || showSimulatorPlot;
 
   const vaSnapshot = computeLiveVisionAtlasSnapshot({
     pair,
@@ -60,6 +74,30 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   const entryMin = entryZone.min.toFixed(decimals);
   const entryMax = entryZone.max.toFixed(decimals);
   const stopThreshold = dangerZone.max.toFixed(decimals);
+
+  const liveScenarioProjection = evaluateLiveScenarioProjection({
+    candles,
+    symbol: pair,
+    timeframe,
+    priceDecimals: decimals,
+    condition: activeCondition,
+    livePrice: activePrice,
+  });
+
+  const handleSelectScenario = (cond: ScenarioSimulatorCondition) => {
+    setLocalCondition(cond);
+    setShowSimulatorPlot(true);
+    onSelectScenarioCondition?.(cond);
+    const proj = evaluateLiveScenarioProjection({
+      candles,
+      symbol: pair,
+      timeframe,
+      priceDecimals: decimals,
+      condition: cond,
+      livePrice: activePrice,
+    });
+    setExplanationText(selectedLanguage === 'ta' ? proj.mechanicsExplanationTa : proj.mechanicsExplanationEn);
+  };
 
   const handleAnalyseAndExplain = () => {
     setIsExplaining(true);
@@ -274,13 +312,96 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
           )}
         </div>
 
-        {/* Live Scenario Simulator */}
+        {/* Live Scenario Simulator & Structural Mechanics Engine */}
         <div className="p-2.5 rounded-lg border border-slate-200 dark:border-terminal-border space-y-2">
-          <span className="font-bold text-[11px] text-slate-900 dark:text-white block">
-            Live scenario simulator - {cleanPair} {timeframe}
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[11px] text-slate-900 dark:text-white">
+              Live scenario simulator - {cleanPair} {timeframe}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (isSimulatorPlotted) {
+                  setShowSimulatorPlot(false);
+                  onSelectScenarioCondition?.(null);
+                } else {
+                  setShowSimulatorPlot(true);
+                  onSelectScenarioCondition?.(activeCondition);
+                }
+              }}
+              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                isSimulatorPlotted
+                  ? 'bg-cyan-600 text-white border-cyan-500'
+                  : 'border-slate-300 dark:border-terminal-border text-slate-500 hover:text-cyan-400'
+              }`}
+            >
+              {isSimulatorPlotted ? 'CHART ON' : 'PLOT OFF'}
+            </button>
+          </div>
+
+          {/* Condition Trigger Buttons */}
+          <div className="grid grid-cols-2 gap-1.5">
+            {SCENARIO_SIMULATOR_CONDITIONS.map((cond) => {
+              const isActive = activeCondition === cond.id && isSimulatorPlotted;
+              return (
+                <button
+                  key={cond.id}
+                  type="button"
+                  onClick={() => handleSelectScenario(cond.id)}
+                  className={`px-2 py-1.5 rounded-md border text-[10px] font-bold text-left transition-all ${
+                    isActive
+                      ? 'bg-cyan-600 text-white border-cyan-500 shadow-sm'
+                      : isLight
+                        ? 'bg-white border-slate-200 text-slate-700 hover:border-cyan-400'
+                        : 'bg-terminal-900 border-terminal-border text-slate-300 hover:border-cyan-500/60'
+                  }`}
+                >
+                  {cond.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Structural Swing High / Low Dynamic SL & TP Anchors */}
+          <div className="p-2 rounded bg-slate-50 dark:bg-terminal-900/70 border border-slate-200 dark:border-terminal-border space-y-1.5 text-[10px] font-mono">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-cyan-600 dark:text-cyan-400">
+                {liveScenarioProjection.conditionLabel} ({liveScenarioProjection.direction})
+              </span>
+              <span className="font-bold text-emerald-500">
+                1:{liveScenarioProjection.riskReward} R:R
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
+              <div>
+                <span className="text-slate-400">Entry: </span>
+                <strong>{liveScenarioProjection.entryPrice.toFixed(decimals)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400">Struct SL: </span>
+                <strong className="text-rose-500">{liveScenarioProjection.structuralStopLoss.toFixed(decimals)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400">Struct TP1: </span>
+                <strong className="text-emerald-500">{liveScenarioProjection.structuralTakeProfit1.toFixed(decimals)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400">Struct TP2: </span>
+                <strong className="text-emerald-400">{liveScenarioProjection.structuralTakeProfit2.toFixed(decimals)}</strong>
+              </div>
+            </div>
+            <p className="text-[10px] font-sans leading-snug text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-200/70 dark:border-terminal-border/70">
+              {selectedLanguage === 'ta'
+                ? liveScenarioProjection.mechanicsExplanationTa
+                : liveScenarioProjection.mechanicsExplanationEn}
+            </p>
+          </div>
+
           <button
-            onClick={onSimulate}
+            onClick={() => {
+              handleSelectScenario(activeCondition);
+              onSimulate?.();
+            }}
             className="w-full py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white dark:bg-terminal-800 dark:hover:bg-terminal-700 font-bold text-xs transition-colors"
           >
             SIMULATE

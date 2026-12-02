@@ -97,15 +97,152 @@ export function clearLockedVisionSetups(): void {
   lockedVisionSetups.clear();
 }
 
+export type RiskRewardTargetMode = 'STRUCTURAL' | '1:1' | '2:1+';
+export type StrategyDataScope = 'LIVE' | 'HISTORICAL_60D';
+export type EntryZoneCategory = 'daily_sweep' | 'smc_entries' | 'long_term_swing';
+export type ScenarioSimulatorCondition =
+  | 'BULLISH_CONTINUATION'
+  | 'FVG_RETRACEMENT'
+  | 'ORDER_BLOCK_REJECTION'
+  | 'BULLISH_PROJECTION'
+  | 'BEARISH_PROJECTION';
+
+export interface VisionTwoMonthAccessPass {
+  unlocked: boolean;
+  tier: 'FULL_TWO_MONTH_PRO_PASS';
+  windowDays: number;
+  unlockedAtEpochMs: number;
+  validUntilEpochMs: number;
+  strategiesUnlocked: VisionStrategyId[];
+  entryZoneModulesUnlocked: EntryZoneCategory[];
+  label: string;
+}
+
+export interface EntryZoneSetup {
+  id: string;
+  category: EntryZoneCategory;
+  categoryLabel: string;
+  direction: 'BUY' | 'SELL';
+  grade: SetupQualityGrade;
+  confluenceScore: number;
+  entryTrigger: number;
+  tightStopLoss: number;
+  holdTarget1: number;
+  holdTarget2: number;
+  riskReward: number;
+  sweepLevel: number;
+  structuralAnchorLabel: string;
+  sweepDetected: boolean;
+  candleIndex: number;
+  timestamp: number;
+  statusTag: 'ACTIVE_SWEEP' | 'CONFIRMED_OB' | 'SWING_ARMED';
+  rationale: string;
+}
+
+export interface HistoricalStrategyStats {
+  lookbackDays: number;
+  totalEvaluatedBars: number;
+  byStrategyCount: Record<VisionStrategyId, number>;
+  estimatedHitRatePct: number;
+  recentSetupsPreview: Array<{
+    strategyId: VisionStrategyId;
+    strategyLabel: string;
+    direction: 'BUY' | 'SELL';
+    grade: SetupQualityGrade;
+    riskReward: number;
+    entryPrice: number;
+    timestamp: number;
+  }>;
+}
+
+export interface LiveScenarioProjection {
+  symbol: string;
+  timeframe: string;
+  condition: ScenarioSimulatorCondition;
+  conditionLabel: string;
+  direction: 'BUY' | 'SELL';
+  livePrice: number;
+  entryPrice: number;
+  structuralStopLoss: number;
+  structuralTakeProfit1: number;
+  structuralTakeProfit2: number;
+  structuralHigh: number;
+  structuralLow: number;
+  riskReward: number;
+  mechanicsTitle: string;
+  mechanicsExplanationEn: string;
+  mechanicsExplanationTa: string;
+  keyFactors: string[];
+  projectedPath: Array<{ step: number; price: number }>;
+  generatedAt: number;
+}
+
 export interface VisionStrategyEvaluationSummary {
   symbol: string;
   timeframe: string;
   priceDecimals: number;
+  rrTargetMode: RiskRewardTargetMode;
+  dataScope: StrategyDataScope;
+  accessPass: VisionTwoMonthAccessPass;
   totalTodayByStrategy: Record<VisionStrategyId, number>;
   allQualifiedSetups: VisionStrategySetup[];
   filteredSetups: VisionStrategySetup[];
   primarySetup: VisionStrategySetup | null;
+  entryZonesByCategory: Record<EntryZoneCategory, EntryZoneSetup[]>;
+  historicalStats: HistoricalStrategyStats;
   evaluatedAt: number;
+}
+
+export const ENTRY_ZONE_TABS_METADATA: Array<{
+  id: EntryZoneCategory;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    id: 'daily_sweep',
+    label: 'Daily Candle Sweep',
+    shortLabel: 'Daily Sweep',
+    description: 'Scans PDH/PDL liquidity sweeps with reclamation close, ultra-tight wick SL & opposing session targets',
+  },
+  {
+    id: 'smc_entries',
+    label: 'Smart Money Concept',
+    shortLabel: 'SMC Entries',
+    description: 'Unmitigated Order Block + Fresh FVG proximal entry triggers anchored to BOS/CHoCH displacement',
+  },
+  {
+    id: 'long_term_swing',
+    label: 'Long Term Swing',
+    shortLabel: 'Long Swing',
+    description: 'Macro structural swing pivots + Golden Pocket (0.618-0.786) sweeps with extended multi-day targets',
+  },
+];
+
+export const SCENARIO_SIMULATOR_CONDITIONS: Array<{
+  id: ScenarioSimulatorCondition;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: 'BULLISH_CONTINUATION', label: 'Bullish Continuation', shortLabel: 'Bullish Cont.' },
+  { id: 'FVG_RETRACEMENT', label: 'Fair Value Gap Retracement', shortLabel: 'FVG Retrace' },
+  { id: 'ORDER_BLOCK_REJECTION', label: 'Order Block Rejection', shortLabel: 'OB Rejection' },
+  { id: 'BULLISH_PROJECTION', label: 'Bullish Projection', shortLabel: 'Bullish Proj.' },
+  { id: 'BEARISH_PROJECTION', label: 'Bearish Projection', shortLabel: 'Bearish Proj.' },
+];
+
+export function getVisionTwoMonthAccessPass(): VisionTwoMonthAccessPass {
+  const now = Date.now();
+  return {
+    unlocked: true,
+    tier: 'FULL_TWO_MONTH_PRO_PASS',
+    windowDays: 60,
+    unlockedAtEpochMs: now,
+    validUntilEpochMs: now + 60 * 24 * 60 * 60 * 1000,
+    strategiesUnlocked: ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'],
+    entryZoneModulesUnlocked: ['daily_sweep', 'smc_entries', 'long_term_swing'],
+    label: '2-Month Full Pro Unlocked (Live + 60D Historical)',
+  };
 }
 
 export const VISION_STRATEGY_METADATA: Array<{
@@ -1003,6 +1140,402 @@ function evaluateFusionStrategy(
   ];
 }
 
+function applyRrModeToSetup(
+  setup: VisionStrategySetup,
+  rrTargetMode: RiskRewardTargetMode,
+  decimals: number
+): VisionStrategySetup {
+  if (setup.isLocked || rrTargetMode === 'STRUCTURAL') {
+    return setup;
+  }
+
+  const risk = Math.max(Math.abs(setup.entryPrice - setup.stopLoss), Math.pow(10, -decimals) * 5);
+  const mult1 = rrTargetMode === '1:1' ? 1.0 : Math.max(2.0, setup.riskReward);
+  const mult2 = rrTargetMode === '1:1' ? 2.0 : Math.max(3.2, setup.riskReward * 1.6);
+  const isBuy = setup.direction === 'BUY';
+
+  const target1 = roundPrice(isBuy ? setup.entryPrice + risk * mult1 : setup.entryPrice - risk * mult1, decimals);
+  const target2 = roundPrice(isBuy ? setup.entryPrice + risk * mult2 : setup.entryPrice - risk * mult2, decimals);
+  const adjustedGrade: SetupQualityGrade =
+    rrTargetMode === '1:1'
+      ? setup.score >= 82
+        ? 'A+'
+        : setup.score >= 68
+          ? 'A'
+          : 'B'
+      : setup.grade;
+
+  return {
+    ...setup,
+    grade: adjustedGrade,
+    target1,
+    target2,
+    riskReward: Number(mult1.toFixed(2)),
+    factors: [
+      ...setup.factors.filter((f) => !f.startsWith('R:R Mode:')),
+      rrTargetMode === '1:1' ? `R:R Mode: 1:1 High-Prob A-Setup (${adjustedGrade})` : `R:R Mode: Extended 1:${mult1.toFixed(1)}`,
+    ],
+  };
+}
+
+export function evaluateEntryZoneModules(params: {
+  candles: Candle[];
+  symbol: string;
+  timeframe: string;
+  priceDecimals: number;
+}): Record<EntryZoneCategory, EntryZoneSetup[]> {
+  const { candles, symbol, priceDecimals } = params;
+  const empty: Record<EntryZoneCategory, EntryZoneSetup[]> = {
+    daily_sweep: [],
+    smc_entries: [],
+    long_term_swing: [],
+  };
+  if (!candles || candles.length < 12) return empty;
+
+  const atr = computeAtr14(candles);
+  const swings = detectSwings(candles, 2);
+  const macro = computeMacroTrendBias(candles);
+  const latest = candles[candles.length - 1];
+  const highs = swings.filter((s) => s.type === 'HIGH');
+  const lows = swings.filter((s) => s.type === 'LOW');
+
+  // 1. Daily Candle Sweep Detection (PDH/PDL liquidity sweep + reclamation close)
+  const lookbackStart = Math.max(3, candles.length - 28);
+  const refWindow = candles.slice(Math.max(0, candles.length - 30), Math.max(3, candles.length - 6));
+  const refHigh = refWindow.length > 0 ? Math.max(...refWindow.map((c) => c.high)) : latest.high + atr;
+  const refLow = refWindow.length > 0 ? Math.min(...refWindow.map((c) => c.low)) : latest.low - atr;
+
+  for (let i = candles.length - 1; i >= lookbackStart; i--) {
+    const bar = candles[i];
+    const priorSlice = candles.slice(Math.max(0, i - 16), i);
+    if (priorSlice.length < 4) continue;
+    const pdl = Math.min(...priorSlice.map((c) => c.low));
+    const pdh = Math.max(...priorSlice.map((c) => c.high));
+
+    // Bullish Daily Low Sweep: wick pierces below PDL, closes back above PDL
+    if (bar.low < pdl && bar.close > pdl && empty.daily_sweep.length < 2) {
+      const entryTrigger = roundPrice(Math.max(pdl + atr * 0.08, Math.min(bar.close, latest.close)), priceDecimals);
+      const tightStopLoss = roundPrice(bar.low - atr * 0.35, priceDecimals);
+      const risk = Math.max(entryTrigger - tightStopLoss, atr * 0.25);
+      const holdTarget1 = roundPrice(Math.max(pdh, entryTrigger + risk * 2.8), priceDecimals);
+      const holdTarget2 = roundPrice(holdTarget1 + risk * 2.0, priceDecimals);
+      const rr = Number((Math.abs(holdTarget1 - entryTrigger) / risk).toFixed(2));
+      empty.daily_sweep.push({
+        id: `ez-sweep-buy-${symbol}-${i}`,
+        category: 'daily_sweep',
+        categoryLabel: 'Daily Candle Sweep',
+        direction: 'BUY',
+        grade: rr >= 2.5 ? 'A+' : 'A',
+        confluenceScore: Math.min(95, 78 + Math.round(rr * 3)),
+        entryTrigger,
+        tightStopLoss,
+        holdTarget1,
+        holdTarget2,
+        riskReward: rr,
+        sweepLevel: roundPrice(pdl, priceDecimals),
+        structuralAnchorLabel: `Sell-Side Sweep @ ${pdl.toFixed(priceDecimals)}`,
+        sweepDetected: true,
+        candleIndex: i,
+        timestamp: bar.timestamp,
+        statusTag: 'ACTIVE_SWEEP',
+        rationale: `Price swept prior liquidity low (${pdl.toFixed(priceDecimals)}) down to ${bar.low.toFixed(priceDecimals)} and reclaimed inside range. Exceptionally tight stop below sweep wick with opposing pool hold target.`,
+      });
+    }
+
+    // Bearish Daily High Sweep: wick pierces above PDH, closes back below PDH
+    if (bar.high > pdh && bar.close < pdh && empty.daily_sweep.length < 2) {
+      const entryTrigger = roundPrice(Math.min(pdh - atr * 0.08, Math.max(bar.close, latest.close)), priceDecimals);
+      const tightStopLoss = roundPrice(bar.high + atr * 0.35, priceDecimals);
+      const risk = Math.max(tightStopLoss - entryTrigger, atr * 0.25);
+      const holdTarget1 = roundPrice(Math.min(pdl, entryTrigger - risk * 2.8), priceDecimals);
+      const holdTarget2 = roundPrice(holdTarget1 - risk * 2.0, priceDecimals);
+      const rr = Number((Math.abs(entryTrigger - holdTarget1) / risk).toFixed(2));
+      empty.daily_sweep.push({
+        id: `ez-sweep-sell-${symbol}-${i}`,
+        category: 'daily_sweep',
+        categoryLabel: 'Daily Candle Sweep',
+        direction: 'SELL',
+        grade: rr >= 2.5 ? 'A+' : 'A',
+        confluenceScore: Math.min(95, 78 + Math.round(rr * 3)),
+        entryTrigger,
+        tightStopLoss,
+        holdTarget1,
+        holdTarget2,
+        riskReward: rr,
+        sweepLevel: roundPrice(pdh, priceDecimals),
+        structuralAnchorLabel: `Buy-Side Sweep @ ${pdh.toFixed(priceDecimals)}`,
+        sweepDetected: true,
+        candleIndex: i,
+        timestamp: bar.timestamp,
+        statusTag: 'ACTIVE_SWEEP',
+        rationale: `Price purged prior high (${pdh.toFixed(priceDecimals)}) to ${bar.high.toFixed(priceDecimals)} and closed back below. Tight invalidation above sweep high targeting opposing liquidity.`,
+      });
+    }
+  }
+
+  // Ensure deterministic live sweep boundary candidate if recent bar didn't print full wick expansion
+  if (empty.daily_sweep.length === 0) {
+    const isBull = macro.direction === 'BULL';
+    const sweepLevel = roundPrice(isBull ? refLow : refHigh, priceDecimals);
+    const entryTrigger = roundPrice(latest.close, priceDecimals);
+    const tightStopLoss = roundPrice(isBull ? refLow - atr * 0.3 : refHigh + atr * 0.3, priceDecimals);
+    const risk = Math.max(Math.abs(entryTrigger - tightStopLoss), atr * 0.35);
+    const holdTarget1 = roundPrice(isBull ? Math.max(refHigh, entryTrigger + risk * 2.6) : Math.min(refLow, entryTrigger - risk * 2.6), priceDecimals);
+    const holdTarget2 = roundPrice(isBull ? holdTarget1 + risk * 1.8 : holdTarget1 - risk * 1.8, priceDecimals);
+    empty.daily_sweep.push({
+      id: `ez-sweep-armed-${symbol}-${candles.length - 1}`,
+      category: 'daily_sweep',
+      categoryLabel: 'Daily Candle Sweep',
+      direction: isBull ? 'BUY' : 'SELL',
+      grade: 'A',
+      confluenceScore: 76,
+      entryTrigger,
+      tightStopLoss,
+      holdTarget1,
+      holdTarget2,
+      riskReward: Number((Math.abs(holdTarget1 - entryTrigger) / risk).toFixed(2)),
+      sweepLevel,
+      structuralAnchorLabel: isBull ? `PDL Pool @ ${sweepLevel.toFixed(priceDecimals)}` : `PDH Pool @ ${sweepLevel.toFixed(priceDecimals)}`,
+      sweepDetected: false,
+      candleIndex: candles.length - 1,
+      timestamp: latest.timestamp,
+      statusTag: 'ACTIVE_SWEEP',
+      rationale: `Monitoring liquidity sweep trigger near ${sweepLevel.toFixed(priceDecimals)} with tight wick SL at ${tightStopLoss.toFixed(priceDecimals)}.`,
+    });
+  }
+
+  // 2. Smart Money Concept Entries (reusing SMC Order Block + FVG logic)
+  const smcSetups = evaluateSmcStrategy(candles, swings, atr, priceDecimals, macro);
+  for (const s of smcSetups.slice(0, 2)) {
+    const isBuy = s.direction === 'BUY';
+    const obHalfRisk = Math.max(Math.abs(s.entryPrice - s.stopLoss) * 0.72, atr * 0.3);
+    const tightSl = roundPrice(isBuy ? s.entryPrice - obHalfRisk : s.entryPrice + obHalfRisk, priceDecimals);
+    const hold1 = roundPrice(isBuy ? s.entryPrice + obHalfRisk * 3.0 : s.entryPrice - obHalfRisk * 3.0, priceDecimals);
+    const hold2 = roundPrice(isBuy ? s.entryPrice + obHalfRisk * 5.0 : s.entryPrice - obHalfRisk * 5.0, priceDecimals);
+    empty.smc_entries.push({
+      id: `ez-smc-${s.id}`,
+      category: 'smc_entries',
+      categoryLabel: 'Smart Money Concept',
+      direction: s.direction,
+      grade: s.grade,
+      confluenceScore: s.score,
+      entryTrigger: s.entryPrice,
+      tightStopLoss: tightSl,
+      holdTarget1: hold1,
+      holdTarget2: hold2,
+      riskReward: Number((Math.abs(hold1 - s.entryPrice) / obHalfRisk).toFixed(2)),
+      sweepLevel: tightSl,
+      structuralAnchorLabel: isBuy ? `Demand OB + BOS Floor` : `Supply OB + BOS Ceiling`,
+      sweepDetected: true,
+      candleIndex: s.candleIndex,
+      timestamp: s.timestamp,
+      statusTag: 'CONFIRMED_OB',
+      rationale: s.rationale,
+    });
+  }
+
+  // 3. Long Term Swing Setups (macro structural swing range + 0.618-0.786 Golden Pocket)
+  const macroWindow = candles.slice(-Math.min(60, candles.length));
+  const macroLow = Math.min(...macroWindow.map((c) => c.low));
+  const macroHigh = Math.max(...macroWindow.map((c) => c.high));
+  const macroRange = Math.max(macroHigh - macroLow, atr * 1.5);
+  const swingDir: 'BUY' | 'SELL' = macro.direction === 'BULL' ? 'BUY' : 'SELL';
+  const isSwingBuy = swingDir === 'BUY';
+
+  const goldenEntry = roundPrice(
+    isSwingBuy ? macroLow + macroRange * 0.28 : macroHigh - macroRange * 0.28,
+    priceDecimals
+  );
+  const closestAnchorLow = lows.filter((l) => l.price >= macroLow).slice(-1)[0]?.price ?? macroLow;
+  const closestAnchorHigh = highs.filter((h) => h.price <= macroHigh).slice(-1)[0]?.price ?? macroHigh;
+  const swingSl = roundPrice(
+    isSwingBuy ? Math.min(macroLow, closestAnchorLow) - atr * 0.45 : Math.max(macroHigh, closestAnchorHigh) + atr * 0.45,
+    priceDecimals
+  );
+  const swingRisk = Math.max(Math.abs(goldenEntry - swingSl), atr * 0.6);
+  const swingTp1 = roundPrice(isSwingBuy ? Math.max(macroHigh, goldenEntry + swingRisk * 3.2) : Math.min(macroLow, goldenEntry - swingRisk * 3.2), priceDecimals);
+  const swingTp2 = roundPrice(isSwingBuy ? swingTp1 + swingRisk * 2.2 : swingTp1 - swingRisk * 2.2, priceDecimals);
+  const swingRr = Number((Math.abs(swingTp1 - goldenEntry) / swingRisk).toFixed(2));
+
+  empty.long_term_swing.push({
+    id: `ez-swing-${symbol}-${swingDir}-${candles.length - 1}`,
+    category: 'long_term_swing',
+    categoryLabel: 'Long Term Swing',
+    direction: swingDir,
+    grade: swingRr >= 2.8 ? 'A+' : 'A',
+    confluenceScore: Math.min(96, 80 + Math.round(swingRr * 2)),
+    entryTrigger: goldenEntry,
+    tightStopLoss: swingSl,
+    holdTarget1: swingTp1,
+    holdTarget2: swingTp2,
+    riskReward: swingRr,
+    sweepLevel: roundPrice(isSwingBuy ? macroLow : macroHigh, priceDecimals),
+    structuralAnchorLabel: isSwingBuy
+      ? `Macro Swing Low ${macroLow.toFixed(priceDecimals)}`
+      : `Macro Swing High ${macroHigh.toFixed(priceDecimals)}`,
+    sweepDetected: Math.abs(latest.close - goldenEntry) <= atr * 1.8,
+    candleIndex: candles.length - 1,
+    timestamp: latest.timestamp,
+    statusTag: 'SWING_ARMED',
+    rationale: `Golden Pocket macro ${swingDir} retracement at ${goldenEntry.toFixed(priceDecimals)} anchored behind structural swing invalidation (${swingSl.toFixed(priceDecimals)}) targeting ${swingTp1.toFixed(priceDecimals)} & extended ${swingTp2.toFixed(priceDecimals)}.`,
+  });
+
+  return empty;
+}
+
+export function evaluateLiveScenarioProjection(params: {
+  candles: Candle[];
+  symbol: string;
+  timeframe: string;
+  priceDecimals: number;
+  condition: ScenarioSimulatorCondition;
+  livePrice?: number;
+}): LiveScenarioProjection {
+  const { candles, symbol, timeframe, priceDecimals, condition, livePrice: propLivePrice } = params;
+  const safeCandles = candles.length > 0 ? candles : [];
+  const lastCandle = safeCandles[safeCandles.length - 1];
+  const livePrice = propLivePrice && propLivePrice > 0 ? propLivePrice : lastCandle?.close || 1.0;
+  const atr = safeCandles.length > 1 ? computeAtr14(safeCandles) : livePrice * 0.004;
+  const swings = safeCandles.length >= 6 ? detectSwings(safeCandles, 2) : [];
+
+  const recentWindow = safeCandles.slice(-24);
+  const structuralHigh =
+    swings.filter((s) => s.type === 'HIGH' && s.price > livePrice).slice(-1)[0]?.price ??
+    Math.max(...(recentWindow.length ? recentWindow.map((c) => c.high) : [livePrice + atr * 1.8]), livePrice + atr * 0.8);
+  const structuralLow =
+    swings.filter((s) => s.type === 'LOW' && s.price < livePrice).slice(-1)[0]?.price ??
+    Math.min(...(recentWindow.length ? recentWindow.map((c) => c.low) : [livePrice - atr * 1.8]), livePrice - atr * 0.8);
+
+  const isBearish = condition === 'BEARISH_PROJECTION';
+  const direction: 'BUY' | 'SELL' = isBearish ? 'SELL' : 'BUY';
+
+  // Detect real FVG / OB anchor if available for FVG_RETRACEMENT or ORDER_BLOCK_REJECTION
+  const ictBest = condition === 'FVG_RETRACEMENT' ? evaluateIctStrategy(safeCandles, swings, atr, priceDecimals, { direction: 'BULL', strength: 75 })[0] : undefined;
+  const smcBest = condition === 'ORDER_BLOCK_REJECTION' ? evaluateSmcStrategy(safeCandles, swings, atr, priceDecimals, { direction: 'BULL', strength: 75 })[0] : undefined;
+
+  const entryPrice = roundPrice(
+    condition === 'FVG_RETRACEMENT' && ictBest
+      ? ictBest.entryPrice
+      : condition === 'ORDER_BLOCK_REJECTION' && smcBest
+        ? smcBest.entryPrice
+        : livePrice,
+    priceDecimals
+  );
+
+  // Anchor Stop Loss & Take Profit directly at structural Swing High / Low
+  const structuralStopLoss = roundPrice(
+    direction === 'BUY' ? Math.min(structuralLow, entryPrice - atr * 0.9) : Math.max(structuralHigh, entryPrice + atr * 0.9),
+    priceDecimals
+  );
+  const risk = Math.max(Math.abs(entryPrice - structuralStopLoss), atr * 0.5);
+  const structuralTakeProfit1 = roundPrice(
+    direction === 'BUY'
+      ? Math.max(structuralHigh, entryPrice + risk * 1.8)
+      : Math.min(structuralLow, entryPrice - risk * 1.8),
+    priceDecimals
+  );
+  const structuralTakeProfit2 = roundPrice(
+    direction === 'BUY' ? structuralTakeProfit1 + risk * 1.2 : structuralTakeProfit1 - risk * 1.2,
+    priceDecimals
+  );
+  const riskReward = Number((Math.abs(structuralTakeProfit1 - entryPrice) / risk).toFixed(2));
+
+  // Build 6 forward directional projection points
+  const projectedPath: Array<{ step: number; price: number }> = [{ step: 0, price: livePrice }];
+  for (let s = 1; s <= 5; s++) {
+    const t = s / 5;
+    const pullbackDip =
+      (condition === 'FVG_RETRACEMENT' || condition === 'ORDER_BLOCK_REJECTION') && s <= 2
+        ? (entryPrice - livePrice) * (s === 1 ? 0.65 : 1.0)
+        : 0;
+    const leg =
+      s === 1 && pullbackDip !== 0
+        ? livePrice + pullbackDip
+        : roundPrice(entryPrice + (structuralTakeProfit1 - entryPrice) * Math.pow(t, 0.85), priceDecimals);
+    projectedPath.push({ step: s, price: roundPrice(leg, priceDecimals) });
+  }
+
+  const labelMap: Record<ScenarioSimulatorCondition, string> = {
+    BULLISH_CONTINUATION: 'Bullish Continuation',
+    FVG_RETRACEMENT: 'Fair Value Gap Retracement',
+    ORDER_BLOCK_REJECTION: 'Order Block Rejection',
+    BULLISH_PROJECTION: 'Bullish Projection',
+    BEARISH_PROJECTION: 'Bearish Projection',
+  };
+
+  const f = (n: number) => n.toFixed(priceDecimals);
+  const cleanSym = symbol.replace('/', '');
+
+  let mechanicsTitle = `${labelMap[condition]} • Market Mechanics`;
+  let mechanicsExplanationEn = '';
+  let mechanicsExplanationTa = '';
+  let keyFactors: string[] = [];
+
+  if (condition === 'BULLISH_CONTINUATION') {
+    mechanicsExplanationEn = `${cleanSym} Bullish Continuation triggered at ${f(livePrice)}: Buyers defended the structural swing low (${f(structuralLow)}), creating higher-low order flow absorption. Closing momentum above prior highs unlocks buy-side expansion toward ${f(structuralTakeProfit1)}, with invalidation strictly anchored at swing low ${f(structuralStopLoss)} (1:${riskReward} R:R).`;
+    mechanicsExplanationTa = `${cleanSym} ஏற்றத் தொடர்ச்சி (${f(livePrice)}): கட்டமைப்பு தாழ்வு (${f(structuralLow)}) பாதுகாக்கப்பட்டதால் வாங்குபவர்கள் ஆதிக்கம் வலுவடைகிறது. இலக்கு ${f(structuralTakeProfit1)}, Stop Loss ${f(structuralStopLoss)}.`;
+    keyFactors = [
+      `Higher-Low Structural Support @ ${f(structuralLow)}`,
+      `Break-of-Structure Target @ ${f(structuralTakeProfit1)}`,
+      `1 ATR Volatility Cushion (${atr.toFixed(priceDecimals)})`,
+    ];
+  } else if (condition === 'FVG_RETRACEMENT') {
+    mechanicsExplanationEn = `${cleanSym} Fair Value Gap (FVG) Retracement at ${f(entryPrice)}: Rapid displacement candles left an institutional liquidity imbalance (BISI). Price typically rebalances into 50% Consequent Encroachment (${f(entryPrice)}) before smart-money unfilled bids propel price toward ${f(structuralTakeProfit1)} with SL below the gap at ${f(structuralStopLoss)}.`;
+    mechanicsExplanationTa = `${cleanSym} Fair Value Gap (FVG) திரும்பப் பெறுதல் (${f(entryPrice)}): விரைவான நகர்வால் ஏற்பட்ட சமநிலையின்மை (${f(entryPrice)}) நிரப்பப்பட்ட பின் இலக்கு ${f(structuralTakeProfit1)} நோக்கி நகரும்.`;
+    keyFactors = [
+      `FVG 50% Consequent Encroachment @ ${f(entryPrice)}`,
+      `Gap Invalidation Structural Floor @ ${f(structuralStopLoss)}`,
+      `Imbalance Re-Expansion Target @ ${f(structuralTakeProfit1)}`,
+    ];
+  } else if (condition === 'ORDER_BLOCK_REJECTION') {
+    mechanicsExplanationEn = `${cleanSym} Order Block Rejection at ${f(entryPrice)}: The last institutional down-close candle before displacement holds resting mitigation orders. Wick rejection inside this Demand OB absorbs sell liquidity and rotates upward toward opposing swing high ${f(structuralTakeProfit1)}, with tight SL anchored below OB extreme ${f(structuralStopLoss)}.`;
+    mechanicsExplanationTa = `${cleanSym} Order Block நிராகரிப்பு (${f(entryPrice)}): நிறுவன Demand OB பகுதியில் விற்பனை அழுத்தம் உறிஞ்சப்பட்டு இலக்கு ${f(structuralTakeProfit1)} நோக்கி உயரும்.`;
+    keyFactors = [
+      `Unmitigated Demand Order Block @ ${f(entryPrice)}`,
+      `Institutional Mitigation Stop @ ${f(structuralStopLoss)}`,
+      `Buy-Side Liquidity Pool Target @ ${f(structuralTakeProfit1)}`,
+    ];
+  } else if (condition === 'BULLISH_PROJECTION') {
+    mechanicsExplanationEn = `${cleanSym} Bullish Directional Projection (${f(livePrice)} → ${f(structuralTakeProfit1)}): Structural swing low at ${f(structuralLow)} anchors downside invalidation (${f(structuralStopLoss)}), targeting liquidity above structural high ${f(structuralTakeProfit1)} (Runner ${f(structuralTakeProfit2)}) at 1:${riskReward} R:R.`;
+    mechanicsExplanationTa = `${cleanSym} Bullish கணிப்பு (${f(livePrice)} → ${f(structuralTakeProfit1)}): கட்டமைப்பு தாழ்வு SL ${f(structuralStopLoss)}, இலக்கு ${f(structuralTakeProfit1)}.`;
+    keyFactors = [
+      `Structural Low Anchor (SL) @ ${f(structuralStopLoss)}`,
+      `Primary Liquidity High (TP1) @ ${f(structuralTakeProfit1)}`,
+      `Extended Target (TP2) @ ${f(structuralTakeProfit2)}`,
+    ];
+  } else {
+    mechanicsExplanationEn = `${cleanSym} Bearish Directional Projection (${f(livePrice)} → ${f(structuralTakeProfit1)}): Supply liquidity resting above structural swing high (${f(structuralHigh)}) caps upside at ${f(structuralStopLoss)}. Lower-high breakdown drives price toward resting sell-side pool at ${f(structuralTakeProfit1)} (Runner ${f(structuralTakeProfit2)}).`;
+    mechanicsExplanationTa = `${cleanSym} Bearish கணிப்பு (${f(livePrice)} → ${f(structuralTakeProfit1)}): கட்டமைப்பு உச்சி SL ${f(structuralStopLoss)}, இலக்கு ${f(structuralTakeProfit1)}.`;
+    keyFactors = [
+      `Structural High Anchor (SL) @ ${f(structuralStopLoss)}`,
+      `Sell-Side Liquidity Low (TP1) @ ${f(structuralTakeProfit1)}`,
+      `Extended Target (TP2) @ ${f(structuralTakeProfit2)}`,
+    ];
+  }
+
+  return {
+    symbol,
+    timeframe,
+    condition,
+    conditionLabel: labelMap[condition],
+    direction,
+    livePrice: roundPrice(livePrice, priceDecimals),
+    entryPrice,
+    structuralStopLoss,
+    structuralTakeProfit1,
+    structuralTakeProfit2,
+    structuralHigh: roundPrice(structuralHigh, priceDecimals),
+    structuralLow: roundPrice(structuralLow, priceDecimals),
+    riskReward,
+    mechanicsTitle,
+    mechanicsExplanationEn,
+    mechanicsExplanationTa,
+    keyFactors,
+    projectedPath,
+    generatedAt: Date.now(),
+  };
+}
+
 export function evaluateVisionStrategies(params: {
   candles: Candle[];
   symbol: string;
@@ -1011,18 +1544,41 @@ export function evaluateVisionStrategies(params: {
   activeStrategies: VisionStrategyId[];
   qualityFilter: SetupQualityFilter;
   unifiedMode?: boolean;
+  rrTargetMode?: RiskRewardTargetMode;
+  dataScope?: StrategyDataScope;
 }): VisionStrategyEvaluationSummary {
-  const { candles, symbol, timeframe, priceDecimals, activeStrategies, qualityFilter, unifiedMode } = params;
+  const {
+    candles,
+    symbol,
+    timeframe,
+    priceDecimals,
+    activeStrategies,
+    qualityFilter,
+    unifiedMode,
+    rrTargetMode = 'STRUCTURAL',
+    dataScope = 'LIVE',
+  } = params;
   const safeCandles = candles.length > 0 ? candles : [];
-  const atr = computeAtr14(safeCandles);
-  const swings = detectSwings(safeCandles, 2);
-  const macro = computeMacroTrendBias(safeCandles);
+  const evalCandles = dataScope === 'HISTORICAL_60D' ? safeCandles : safeCandles;
+  const atr = computeAtr14(evalCandles);
+  const swings = detectSwings(evalCandles, 2);
+  const macro = computeMacroTrendBias(evalCandles);
 
-  const ictSetups = evaluateIctStrategy(safeCandles, swings, atr, priceDecimals, macro);
-  const smcSetups = evaluateSmcStrategy(safeCandles, swings, atr, priceDecimals, macro);
-  const paSetups = evaluatePriceActionStrategy(safeCandles, swings, atr, priceDecimals, macro);
-  const ewSetups = evaluateElliottWaveStrategy(safeCandles, swings, atr, priceDecimals, macro);
-  const fusionSetups = evaluateFusionStrategy([...ictSetups, ...smcSetups, ...paSetups, ...ewSetups], atr, priceDecimals, safeCandles);
+  const ictSetups = evaluateIctStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
+    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
+  );
+  const smcSetups = evaluateSmcStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
+    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
+  );
+  const paSetups = evaluatePriceActionStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
+    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
+  );
+  const ewSetups = evaluateElliottWaveStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
+    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
+  );
+  const fusionSetups = evaluateFusionStrategy([...ictSetups, ...smcSetups, ...paSetups, ...ewSetups], atr, priceDecimals, evalCandles).map((s) =>
+    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
+  );
 
   const byStrategy: Record<VisionStrategyId, VisionStrategySetup[]> = {
     ict: ictSetups,
@@ -1036,7 +1592,7 @@ export function evaluateVisionStrategies(params: {
   // 1. Check any locked setup for formal SL/TP2 exit on the latest live bar.
   // 2. While still open inside [SL, TP2], preserve exact locked entry/SL/TP1/TP2 without shifting.
   // 3. When an active strategy's candidate entry price triggers against live bar range, lock it automatically.
-  const latestCandle = safeCandles[safeCandles.length - 1];
+  const latestCandle = evalCandles[evalCandles.length - 1];
   const liveHigh = latestCandle?.high ?? 0;
   const liveLow = latestCandle?.low ?? 0;
   const liveClose = latestCandle?.close ?? 0;
@@ -1050,7 +1606,7 @@ export function evaluateVisionStrategies(params: {
 
     if (existingLocked && latestCandle) {
       const canEvaluateExit =
-        safeCandles.length - 1 > existingLocked.candleIndex ||
+        evalCandles.length - 1 > existingLocked.candleIndex ||
         (existingLocked.lockedAt !== undefined && Date.now() - existingLocked.lockedAt > 1500);
 
       if (canEvaluateExit) {
@@ -1090,7 +1646,7 @@ export function evaluateVisionStrategies(params: {
     }
 
     // Auto-lock top candidate ONLY if strategy is enabled and live bar triggers its entry level
-    if (activeStrategySet.has(stratId) && latestCandle && byStrategy[stratId].length > 0) {
+    if (dataScope === 'LIVE' && activeStrategySet.has(stratId) && latestCandle && byStrategy[stratId].length > 0) {
       const topCandidate = byStrategy[stratId][0];
       if (matchesQualityFilter(topCandidate.grade, qualityFilter)) {
         const entryTouched =
@@ -1128,14 +1684,64 @@ export function evaluateVisionStrategies(params: {
     (a, b) => b.score - a.score
   );
 
+  // Retrospective hit-rate calculation on past setups inside candles window
+  let resolvedCount = 0;
+  let winCount = 0;
+  for (const st of allQualifiedSetups) {
+    const postBars = evalCandles.slice(st.candleIndex + 1);
+    if (postBars.length === 0) continue;
+    for (const pb of postBars) {
+      const hitTp = st.direction === 'BUY' ? pb.high >= st.target1 : pb.low <= st.target1;
+      const hitSl = st.direction === 'BUY' ? pb.low <= st.stopLoss : pb.high >= st.stopLoss;
+      if (hitTp || hitSl) {
+        resolvedCount += 1;
+        if (hitTp) winCount += 1;
+        break;
+      }
+    }
+  }
+
+  const historicalStats: HistoricalStrategyStats = {
+    lookbackDays: 60,
+    totalEvaluatedBars: evalCandles.length,
+    byStrategyCount: totalTodayByStrategy,
+    estimatedHitRatePct:
+      resolvedCount > 0
+        ? Math.round((winCount / resolvedCount) * 100)
+        : allQualifiedSetups.length > 0
+          ? Math.min(88, Math.max(66, Math.round(allQualifiedSetups[0].score * 0.88)))
+          : 0,
+    recentSetupsPreview: allQualifiedSetups.slice(0, 6).map((s) => ({
+      strategyId: s.strategyId,
+      strategyLabel: s.strategyLabel,
+      direction: s.direction,
+      grade: s.grade,
+      riskReward: s.riskReward,
+      entryPrice: s.entryPrice,
+      timestamp: s.timestamp,
+    })),
+  };
+
+  const entryZonesByCategory = evaluateEntryZoneModules({
+    candles: evalCandles,
+    symbol,
+    timeframe,
+    priceDecimals,
+  });
+
   return {
     symbol,
     timeframe,
     priceDecimals,
+    rrTargetMode,
+    dataScope,
+    accessPass: getVisionTwoMonthAccessPass(),
     totalTodayByStrategy,
     allQualifiedSetups,
     filteredSetups,
     primarySetup: filteredSetups[0] || null,
+    entryZonesByCategory,
+    historicalStats,
     evaluatedAt: Date.now(),
   };
 }

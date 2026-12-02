@@ -16,6 +16,10 @@ import {
 import { CurrencyPair, Candle } from '@/lib/types';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
+import {
+  evaluateLiveScenarioProjection,
+  ScenarioSimulatorCondition,
+} from '@/lib/research/VisionStrategiesEngine';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { visionSystemLogger } from '@/lib/visionSystemLogger';
@@ -27,6 +31,8 @@ export interface ScenariosAndZonesSidebarProps {
   currentPrice?: number;
   candles?: Candle[];
   report?: ResearchReportSnapshot | null;
+  selectedScenarioCondition?: ScenarioSimulatorCondition | null;
+  onSelectScenarioCondition?: (condition: ScenarioSimulatorCondition | null) => void;
   onSyncToTerminal?: (params: {
     symbol: CurrencyPair;
     direction: 'BUY' | 'SELL';
@@ -43,6 +49,8 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
   currentPrice,
   candles = [],
   report = null,
+  selectedScenarioCondition = null,
+  onSelectScenarioCondition,
   onSyncToTerminal,
 }) => {
   const isLight = theme === 'light';
@@ -118,21 +126,69 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
                 <span className="text-[11px] text-slate-500">Scenario</span>
                 <div className="relative">
                   <select
-                    value={selectedScenario}
-                    onChange={(e) => setSelectedScenario(e.target.value)}
+                    value={selectedScenarioCondition || selectedScenario}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedScenario(val);
+                      if (
+                        val === 'BULLISH_CONTINUATION' ||
+                        val === 'FVG_RETRACEMENT' ||
+                        val === 'ORDER_BLOCK_REJECTION' ||
+                        val === 'BULLISH_PROJECTION' ||
+                        val === 'BEARISH_PROJECTION'
+                      ) {
+                        onSelectScenarioCondition?.(val);
+                      } else if (val.includes('Bullish')) {
+                        onSelectScenarioCondition?.('BULLISH_PROJECTION');
+                      } else if (val.includes('Bearish')) {
+                        onSelectScenarioCondition?.('BEARISH_PROJECTION');
+                      } else {
+                        onSelectScenarioCondition?.(null);
+                      }
+                    }}
                     className="appearance-none pl-2.5 pr-6 py-0.5 rounded border border-slate-300 dark:border-terminal-border bg-white dark:bg-terminal-900 text-slate-800 dark:text-white font-semibold text-[11px] focus:outline-none cursor-pointer"
                   >
-                    <option>Follow market bias</option>
-                    <option>Bullish breakout scenario</option>
-                    <option>Bearish continuation breakdown</option>
+                    <option value="Follow market bias">Follow market bias</option>
+                    <option value="BULLISH_CONTINUATION">Bullish Continuation</option>
+                    <option value="FVG_RETRACEMENT">Fair Value Gap Retracement</option>
+                    <option value="ORDER_BLOCK_REJECTION">Order Block Rejection</option>
+                    <option value="BULLISH_PROJECTION">Bullish Projection</option>
+                    <option value="BEARISH_PROJECTION">Bearish Projection</option>
                   </select>
                   <ChevronDown className="w-3.5 h-3.5 pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 </div>
               </div>
 
               <p className="text-[10px] text-rose-600 dark:text-rose-400 font-medium">
-                {selectedScenario.includes('Bullish') ? 'Bullish scenario - scenario invalidation below' : 'Bearish scenario - scenario invalidation above'}
+                {(selectedScenarioCondition || selectedScenario).includes('BEAR') ||
+                (selectedScenarioCondition || selectedScenario).includes('Bearish')
+                  ? 'Bearish scenario - structural invalidation anchored at swing high'
+                  : 'Bullish scenario - structural invalidation anchored at swing low'}
               </p>
+
+              {(() => {
+                const activeSim = evaluateLiveScenarioProjection({
+                  candles,
+                  symbol: pair,
+                  timeframe,
+                  priceDecimals,
+                  condition: selectedScenarioCondition || 'BULLISH_CONTINUATION',
+                  livePrice: activePrice,
+                });
+                return (
+                  <div className="p-2 rounded-lg border border-cyan-500/30 bg-cyan-500/5 text-[10px] space-y-1">
+                    <div className="flex items-center justify-between font-mono font-bold">
+                      <span className="text-cyan-600 dark:text-cyan-400">
+                        {activeSim.mechanicsTitle}
+                      </span>
+                      <span className="text-emerald-500">1:{activeSim.riskReward} R:R</span>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300 leading-snug">
+                      {activeSim.mechanicsExplanationEn}
+                    </p>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Systematized Institutional Criteria Checklist */}
