@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { alternativeDataEngine } from '@/lib/institutional/AlternativeDataEngine';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import type { TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -9,6 +10,8 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const symbol = searchParams.get('symbol') || 'XAU/USD';
   const timeframe = (searchParams.get('timeframe') as TimeFrame) || '1h';
+
+  await hydrateServerSymbolFeed(symbol, timeframe, 60);
 
   return NextResponse.json({
     success: true,

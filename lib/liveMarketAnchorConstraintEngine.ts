@@ -280,8 +280,11 @@ export class LiveMarketAnchorConstraintEngine {
     proposedTakeProfit1?: number;
     proposedTakeProfit2?: number;
     customSpotPrice?: number;
+    customBid?: number;
+    customAsk?: number;
+    strictExecutableLock?: boolean;
   }): ConstrainedTradePlan {
-    const { symbol, direction } = params;
+    const { symbol, direction, strictExecutableLock } = params;
     const spec = this.getTightVarianceSpec(symbol);
     const liveSpot = params.customSpotPrice && params.customSpotPrice > 0
       ? params.customSpotPrice
@@ -291,25 +294,49 @@ export class LiveMarketAnchorConstraintEngine {
     const isBuy = !isSell;
     let isClamped = false;
 
-    // 1. Constrain Entry to Immediate Market Proximity (within maxEntryVariancePoints)
+    // Resolve live executable Bid/Ask rate for immediate execution price parity
+    let liveBid = params.customBid && params.customBid > 0 ? params.customBid : 0;
+    let liveAsk = params.customAsk && params.customAsk > 0 ? params.customAsk : 0;
+    if ((liveBid <= 0 || liveAsk <= 0) && symbol) {
+      try {
+        const ba = LiveMarketFeedManager.getCanonicalBidAsk(symbol as CurrencyPair);
+        if (ba && ba.bid > 0 && ba.ask >= ba.bid) {
+          liveBid = liveBid > 0 ? liveBid : ba.bid;
+          liveAsk = liveAsk > 0 ? liveAsk : ba.ask;
+        }
+      } catch {}
+    }
+
+    const executableRate =
+      isBuy && liveAsk > 0 && Math.abs(liveAsk - liveSpot) <= spec.maxPermissibleDeviationFromSpot
+        ? liveAsk
+        : isSell && liveBid > 0 && Math.abs(liveBid - liveSpot) <= spec.maxPermissibleDeviationFromSpot
+          ? liveBid
+          : liveSpot;
+
+    // Strictly-defined negligible tolerance when locking directly to executable market rates (<= 0.02% / 0.5 pip)
+    const maxEntryTolPoints = strictExecutableLock
+      ? Math.min(spec.maxEntryVariancePoints, Math.max(spec.pipMultiplier * 0.5, executableRate * 0.0002))
+      : spec.maxEntryVariancePoints;
+
+    // 1. Constrain Entry directly to live executable rate without synthetic point offsets
     let candidateEntry = params.proposedEntry && params.proposedEntry > 0
       ? params.proposedEntry
-      : liveSpot;
+      : executableRate;
 
-    const entryDeviation = Math.abs(candidateEntry - liveSpot);
-    if (entryDeviation > spec.maxEntryVariancePoints) {
+    const entryDeviation = Math.abs(candidateEntry - executableRate);
+    if (entryDeviation > maxEntryTolPoints) {
       isClamped = true;
-      candidateEntry = isBuy
-        ? liveSpot + (spec.maxEntryVariancePoints * 0.4)
-        : liveSpot - (spec.maxEntryVariancePoints * 0.4);
+      candidateEntry = executableRate;
     }
 
     const entryPrice = Number(candidateEntry.toFixed(spec.decimals));
     const entryVariancePips = Number((Math.abs(entryPrice - liveSpot) / spec.pipMultiplier).toFixed(2));
 
-    // Entry Zone boundaries strictly within maxEntryVariance
-    const entryZoneMin = Number((entryPrice - spec.maxEntryVariancePoints * 0.5).toFixed(spec.decimals));
-    const entryZoneMax = Number((entryPrice + spec.maxEntryVariancePoints * 0.5).toFixed(spec.decimals));
+    // Entry Zone boundaries strictly anchored around executable rate
+    const zoneRadius = strictExecutableLock ? maxEntryTolPoints * 0.5 : spec.maxEntryVariancePoints * 0.5;
+    const entryZoneMin = Number((entryPrice - zoneRadius).toFixed(spec.decimals));
+    const entryZoneMax = Number((entryPrice + zoneRadius).toFixed(spec.decimals));
 
     // 2. Constrain Stop Loss to tight realistic variance (minStopLossPips to maxStopLossPips)
     let candidateSLDistPips = params.proposedStopLoss && params.proposedStopLoss > 0

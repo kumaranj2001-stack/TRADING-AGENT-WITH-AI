@@ -165,12 +165,16 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
   useEffect(() => {
     const fetchData = async () => {
       try {
+        const liveDir =
+          consensus && (consensus.consensusDirection === 'BUY' || consensus.consensusDirection === 'SELL')
+            ? consensus.consensusDirection
+            : undefined;
         const queryParams = new URLSearchParams({
           minGrade: gradeFilter === 'ALL' ? 'B' : gradeFilter === 'GRADE_A_PLUS_ONLY' ? 'A+' : 'A',
           pair: initialPair,
           livePrice: currentLivePrice.toString(),
-          consensusDir: (consensus && consensus.consensusDirection !== 'HOLD') ? consensus.consensusDirection : 'SELL',
-          consensusConf: (consensus && consensus.overallConfidence ? consensus.overallConfidence : 86.6).toString(),
+          ...(liveDir ? { consensusDir: liveDir } : {}),
+          ...(consensus?.overallConfidence ? { consensusConf: String(consensus.overallConfidence) } : {}),
         });
 
         const res = await fetch(`/api/scalping?${queryParams.toString()}`);
@@ -188,11 +192,15 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
         }
       } catch (err) {
         // Fallback to singleton engine with live price parameter
+        const liveDir =
+          consensus && (consensus.consensusDirection === 'BUY' || consensus.consensusDirection === 'SELL')
+            ? consensus.consensusDirection
+            : undefined;
         const opps = scalpingEngine.pollScannerOpportunities({
           activePair: initialPair,
           currentLivePrice,
-          consensusDirection: (consensus && consensus.consensusDirection !== 'HOLD') ? consensus.consensusDirection : 'SELL',
-          consensusConfidence: consensus?.overallConfidence || 86.6,
+          consensusDirection: liveDir,
+          consensusConfidence: consensus?.overallConfidence,
         });
         setOpportunities(opps);
         setInFlightScalps(scalpingEngine.getInFlightScalps());

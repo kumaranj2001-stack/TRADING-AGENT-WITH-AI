@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { scalpingEngine } from '@/lib/scalpingEngine';
 import { ssotPriceSyncEngine } from '@/lib/ssotPriceSyncEngine';
+import { hydrateServerAllQuotes, hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -16,11 +17,18 @@ export async function GET(req: NextRequest) {
     const consensusDirParam = (searchParams.get('consensusDir') as 'BUY' | 'SELL') || undefined;
     const consensusConfParam = searchParams.get('consensusConf') ? parseFloat(searchParams.get('consensusConf')!) : undefined;
 
+    await hydrateServerAllQuotes();
+    const hydrated = await hydrateServerSymbolFeed(pairParam || 'XAU/USD', '1m', 40);
+    const effectiveLivePrice =
+      livePriceParam && Number.isFinite(livePriceParam) && livePriceParam > 0
+        ? livePriceParam
+        : hydrated.livePrice || ssotPriceSyncEngine.getCanonicalPrice(pairParam || 'XAU/USD');
+
     const opportunities = scalpingEngine.pollScannerOpportunities({
       minGrade,
       maxDistancePips,
       activePair: pairParam,
-      currentLivePrice: livePriceParam,
+      currentLivePrice: effectiveLivePrice,
       consensusDirection: consensusDirParam,
       consensusConfidence: consensusConfParam,
     });

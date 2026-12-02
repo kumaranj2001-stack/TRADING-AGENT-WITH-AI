@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { optionsDerivativesEngine } from '@/lib/institutional/OptionsDerivativesEngine';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import type { TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -12,6 +13,8 @@ export async function GET(req: NextRequest) {
   const ivShiftPct = Number(searchParams.get('ivShiftPct') || 0);
   const potTargetPrice = Number(searchParams.get('potTargetPrice') || 0);
   const potDte = Number(searchParams.get('potDte') || 21);
+
+  await hydrateServerSymbolFeed(symbol, timeframe, 60);
 
   return NextResponse.json({
     success: true,

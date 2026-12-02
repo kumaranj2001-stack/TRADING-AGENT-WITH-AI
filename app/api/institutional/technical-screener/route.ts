@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { technicalScreenerEngine } from '@/lib/institutional/TechnicalScreenerEngine';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import type { TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -10,6 +11,8 @@ export async function GET(req: NextRequest) {
   const symbol = searchParams.get('symbol') || 'XAU/USD';
   const timeframe = (searchParams.get('timeframe') as TimeFrame) || '1h';
   const replayBarIndex = Number(searchParams.get('replayBarIndex') || 45);
+
+  await hydrateServerSymbolFeed(symbol, timeframe, 60);
 
   return NextResponse.json({
     success: true,

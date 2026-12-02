@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { journalRiskAuditEngine } from '@/lib/institutional/JournalRiskAuditEngine';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import type { TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -11,6 +12,8 @@ export async function GET(req: NextRequest) {
   const timeframe = (searchParams.get('timeframe') as TimeFrame) || '1h';
   const rawLimit = searchParams.get('drawdownHardLimitPct');
   const drawdownHardLimitPct = rawLimit ? Number(rawLimit) : undefined;
+
+  await hydrateServerSymbolFeed(symbol, timeframe, 60);
 
   return NextResponse.json({
     success: true,

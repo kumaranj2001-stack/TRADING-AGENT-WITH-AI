@@ -15,6 +15,7 @@ import { CurrencyPair, TimeFrame, Candle, SwarmConsensusResult } from './types';
 import { SwarmCoordinator } from './agents/SwarmCoordinator';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { MarketSessionManager } from './marketSessionManager';
+import { unifiedEventBus, SynchronizedAgentStatus } from './unifiedEventBus';
 
 export interface DeskHeartbeat {
   name: string;
@@ -34,6 +35,9 @@ export interface AutonomousSwarmTelemetry {
   pair: CurrencyPair;
   timeframe: TimeFrame;
   averageLatencyMs: number;
+  subMsDispatchMs?: number;
+  eventDrivenMode?: boolean;
+  synchronizedModules?: SynchronizedAgentStatus[];
   desks: DeskHeartbeat[];
 }
 
@@ -45,6 +49,11 @@ export type AutonomousSwarmListener = (
 class AutonomousSwarmEngineImpl {
   private coordinator: SwarmCoordinator;
   private loopIntervalId: NodeJS.Timeout | null = null;
+  private unsubMarketFeed: (() => void) | null = null;
+  private unsubOrderFlow: (() => void) | null = null;
+  private unsubVolatility: (() => void) | null = null;
+  private pendingEventRerun: boolean = false;
+  private lastEventCycleAt: number = 0;
   private isRunning: boolean = false;
   private activePair: CurrencyPair = 'XAU/USD';
   private activeTimeframe: TimeFrame = '1h';
@@ -59,43 +68,91 @@ class AutonomousSwarmEngineImpl {
   }
 
   /**
-   * Start 24/7 autonomous loop monitoring and updating trading signals
-   * at specified cadence (default 1000ms / 1.0s for second-by-second TradingView sync).
+   * Start 24/7 event-driven autonomous recalibration loop subscribed to the Unified Event Bus
+   * and live 1s TradingView feed, reacting instantaneously to ticks, order flow, and volatility shifts.
    */
   public startAutonomousLoop(
     pair: CurrencyPair = 'XAU/USD',
     timeframe: TimeFrame = '1h',
     cadenceMs: number = 1000
   ): () => void {
+    this.stopAutonomousLoop();
+
     this.activePair = pair;
     this.activeTimeframe = timeframe;
-
-    if (this.loopIntervalId) {
-      clearInterval(this.loopIntervalId);
-      this.loopIntervalId = null;
-    }
-
     this.isRunning = true;
 
-    // Trigger initial autonomous cycle immediately
-    this.executeAutonomousCycle();
+    const triggerReactiveCycle = (candles?: Candle[], externalSource: boolean = true) => {
+      if (!this.isRunning || MarketSessionManager.isMarketFrozen(this.activePair)) return;
+      if (this.isProcessingCycle) {
+        // Ignore re-entrant emissions triggered by this cycle itself; only queue genuinely external market updates
+        if (externalSource) {
+          this.pendingEventRerun = true;
+        }
+        return;
+      }
+      const now = Date.now();
+      if (now - this.lastEventCycleAt < 750) {
+        return;
+      }
+      this.lastEventCycleAt = now;
+      void this.executeAutonomousCycle(candles);
+    };
 
-    // Set continuous asynchronous loop
+    // Event-driven subscriptions across Market Ticks, Order Flow pulses & Volatility Shifts
+    this.unsubMarketFeed = LiveMarketFeedManager.subscribe((event) => {
+      if (event.pair === this.activePair && !event.isFrozen) {
+        triggerReactiveCycle(event.candles, true);
+      }
+    });
+
+    this.unsubOrderFlow = unifiedEventBus.subscribe('ORDER_FLOW_PULSE', (pulse) => {
+      // Do not self-retrigger from pulses emitted while our own coordinator cycle is running
+      if (pulse.symbol === this.activePair && !this.isProcessingCycle) {
+        triggerReactiveCycle(undefined, true);
+      }
+    });
+
+    this.unsubVolatility = unifiedEventBus.subscribe('VOLATILITY_SHIFT', (shift) => {
+      if (shift.symbol === this.activePair && !this.isProcessingCycle) {
+        triggerReactiveCycle(undefined, true);
+      }
+    });
+
+    // Trigger initial autonomous cycle immediately
+    void this.executeAutonomousCycle();
+
+    // Keepalive 1s heartbeat alongside instantaneous event-driven triggers
     this.loopIntervalId = setInterval(() => {
-      this.executeAutonomousCycle();
-    }, Math.max(1000, cadenceMs));
+      if (!MarketSessionManager.isMarketFrozen(this.activePair)) {
+        void this.executeAutonomousCycle();
+      }
+    }, Math.max(500, cadenceMs));
 
     return () => this.stopAutonomousLoop();
   }
 
   /**
-   * Stop autonomous loop
+   * Stop autonomous loop & release all event-bus listeners cleanly.
    */
   public stopAutonomousLoop(): void {
     if (this.loopIntervalId) {
       clearInterval(this.loopIntervalId);
       this.loopIntervalId = null;
     }
+    if (this.unsubMarketFeed) {
+      this.unsubMarketFeed();
+      this.unsubMarketFeed = null;
+    }
+    if (this.unsubOrderFlow) {
+      this.unsubOrderFlow();
+      this.unsubOrderFlow = null;
+    }
+    if (this.unsubVolatility) {
+      this.unsubVolatility();
+      this.unsubVolatility = null;
+    }
+    this.pendingEventRerun = false;
     this.isRunning = false;
   }
 
@@ -168,26 +225,30 @@ class AutonomousSwarmEngineImpl {
       const canonicalPrice = LiveMarketFeedManager.getCanonicalPrice(this.activePair);
       const calibratedResult = LiveMarketFeedManager.calibrateSwarmConsensus(result, canonicalPrice);
 
-      const cycleLatency = Math.max(1, Math.round(performance.now() - cycleStart));
+      const cycleLatency = Number(Math.max(0.05, performance.now() - cycleStart).toFixed(2));
       this.latencyHistory.push(cycleLatency);
       if (this.latencyHistory.length > 10) this.latencyHistory.shift();
 
       this.cycleCount++;
       this.lastResult = calibratedResult;
 
-      const avgLatency = Math.round(
-        this.latencyHistory.reduce((a, b) => a + b, 0) / this.latencyHistory.length
+      const avgLatency = Number(
+        (this.latencyHistory.reduce((a, b) => a + b, 0) / this.latencyHistory.length).toFixed(2)
       );
+      const busMetrics = unifiedEventBus.getMetrics();
 
       const telemetry: AutonomousSwarmTelemetry = {
         cycleCount: this.cycleCount,
         isRunning: this.isRunning,
-        cadenceSeconds: 2.0,
+        cadenceSeconds: 1.0,
         lastEvaluatedAt: new Date().toISOString(),
-        activeDesks: 8,
+        activeDesks: busMetrics.synchronizedAgentsCount,
         pair: this.activePair,
         timeframe: this.activeTimeframe,
         averageLatencyMs: avgLatency,
+        subMsDispatchMs: busMetrics.lastDispatchMs,
+        eventDrivenMode: true,
+        synchronizedModules: unifiedEventBus.getSynchronizedAgentMatrix(this.activePair),
         desks: [
           {
             name: 'Marcus Vance',
@@ -271,6 +332,15 @@ class AutonomousSwarmEngineImpl {
       return this.lastResult;
     } finally {
       this.isProcessingCycle = false;
+      if (this.pendingEventRerun && this.isRunning && !MarketSessionManager.isMarketFrozen(this.activePair)) {
+        this.pendingEventRerun = false;
+        setTimeout(() => {
+          if (this.isRunning && !this.isProcessingCycle && Date.now() - this.lastEventCycleAt >= 750) {
+            this.lastEventCycleAt = Date.now();
+            void this.executeAutonomousCycle();
+          }
+        }, 750);
+      }
     }
   }
 
@@ -280,15 +350,19 @@ class AutonomousSwarmEngineImpl {
   public subscribe(listener: AutonomousSwarmListener): () => void {
     this.listeners.add(listener);
     if (this.lastResult && this.lastResult.pair === this.activePair) {
+      const busMetrics = unifiedEventBus.getMetrics();
       const telemetry: AutonomousSwarmTelemetry = {
         cycleCount: this.cycleCount,
         isRunning: this.isRunning,
-        cadenceSeconds: 2.0,
+        cadenceSeconds: 1.0,
         lastEvaluatedAt: new Date().toISOString(),
-        activeDesks: 5,
+        activeDesks: busMetrics.synchronizedAgentsCount,
         pair: this.activePair,
         timeframe: this.activeTimeframe,
-        averageLatencyMs: 14,
+        averageLatencyMs: busMetrics.lastDispatchMs,
+        subMsDispatchMs: busMetrics.lastDispatchMs,
+        eventDrivenMode: true,
+        synchronizedModules: unifiedEventBus.getSynchronizedAgentMatrix(this.activePair),
         desks: [],
       };
       listener(this.lastResult, telemetry);

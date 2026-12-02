@@ -4,7 +4,7 @@ import {
   MultiAssetNormalizedTick, 
   IngestionEngineTelemetry 
 } from './types';
-import { BASE_PRICES, PIP_VALUES, FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS } from './marketData';
+import { BASE_PRICES, PIP_VALUES, FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS, CRYPTO_EQUITIES, getSymbolDecimals } from './marketData';
 import { MarketSessionManager } from './marketSessionManager';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 
@@ -66,6 +66,8 @@ export class MultiAssetIngestionEngine {
   private tickListeners: Set<MultiAssetTickListener> = new Set();
   private isIngesting: boolean = false;
   private ingestionInterval: NodeJS.Timeout | null = null;
+  private unsubFeed: (() => void) | null = null;
+  private unsubRates: (() => void) | null = null;
   private totalTicksIngested: number = 0;
   private startTime: number = Date.now();
 
@@ -85,6 +87,7 @@ export class MultiAssetIngestionEngine {
       ...FOREX_PAIRS,
       ...METALS_COMMODITIES,
       ...INDIAN_MARKET_ASSETS,
+      ...CRYPTO_EQUITIES,
     ];
 
     for (const sym of allSymbols) {
@@ -119,7 +122,7 @@ export class MultiAssetIngestionEngine {
   public resolveAssetClass(sym: CurrencyPair): 'FOREX' | 'METALS_COMMODITIES' | 'EQUITIES' | 'INDICES' {
     if (METALS_COMMODITIES.includes(sym)) return 'METALS_COMMODITIES';
     if (sym === 'NIFTY 50' || sym === 'BANK NIFTY') return 'INDICES';
-    if (sym === 'RELIANCE' || sym === 'TCS' || sym === 'HDFC BANK' || sym === 'INFY') return 'EQUITIES';
+    if (sym === 'RELIANCE' || sym === 'TCS' || sym === 'HDFC BANK' || sym === 'INFY' || sym === 'NVDA') return 'EQUITIES';
     return 'FOREX';
   }
 
@@ -196,20 +199,32 @@ export class MultiAssetIngestionEngine {
    * Ingest incoming tick from live WebSocket or FIX feed.
    */
   public ingestTick(sym: CurrencyPair, liveMid: number, protocol: 'FIX_5_0_SP2' | 'WSS_DIRECT' = 'WSS_DIRECT'): MultiAssetNormalizedTick {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const pipMultiplier = this.resolvePipMultiplier(sym);
-    const decimals = this.resolveDecimals(sym);
-    const spreadPips = this.resolveDefaultSpreadPips(sym);
-    const halfSpread = (spreadPips * pipMultiplier) / 2;
+    const decimals = getSymbolDecimals(sym);
+    const liveBa = LiveMarketFeedManager.getCanonicalBidAsk(sym);
 
-    const bid = Number((liveMid - halfSpread).toFixed(decimals));
-    const ask = Number((liveMid + halfSpread).toFixed(decimals));
+    let bid: number;
+    let ask: number;
+    if (liveBa && liveBa.ask > liveBa.bid && Math.abs(((liveBa.bid + liveBa.ask) / 2) - liveMid) <= pipMultiplier * 25) {
+      bid = Number(liveBa.bid.toFixed(decimals));
+      ask = Number(liveBa.ask.toFixed(decimals));
+    } else {
+      const spreadPipsDefault = this.resolveDefaultSpreadPips(sym);
+      const halfSpread = (spreadPipsDefault * pipMultiplier) / 2;
+      bid = Number((liveMid - halfSpread).toFixed(decimals));
+      ask = Number((liveMid + halfSpread).toFixed(decimals));
+    }
+    const spreadPips = Number(((ask - bid) / pipMultiplier).toFixed(2));
 
     const ring = this.timeSeriesStore.get(sym);
     const prevTicks = ring ? ring.toArray() : [];
     const prevVwap = prevTicks.length > 0 ? prevTicks[prevTicks.length - 1].vwap : liveMid;
     const newVwap = Number(((prevVwap * 0.95) + (liveMid * 0.05)).toFixed(decimals));
 
-    const latencyMs = Math.floor(Math.random() * 8) + 4; // Simulated FIX/WSS 4-12ms low latency
+    const latencyMs = typeof performance !== 'undefined'
+      ? Number(Math.max(0.01, performance.now() - t0).toFixed(3))
+      : 0.05;
 
     const tick: MultiAssetNormalizedTick = {
       symbol: sym,
@@ -231,20 +246,32 @@ export class MultiAssetIngestionEngine {
     ring?.push(tick);
     this.totalTicksIngested++;
 
-    // Broadcast to listeners
+    // Broadcast to listeners synchronously
     this.tickListeners.forEach(fn => fn(tick));
 
     return tick;
   }
 
   /**
-   * Start 24/7 background ingestion loop.
+   * Start 24/7 event-driven ingestion loop subscribed to LiveMarketFeedManager ticks & multi-asset rates.
    */
   public startIngestionDaemon(intervalMs: number = 1000): () => void {
-    if (this.ingestionInterval) {
-      clearInterval(this.ingestionInterval);
-    }
+    this.stopIngestionDaemon();
     this.isIngesting = true;
+
+    this.unsubFeed = LiveMarketFeedManager.subscribe((event) => {
+      if (!event.isFrozen && event.livePrice > 0) {
+        this.ingestTick(event.pair, event.livePrice, 'WSS_DIRECT');
+      }
+    });
+
+    this.unsubRates = LiveMarketFeedManager.subscribeRates((rates) => {
+      for (const r of rates) {
+        if (r?.pair && Number.isFinite(r.price) && r.price > 0 && !MarketSessionManager.isMarketFrozen(r.pair)) {
+          this.ingestTick(r.pair, r.price, 'WSS_DIRECT');
+        }
+      }
+    });
 
     this.ingestionInterval = setInterval(() => {
       const allSymbols = Array.from(this.latestNormalizedTicks.keys());
@@ -263,6 +290,14 @@ export class MultiAssetIngestionEngine {
     if (this.ingestionInterval) {
       clearInterval(this.ingestionInterval);
       this.ingestionInterval = null;
+    }
+    if (this.unsubFeed) {
+      this.unsubFeed();
+      this.unsubFeed = null;
+    }
+    if (this.unsubRates) {
+      this.unsubRates();
+      this.unsubRates = null;
     }
     this.isIngesting = false;
   }
@@ -303,12 +338,20 @@ export class MultiAssetIngestionEngine {
       totalRecords += ring.count();
     });
 
+    let totalLatency = 0;
+    let latencyCount = 0;
+    this.latestNormalizedTicks.forEach(t => {
+      totalLatency += t.ingestionLatencyMs || 0.05;
+      latencyCount += 1;
+    });
+    const avgLatencyMs = latencyCount > 0 ? Number((totalLatency / latencyCount).toFixed(3)) : 0.05;
+
     return {
       status: this.isIngesting ? 'ACTIVE_INGESTING' : 'STANDBY',
       totalInstrumentsMonitored: this.latestNormalizedTicks.size,
       activeProtocols: ['WSS_SECURE', 'FIX_5_0_SP2'],
-      ticksPerSecond: ticksPerSecond > 0 ? ticksPerSecond : 42,
-      averageIngestionLatencyMs: 7,
+      ticksPerSecond: ticksPerSecond > 0 ? ticksPerSecond : this.latestNormalizedTicks.size,
+      averageIngestionLatencyMs: avgLatencyMs,
       inMemoryTimeSeriesRecords: totalRecords,
       normalizedInstruments: normalizedMap,
     };

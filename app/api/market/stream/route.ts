@@ -3,6 +3,7 @@ import { BASE_PRICES, CURRENCY_STRENGTH_INDEX, getActiveTradingSession, getSymbo
 import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { unifiedEventBus } from '@/lib/unifiedEventBus';
 import { Candle, CurrencyPair, TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -127,6 +128,18 @@ export async function GET(req: NextRequest) {
               : Number((((livePrice - base) / (base || 1)) * 100).toFixed(2));
 
           const momentum = computeLiveMomentum(candles);
+          const subMsDispatchMs = unifiedEventBus.broadcastTickAndSyncAgents({
+            symbol: pair,
+            timeframe,
+            bid: Number(bid.toFixed(dec)),
+            ask: Number(ask.toFixed(dec)),
+            mid: Number(livePrice.toFixed(dec)),
+            spreadPips,
+            momentumBps: momentum.momentumBps,
+            rsi14: momentum.rsi14,
+            isFrozen,
+          });
+          const busMetrics = unifiedEventBus.getMetrics();
           const latencyMs = Math.max(1, Math.round(performance.now() - t0));
 
           const payload = {
@@ -148,6 +161,14 @@ export async function GET(req: NextRequest) {
             sessionInfo,
             isFrozen,
             momentum,
+            eventBusMetrics: {
+              sequenceId: busMetrics.sequenceId,
+              subMsDispatchMs,
+              synchronizedAgentsCount: busMetrics.synchronizedAgentsCount,
+              executableBid: Number(bid.toFixed(dec)),
+              executableAsk: Number(ask.toFixed(dec)),
+              latestParityAudit: busMetrics.latestParityAudit,
+            },
             ssotVerified,
             dataSource,
             timestamp: Date.now(),

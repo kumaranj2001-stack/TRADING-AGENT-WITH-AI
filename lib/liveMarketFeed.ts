@@ -4,6 +4,7 @@ import { MarketSessionManager } from './marketSessionManager';
 import { stateLatchingEngine, RECALIBRATION_INTERVAL_SECONDS } from './stateLatchingEngine';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
 import { canonicalMarketStore } from './canonicalMarketStore';
+import { unifiedEventBus } from './unifiedEventBus';
 
 export interface MarketFeedTickEvent {
   pair: CurrencyPair;
@@ -80,6 +81,7 @@ export class LiveMarketFeedManager {
     this.canonicalPrices.set(pair, latestPrice);
     this.lastTickTimestamp = Date.now();
     const ba = this.getCanonicalBidAsk(pair);
+    const pipMult = PIP_VALUES[pair] || (pair.includes('JPY') ? 0.01 : 0.0001);
     canonicalMarketStore.publishQuote({
       symbol: pair,
       timeframe,
@@ -90,6 +92,14 @@ export class LiveMarketFeedManager {
       timestamp: this.lastTickTimestamp,
       source: 'LIVE_MARKET_FEED',
       latencyMs: this.currentWsTelemetry.latencyMs,
+    });
+    unifiedEventBus.broadcastTickAndSyncAgents({
+      symbol: pair,
+      timeframe,
+      bid: ba.bid,
+      ask: ba.ask,
+      mid: latestPrice,
+      spreadPips: Number((Math.max(0, ba.ask - ba.bid) / pipMult).toFixed(2)),
     });
   }
 
@@ -456,6 +466,31 @@ export class LiveMarketFeedManager {
               latencyMs,
             });
 
+            const pipMult = PIP_VALUES[this.currentPair] || (this.currentPair.includes('JPY') ? 0.01 : 0.0001);
+            unifiedEventBus.broadcastTickAndSyncAgents({
+              symbol: this.currentPair,
+              timeframe: this.currentTimeframe,
+              bid,
+              ask,
+              mid: livePrice,
+              spreadPips: typeof data.spreadPips === 'number' ? data.spreadPips : Number((Math.max(0, ask - bid) / pipMult).toFixed(2)),
+              momentumBps: data.momentum?.momentumBps,
+              rsi14: data.momentum?.rsi14,
+              isFrozen: Boolean(data.isFrozen),
+            });
+
+            if (data.momentum && Math.abs(data.momentum.roc5BarPercent || 0) >= 0.05) {
+              unifiedEventBus.publish('VOLATILITY_SHIFT', {
+                symbol: this.currentPair,
+                atr: Number((Math.abs((incomingCandles[incomingCandles.length - 1]?.high ?? livePrice) - (incomingCandles[incomingCandles.length - 1]?.low ?? livePrice))).toFixed(5)),
+                volatilityRegime: Math.abs(data.momentum.roc5BarPercent) >= 0.25 ? 'HIGH' : 'NORMAL',
+                roc5BarPercent: data.momentum.roc5BarPercent,
+                rsi14: data.momentum.rsi14 ?? 50,
+                timestamp: now,
+                dispatchMs: 0.05,
+              });
+            }
+
             this.updateWsTelemetry({
               isConnected: true,
               status: 'LIVE_STREAMING',
@@ -694,6 +729,14 @@ export class LiveMarketFeedManager {
     let dynamicTakeProfit: number;
     let anchoredRiskReward: number;
 
+    const liveBa = this.getCanonicalBidAsk(pair);
+    const executableRate =
+      isBuy && liveBa.ask > 0
+        ? liveBa.ask
+        : isSell && liveBa.bid > 0
+          ? liveBa.bid
+          : livePrice;
+
     if (isEntryLocked) {
       liveEntryPrice = latched.anchoredEntryPrice;
       dynamicStopLoss = latched.anchoredStopLoss;
@@ -703,10 +746,13 @@ export class LiveMarketFeedManager {
       const constrainedPlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
         symbol: pair,
         direction: isSell ? 'SELL' : 'BUY',
-        proposedEntry: livePrice,
+        proposedEntry: executableRate,
         proposedStopLoss: latched.anchoredStopLoss,
         proposedTakeProfit1: latched.anchoredTakeProfit,
         customSpotPrice: livePrice,
+        customBid: liveBa.bid,
+        customAsk: liveBa.ask,
+        strictExecutableLock: true,
       });
 
       liveEntryPrice = constrainedPlan.entryPrice;
@@ -867,6 +913,26 @@ export class LiveMarketFeedManager {
           lotSize: safeLots,
         }
       : consensus.canonicalSignal;
+
+    unifiedEventBus.publishAgentRecalibration({
+      symbol: pair,
+      timeframe: consensus.timeframe || this.currentTimeframe,
+      consensusDirection: direction,
+      overallConfidence: consensus.overallConfidence,
+      entryPrice: liveEntryPrice,
+      executableBid: liveBa.bid,
+      executableAsk: liveBa.ask,
+      stopLoss: dynamicStopLoss,
+      takeProfit: dynamicTakeProfit,
+      riskReward: anchoredRiskReward,
+      isLockedTrade: isEntryLocked,
+      agentBiases: {
+        '04_swarm_matrix': direction,
+        '06_chief_reviewer': updatedChiefReviewerAudit?.status === 'VETOED' ? 'HOLD' : direction,
+        '08_news_wire': consensus.agents?.news?.bias || direction,
+        '09_order_flow': consensus.agents?.orderFlow?.bias || direction,
+      },
+    });
 
     return {
       ...consensus,

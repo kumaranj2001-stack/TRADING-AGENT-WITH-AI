@@ -1,6 +1,7 @@
 import { Candle, CurrencyPair, TimeFrame, ConfluenceGrade, SignalDirection } from './types';
-import { BASE_PRICES, PIP_VALUES } from './marketData';
+import { BASE_PRICES, PIP_VALUES, getSymbolDecimals } from './marketData';
 import { LiveMarketFeedManager } from './liveMarketFeed';
+import { unifiedEventBus } from './unifiedEventBus';
 
 export interface ImmutableEventRecord {
   sequenceId: number;
@@ -94,9 +95,10 @@ export class SSOTPriceSyncEngine {
    */
   private initializeModuleRegistry() {
     const modules = [
+      { id: '00_ecosystem', name: '00. Five-Layer Autonomous Ecosystem Graph' },
       { id: '01_terminal', name: '01. Primary Terminal (Live Chart & Ticker)' },
       { id: '02_knowledge', name: '02. Knowledge Corpus (2,100+ Models)' },
-      { id: '03_vision_atlas', name: '03. Vision Atlas Lab (Lightweight Charts DOM)' },
+      { id: '03_vision_atlas', name: '03. Vision Atlas Lab (Multi-Strategy DOM)' },
       { id: '04_agent_swarm', name: '04. Multi-Agent Swarm Intelligence Desk' },
       { id: '05_seven_agent_debate', name: '05. Autonomous 8-Agent Debate & Consensus' },
       { id: '06_roles', name: '06. Roles Architecture & Institutional Gatekeeper' },
@@ -107,8 +109,17 @@ export class SSOTPriceSyncEngine {
       { id: '11_macro_engine', name: '11. Event-Driven Macro Intelligence Desk' },
       { id: '12_scanner', name: '12. Multi-Asset Screener & Confluence Hunter' },
       { id: '13_var', name: '13. 1,000-Path Monte Carlo Value-at-Risk Desk' },
-      { id: '14_firebase', name: '14. Firebase Realtime Cloud State Sync' },
+      { id: '14_firebase', name: '14. Walk-Forward Replay & Firestore Sync' },
       { id: '15_scalping', name: '15. Ultra-Low Latency Scalp Radar & Hold Desk' },
+      { id: '16_pipeline_dom', name: '16. 7-Stage Pipeline & L2 FIX DOM Bridge' },
+      { id: '17_tech_screener', name: '17. Institutional Pine v5 Technical Screener' },
+      { id: '18_macro_quant', name: '18. Macro Ratio & Economic Scatter Desk' },
+      { id: '19_microstructure', name: '19. TPO Market Profile & Diagonal Footprint' },
+      { id: '20_options_gex', name: '20. Options Volatility & Zero-Gamma Flip' },
+      { id: '21_crypto_onchain', name: '21. Crypto Perpetual & On-Chain Order Flow' },
+      { id: '22_alt_data', name: '22. Alt-Data NLP & Satellite Alpha Engine' },
+      { id: '23_quant_lab', name: '23. Quant Formula Backtester & Webhook Lab' },
+      { id: '24_darwin_audit', name: '24. ZuluGuard MAE/MFE & DARWIN Risk Audit' },
     ];
 
     modules.forEach(m => {
@@ -119,7 +130,7 @@ export class SSOTPriceSyncEngine {
         currentObservedPrice: 0,
         terminalCanonicalPrice: 0,
         priceDriftPips: 0.0,
-        latencyMs: 8,
+        latencyMs: 0.25,
         lastSequenceId: this.sequenceCounter,
         isDesynchronized: false,
         status: 'SYNCHRONIZED',
@@ -148,8 +159,9 @@ export class SSOTPriceSyncEngine {
     symbol: CurrencyPair,
     rawPrice: number,
     sourceModule: string = '01_terminal',
-    latencyMs: number = 8
+    latencyMs: number = 0.25
   ): ImmutableEventRecord {
+    const startPerf = typeof performance !== 'undefined' ? performance.now() : 0;
     // 1. Predictive Error-Correction Validation
     const validatedPrice = this.predictiveErrorCorrectionValidate(symbol, rawPrice);
 
@@ -163,15 +175,21 @@ export class SSOTPriceSyncEngine {
     const traceId = `00-${this.generateHex(32)}-${this.generateHex(16)}-01`;
     const spanId = this.generateHex(16);
 
-    // 4. Spread calculation
-    const isGold = symbol === 'XAU/USD';
-    const isJpy = symbol.includes('JPY');
-    const isIndian = symbol === 'NIFTY 50' || symbol === 'BANK NIFTY';
-    const pipMultiplier = PIP_VALUES[symbol] || (isGold ? 0.10 : isJpy ? 0.01 : 0.0001);
-    const spreadPips = isGold ? 1.8 : isJpy ? 0.9 : isIndian ? 2.0 : 0.8;
-    const halfSpread = (spreadPips * pipMultiplier) / 2;
-    const bid = Number((validatedPrice - halfSpread).toFixed(isGold || isIndian ? 2 : isJpy ? 3 : 5));
-    const ask = Number((validatedPrice + halfSpread).toFixed(isGold || isIndian ? 2 : isJpy ? 3 : 5));
+    // 4. Authoritative Spread Calculation (prefer live TradingView Bid/Ask, never zero-spread static overwrite)
+    const dec = getSymbolDecimals(symbol);
+    const pipMultiplier = PIP_VALUES[symbol] || (symbol.includes('JPY') ? 0.01 : 0.0001);
+    const liveBa = LiveMarketFeedManager.getCanonicalBidAsk(symbol);
+    let bid: number;
+    let ask: number;
+    if (liveBa && liveBa.ask > liveBa.bid && Math.abs(((liveBa.bid + liveBa.ask) / 2) - validatedPrice) <= pipMultiplier * 25) {
+      bid = Number(liveBa.bid.toFixed(dec));
+      ask = Number(liveBa.ask.toFixed(dec));
+    } else {
+      const halfSpread = Math.max(pipMultiplier * 0.4, validatedPrice * 0.00004);
+      bid = Number((validatedPrice - halfSpread).toFixed(dec));
+      ask = Number((validatedPrice + halfSpread).toFixed(dec));
+    }
+    const spreadPips = Number(((ask - bid) / pipMultiplier).toFixed(2));
 
     // 5. State Hash Checksum (FNV-1a)
     const statePayload = `${this.sequenceCounter}:${timestampNano}:${symbol}:${validatedPrice}:${sourceModule}`;
@@ -204,8 +222,20 @@ export class SSOTPriceSyncEngine {
       this.immutableEventLog.shift();
     }
 
-    // 7. Realign all 15 modules to this exact tick
-    this.synchronizeAllModules(symbol, validatedPrice, latencyMs);
+    const measuredMs = typeof performance !== 'undefined'
+      ? Number(Math.max(0.01, performance.now() - startPerf).toFixed(3))
+      : latencyMs;
+
+    // 7. Realign all 24 operational modules & publish synchronously to UnifiedEventBus
+    this.synchronizeAllModules(symbol, validatedPrice, measuredMs);
+    unifiedEventBus.broadcastTickAndSyncAgents({
+      symbol,
+      timeframe: '1h',
+      bid,
+      ask,
+      mid: validatedPrice,
+      spreadPips,
+    });
 
     // 8. Dispatch to all active tick listeners
     this.tickListeners.forEach(listener => {

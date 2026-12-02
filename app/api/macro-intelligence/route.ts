@@ -6,10 +6,12 @@ import { eventDrivenRiskProtocols } from '@/lib/eventDrivenRiskProtocols';
 import { eventDrivenMacroTelemetryEngine } from '@/lib/eventDrivenMacroTelemetryEngine';
 import { historicalTickDataRepository } from '@/lib/historicalTickDataRepository';
 import { deterministicEntityExtractor } from '@/lib/deterministicEntityExtractor';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair, MacroCatalystCategory } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
@@ -18,6 +20,8 @@ export async function GET(req: NextRequest) {
     const eventId = searchParams.get('eventId');
     const action = searchParams.get('action');
     const symbolParam = (searchParams.get('symbol') || 'XAU/USD') as CurrencyPair;
+
+    await hydrateServerSymbolFeed(symbolParam, '1h', 40);
 
     // Sub-action: get telemetry bridge status
     if (action === 'TELEMETRY_BRIDGE') {
@@ -97,6 +101,8 @@ export async function POST(req: NextRequest) {
       ? (rawSymbol as CurrencyPair) 
       : 'XAU/USD';
 
+    const hydrated = await hydrateServerSymbolFeed(symbol, '1h', 40);
+
     // Sub-action: Execute on-demand deep-scraping across 90+ tiered sources
     if (action === 'TRIGGER_DEEP_SCRAPE') {
       const deepScrapeResult = await dynamicTieredSourceDirectory.executeOnDemandDeepScrape(
@@ -124,7 +130,7 @@ export async function POST(req: NextRequest) {
     if (action === 'PIPE_RISK_TELEMETRY') {
       const telemetry = eventDrivenMacroTelemetryEngine.generateRiskGovernanceTelemetry({
         symbol,
-        currentPrice: BASE_PRICES[symbol] || 2650.0,
+        currentPrice: hydrated.livePrice || BASE_PRICES[symbol] || 2650.0,
         catalystId: eventId || 'fomc-rate-decision',
         actualNumeric: body.actualNumeric ?? 4.50,
         forecastNumeric: body.forecastNumeric ?? 4.75,

@@ -44,15 +44,18 @@ export const MultiAssetIngestionTelemetryCard: React.FC<MultiAssetIngestionTelem
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
 
   useEffect(() => {
-    // Start background ingestion daemon if not already running
-    const stopDaemon = multiAssetIngestionEngine.startIngestionDaemon(1500);
+    const stopDaemon = multiAssetIngestionEngine.startIngestionDaemon(1000);
+    const unsubTick = multiAssetIngestionEngine.subscribe(() => {
+      setTelemetry(multiAssetIngestionEngine.getTelemetry());
+    });
 
     const interval = setInterval(() => {
       setTelemetry(multiAssetIngestionEngine.getTelemetry());
-    }, 1500);
+    }, 1000);
 
     return () => {
       clearInterval(interval);
+      unsubTick();
       stopDaemon();
     };
   }, []);

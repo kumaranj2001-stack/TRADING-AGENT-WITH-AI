@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executionBridgeEngine } from '@/lib/institutional/ExecutionBridgeEngine';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import type { TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -12,6 +13,8 @@ export async function GET(req: NextRequest) {
   const algorithm = (searchParams.get('algorithm') as any) || 'VWAP';
   const orderUnits = Number(searchParams.get('orderUnits') || 120);
   const side = searchParams.get('side') === 'SELL' ? 'SELL' : 'BUY';
+
+  await hydrateServerSymbolFeed(symbol, timeframe, 60);
 
   return NextResponse.json({
     success: true,

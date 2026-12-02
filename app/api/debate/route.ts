@@ -4,8 +4,10 @@ import { SwarmCoordinator } from '@/lib/agents/SwarmCoordinator';
 import { BASE_PRICES } from '@/lib/marketData';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const VALID_TIMEFRAMES: TimeFrame[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
@@ -51,11 +53,18 @@ export async function POST(req: NextRequest) {
       : undefined;
 
     // Execute Cascading Swarm Evaluation anchored strictly to SSOT Live Market Feed
+    const hydrated = (!candlesInput || candlesInput.length === 0)
+      ? await hydrateServerSymbolFeed(pair, timeframe, 60)
+      : null;
+
     const coordinator = new SwarmCoordinator();
-    const authoritativeSpot = LiveMarketFeedManager.getCanonicalPrice(pair) || liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(pair);
+    const authoritativeSpot =
+      hydrated?.livePrice ||
+      LiveMarketFeedManager.getCanonicalPrice(pair) ||
+      liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(pair);
     const activeCandles = (candlesInput && candlesInput.length > 0)
       ? candlesInput
-      : LiveMarketFeedManager.getCanonicalCandles(pair, timeframe);
+      : (hydrated?.candles && hydrated.candles.length > 0 ? hydrated.candles : LiveMarketFeedManager.getCanonicalCandles(pair, timeframe));
 
     let result = coordinator.runConsensus(pair, timeframe, activeCandles, scenarioInput);
     result = LiveMarketFeedManager.calibrateSwarmConsensus(result, authoritativeSpot);

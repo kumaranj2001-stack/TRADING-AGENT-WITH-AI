@@ -51,6 +51,7 @@ import {
 } from '../canonicalMarketStore';
 import { liveMarketAnchorConstraintEngine } from '../liveMarketAnchorConstraintEngine';
 import { executionPreTradeGuards } from '../governance/ExecutionPreTradeGuards';
+import { unifiedEventBus } from '../unifiedEventBus';
 
 export class SwarmCoordinator {
   private technicalAnalyst: TechnicalAnalystAgent;
@@ -815,20 +816,44 @@ export class SwarmCoordinator {
       finalRiskReward = exhaustiveCorpus.unifiedProfitableSetup.riskRewardRatio;
     }
 
-    // 🌊 Enforce Strict Tight Variance ONLY when setup is not locked
+    // 🌊 Enforce Strict Tight Variance & Live Executable Bid/Ask Parity ONLY when setup is not locked
+    const canonicalBidAsk = LiveMarketFeedManager.getCanonicalBidAsk(pair);
+    const liveExecutableRate =
+      calcDirection === 'BUY' && canonicalBidAsk.ask > 0
+        ? canonicalBidAsk.ask
+        : calcDirection === 'SELL' && canonicalBidAsk.bid > 0
+          ? canonicalBidAsk.bid
+          : currentPrice;
+
     if (!isEntryLocked) {
       const tightExecutionPlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
         symbol: pair,
         direction: calcDirection,
-        proposedEntry: calculatedEntry,
+        proposedEntry: liveExecutableRate,
         proposedStopLoss: finalStopLoss,
         proposedTakeProfit1: finalTakeProfit,
         customSpotPrice: currentPrice,
+        customBid: canonicalBidAsk.bid,
+        customAsk: canonicalBidAsk.ask,
+        strictExecutableLock: true,
       });
       calculatedEntry = tightExecutionPlan.entryPrice;
       finalStopLoss = tightExecutionPlan.stopLoss;
       finalTakeProfit = tightExecutionPlan.takeProfit1;
       finalRiskReward = tightExecutionPlan.riskRewardRatio;
+
+      // Align individual desk thresholds strictly to the locked executable entry rate (eradicates desk drift)
+      technical.suggestedEntry = calculatedEntry;
+      technical.suggestedStopLoss = finalStopLoss;
+      technical.suggestedTakeProfit = finalTakeProfit;
+      risk.parameters.entryPrice = calculatedEntry;
+      risk.parameters.stopLoss = finalStopLoss;
+      risk.parameters.takeProfit1 = finalTakeProfit;
+      if (debateOutcome.synthesis?.priceThresholds) {
+        debateOutcome.synthesis.priceThresholds.entryPrice = calculatedEntry;
+        debateOutcome.synthesis.priceThresholds.stopLoss = finalStopLoss;
+        debateOutcome.synthesis.priceThresholds.takeProfit = finalTakeProfit;
+      }
     }
 
     // 🔬 Strict Automated Signal Validation Module Reconciliation:
@@ -1179,12 +1204,48 @@ export class SwarmCoordinator {
         cycleNumber: Math.max(1, SwarmCoordinator.autonomousCycleCounter),
         timestamp: new Date().toISOString(),
         latencyMs: streamLatencyMs,
-        activeDesksCount: 8,
+        activeDesksCount: 24,
         autonomousCadenceSeconds: 1.0,
         executionReadiness: !failSafePauseActive && executionAuthorized,
         isAutonomousLooping: true,
       },
     };
+
+    // Broadcast Order Flow Pulse + Synchronized 24-Agent Matrix Event Bus update synchronously
+    unifiedEventBus.publish('ORDER_FLOW_PULSE', {
+      symbol: pair,
+      cvd: orderFlow.cvdMetrics.cvdValue,
+      buyingPressurePercent: orderFlow.cvdMetrics.trend === 'ACCUMULATING'
+        ? Math.min(85, Math.max(55, Number((50 + Math.abs(orderFlow.cvdMetrics.cvdValue) * 0.02).toFixed(1))))
+        : orderFlow.cvdMetrics.trend === 'DISTRIBUTING'
+          ? Math.max(15, Math.min(45, Number((50 - Math.abs(orderFlow.cvdMetrics.cvdValue) * 0.02).toFixed(1))))
+          : 50,
+      diagonalRatio: orderFlow.diagonalImbalances.ratio,
+      pocPrice: orderFlow.volumeProfile.pocPrice,
+      bid: canonicalBidAsk.bid,
+      ask: canonicalBidAsk.ask,
+      timestamp: Date.now(),
+      dispatchMs: 0.05,
+    });
+    unifiedEventBus.publishAgentRecalibration({
+      symbol: pair,
+      timeframe,
+      consensusDirection: finalEmittedDirection,
+      overallConfidence,
+      entryPrice: calculatedEntry,
+      executableBid: canonicalBidAsk.bid,
+      executableAsk: canonicalBidAsk.ask,
+      stopLoss: finalStopLoss,
+      takeProfit: finalTakeProfit,
+      riskReward: finalRiskReward,
+      isLockedTrade: isEntryLocked,
+      agentBiases: {
+        '04_swarm_matrix': finalEmittedDirection,
+        '06_chief_reviewer': chiefReviewerAudit.status === 'VETOED' ? 'HOLD' : finalEmittedDirection,
+        '08_news_wire': news.bias,
+        '09_order_flow': orderFlow.bias,
+      },
+    });
 
     // Only latch actionable validated setups; NEVER purge or overwrite an active locked trade entry until formal exit
     if (isEntryLocked && existingLatched) {

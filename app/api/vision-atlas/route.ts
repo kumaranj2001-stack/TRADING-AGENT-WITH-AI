@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { visionAtlasEngine } from '@/lib/visionAtlasEngine';
+import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 // In-memory persistence fallback for Vision Atlas Market Reports
 const SAVED_MARKET_REPORTS: Record<string, any> = {};
@@ -17,8 +19,13 @@ export async function GET(req: NextRequest) {
     const symbol: CurrencyPair = (rawSymbol in BASE_PRICES) ? (rawSymbol as CurrencyPair) : 'XAU/USD';
     const timeframe: TimeFrame = (['1m', '5m', '15m', '1h', '4h', '1d'].includes(rawTf)) ? (rawTf as TimeFrame) : '1h';
 
-    // Generate comprehensive AnalysisPayload contract
-    const payload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe);
+    // Hydrate live TradingView candles before building AnalysisPayload
+    const hydrated = await hydrateServerSymbolFeed(symbol, timeframe, 60);
+    const payload = visionAtlasEngine.generateAnalysisPayload(
+      symbol,
+      timeframe,
+      hydrated.candles.length > 0 ? hydrated.candles : undefined
+    );
 
     return NextResponse.json({
       success: true,

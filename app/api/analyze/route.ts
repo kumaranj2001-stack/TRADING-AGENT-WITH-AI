@@ -3,8 +3,10 @@ import { SwarmCoordinator } from '@/lib/agents/SwarmCoordinator';
 import { CurrencyPair, TimeFrame, Candle } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const VALID_TIMEFRAMES: TimeFrame[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
@@ -65,14 +67,19 @@ export async function POST(req: NextRequest) {
       sanitizedCandles = real.candles;
     }
 
+    if (sanitizedCandles.length > 0) {
+      LiveMarketFeedManager.setCanonicalFeed(pair, timeframe, sanitizedCandles);
+    }
+
     const coordinator = new SwarmCoordinator(riskConfig);
-    const result = coordinator.runConsensus(pair, timeframe, sanitizedCandles);
+    const rawResult = coordinator.runConsensus(pair, timeframe, sanitizedCandles);
+    const livePrice = LiveMarketFeedManager.getCanonicalPrice(pair) || rawResult.currentPrice;
+    const result = LiveMarketFeedManager.calibrateSwarmConsensus(rawResult, livePrice);
 
     // Strict Pre-Execution Guardrail: 500ms freshness and 0.05% price deviation tolerance
-    const livePrice = result.currentPrice;
     const now = Date.now();
     const guardrailCheck = RealMarketDataService.validatePreExecutionGuardrail(
-      livePrice,
+      result.currentPrice,
       result.executionSignal.entry,
       now,
       0.05,
