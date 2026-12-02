@@ -1,6 +1,8 @@
 import { NextRequest } from 'next/server';
 import { visionAtlasEngine } from '@/lib/visionAtlasEngine';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
+import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 
@@ -19,60 +21,91 @@ export async function GET(req: NextRequest) {
   const frozen = clientFrozen || MarketSessionManager.isMarketFrozen(symbol);
 
   const encoder = new TextEncoder();
+  let closed = false;
+  let loopTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxLifeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const cleanup = () => {
+    closed = true;
+    if (loopTimer) {
+      clearTimeout(loopTimer);
+      loopTimer = null;
+    }
+    if (maxLifeTimer) {
+      clearTimeout(maxLifeTimer);
+      maxLifeTimer = null;
+    }
+  };
 
   const stream = new ReadableStream({
-    start(controller) {
-      // 1. Send immediate verified snapshot (0ms initial latency)
+    async start(controller) {
+      // 1. Send immediate live TradingView-synced snapshot
       try {
-        const initialPayload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe);
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({
-            type: 'SNAPSHOT',
-            isFrozen: frozen,
-            payload: initialPayload,
-            timestamp: Date.now(),
-          })}\n\n`)
-        );
+        const { candles } = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60);
+        if (!closed) {
+          LiveMarketFeedManager.setCanonicalFeed(symbol, timeframe, candles);
+          const initialPayload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe, candles);
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({
+              type: 'SNAPSHOT',
+              isFrozen: frozen,
+              payload: initialPayload,
+              timestamp: Date.now(),
+            })}\n\n`)
+          );
+        }
       } catch (err) {
         console.error('Vision Atlas SSE initial snapshot error:', err);
       }
 
       if (frozen) {
         req.signal.addEventListener('abort', () => {
+          cleanup();
           try { controller.close(); } catch {}
         });
         return;
       }
 
-      // 2. Continuous high-frequency real-time streaming pipeline (450ms cadence)
-      const interval = setInterval(() => {
-        if (MarketSessionManager.isMarketFrozen(symbol)) return;
-        try {
-          const tick = visionAtlasEngine.generateLiveStreamTick(symbol, timeframe);
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify(tick)}\n\n`)
-          );
-        } catch (err) {
-          clearInterval(interval);
+      // 2. Continuous 1-second live TradingView-backed streaming pipeline (sequential async guard)
+      const scheduleTick = () => {
+        if (closed || MarketSessionManager.isMarketFrozen(symbol)) return;
+        loopTimer = setTimeout(async () => {
+          if (closed || MarketSessionManager.isMarketFrozen(symbol)) return;
           try {
-            controller.close();
-          } catch {}
-        }
-      }, 450);
+            const { candles } = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60);
+            if (closed) return;
+            LiveMarketFeedManager.setCanonicalFeed(symbol, timeframe, candles);
+            const tick = visionAtlasEngine.generateLiveStreamTick(symbol, timeframe, candles);
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify(tick)}\n\n`)
+            );
+          } catch {
+            cleanup();
+            try { controller.close(); } catch {}
+            return;
+          }
+          scheduleTick();
+        }, 1000);
+      };
 
-      const maxLifeTimer = setTimeout(() => {
-        clearInterval(interval);
+      scheduleTick();
+
+      maxLifeTimer = setTimeout(() => {
+        cleanup();
         try {
-          controller.enqueue(encoder.encode('retry: 1200\n\n'));
+          controller.enqueue(encoder.encode('retry: 1000\n\n'));
           controller.close();
         } catch {}
       }, 50000);
 
       // Handle client disconnect
       req.signal.addEventListener('abort', () => {
-        clearTimeout(maxLifeTimer);
-        clearInterval(interval);
+        cleanup();
+        try { controller.close(); } catch {}
       });
+    },
+    cancel() {
+      cleanup();
     },
   });
 

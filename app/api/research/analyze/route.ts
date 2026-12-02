@@ -1,6 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { researchEngineOrchestrator } from '@/lib/research/ResearchEngineOrchestrator';
 import { ChartLiveContext } from '@/lib/research/types';
+import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { BASE_PRICES } from '@/lib/marketData';
+import { CurrencyPair, TimeFrame } from '@/lib/types';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const VALID_TF: TimeFrame[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
+
+async function hydrateCanonicalFeed(symbol: string, timeframe: string) {
+  if (symbol in BASE_PRICES) {
+    const pair = symbol as CurrencyPair;
+    const tf: TimeFrame = VALID_TF.includes(timeframe as TimeFrame) ? (timeframe as TimeFrame) : '1h';
+    try {
+      const { candles } = await RealMarketDataService.fetchRealLiveCandles(pair, tf, 60);
+      if (candles.length > 0) {
+        LiveMarketFeedManager.setCanonicalFeed(pair, tf, candles);
+      }
+    } catch {}
+  }
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -8,6 +30,7 @@ export async function GET(req: NextRequest) {
     const symbol = searchParams.get('symbol') || 'NVDA';
     const timeframe = searchParams.get('timeframe') || '1h';
 
+    await hydrateCanonicalFeed(symbol, timeframe);
     const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, undefined, timeframe);
 
     return NextResponse.json({
@@ -30,6 +53,7 @@ export async function POST(req: NextRequest) {
     const timeframe: string = body?.timeframe || body?.chartContext?.timeframe || '1h';
     const chartContext: ChartLiveContext | undefined = body?.chartContext;
 
+    await hydrateCanonicalFeed(symbol, timeframe);
     const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, chartContext, timeframe);
 
     return NextResponse.json({

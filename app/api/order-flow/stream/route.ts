@@ -1,6 +1,8 @@
 import { NextRequest } from 'next/server';
 import { orderFlowEngine } from '@/lib/orderFlowEngine';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
+import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { CurrencyPair } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 
@@ -15,64 +17,92 @@ export async function GET(req: NextRequest) {
   const clientFrozen = searchParams.get('frozen') === '1';
 
   const encoder = new TextEncoder();
+  let closed = false;
+  let tickTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxLifeTimer: ReturnType<typeof setTimeout> | null = null;
+  let tickCount = 0;
+
+  const cleanup = () => {
+    closed = true;
+    if (tickTimer) {
+      clearTimeout(tickTimer);
+      tickTimer = null;
+    }
+    if (maxLifeTimer) {
+      clearTimeout(maxLifeTimer);
+      maxLifeTimer = null;
+    }
+  };
 
   const stream = new ReadableStream({
-    start(controller) {
+    async start(controller) {
       const frozen = clientFrozen || MarketSessionManager.isMarketFrozen(symbol);
-      // 1. Send initial full order flow snapshot keyed strictly by symbol
-      const initialReport = orderFlowEngine.analyzeOrderFlow(symbol);
-      controller.enqueue(
-        encoder.encode(`data: ${JSON.stringify({ type: 'ORDER_FLOW_SNAPSHOT', symbol, isFrozen: frozen, payload: initialReport })}\n\n`)
-      );
 
-      // 2. High-frequency price action stream paused cleanly under Global State Freeze
-      const interval = frozen
-        ? null
-        : setInterval(() => {
-            try {
-              if (MarketSessionManager.isMarketFrozen(symbol)) return;
-              const tick = orderFlowEngine.generateLiveStreamTick(symbol);
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...tick, symbol })}\n\n`));
-            } catch {
-              if (interval) clearInterval(interval);
+      // 1. Pull latest live TradingView quote + candles before computing initial Order Flow snapshot
+      try {
+        const { candles } = await RealMarketDataService.fetchRealLiveCandles(symbol, '1h', 60);
+        if (!closed && candles.length > 0) {
+          LiveMarketFeedManager.setCanonicalFeed(symbol, '1h', candles);
+        }
+      } catch {}
+
+      if (!closed) {
+        const initialReport = orderFlowEngine.analyzeOrderFlow(symbol);
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ type: 'ORDER_FLOW_SNAPSHOT', symbol, isFrozen: frozen, payload: initialReport })}\n\n`)
+        );
+      }
+
+      // 2. Continuous 1-second TradingView-synced Order Flow stream (paused under Global State Freeze)
+      const scheduleNext = () => {
+        if (closed || frozen || MarketSessionManager.isMarketFrozen(symbol)) return;
+        tickTimer = setTimeout(async () => {
+          if (closed || MarketSessionManager.isMarketFrozen(symbol)) return;
+          try {
+            tickCount += 1;
+            const { candles } = await RealMarketDataService.fetchRealLiveCandles(symbol, '1h', 60);
+            if (closed) return;
+            if (candles.length > 0) {
+              LiveMarketFeedManager.setCanonicalFeed(symbol, '1h', candles);
             }
-          }, 900);
+            const tick = orderFlowEngine.generateLiveStreamTick(symbol);
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...tick, symbol })}\n\n`));
 
-      // 3. Periodic snapshot refresh only when market is actively trading
-      const snapshotInterval = frozen
-        ? null
-        : setInterval(() => {
-            try {
-              if (MarketSessionManager.isMarketFrozen(symbol)) return;
+            if (tickCount % 5 === 0) {
               const freshReport = orderFlowEngine.analyzeOrderFlow(symbol);
               controller.enqueue(
                 encoder.encode(`data: ${JSON.stringify({ type: 'ORDER_FLOW_SNAPSHOT', symbol, isFrozen: false, payload: freshReport })}\n\n`)
               );
-            } catch {
-              if (snapshotInterval) clearInterval(snapshotInterval);
             }
-          }, 6000);
+          } catch {
+            cleanup();
+            try { controller.close(); } catch {}
+            return;
+          }
+          scheduleNext();
+        }, 1000);
+      };
 
-      const maxLifeTimer = setTimeout(() => {
-        if (interval) clearInterval(interval);
-        if (snapshotInterval) clearInterval(snapshotInterval);
+      scheduleNext();
+
+      maxLifeTimer = setTimeout(() => {
+        cleanup();
         try {
-          controller.enqueue(encoder.encode('retry: 1200\n\n'));
+          controller.enqueue(encoder.encode('retry: 1000\n\n'));
           controller.close();
         } catch {}
       }, 50000);
 
       // Handle client disconnect / connection close
       req.signal.addEventListener('abort', () => {
-        clearTimeout(maxLifeTimer);
-        if (interval) clearInterval(interval);
-        if (snapshotInterval) clearInterval(snapshotInterval);
+        cleanup();
         try {
           controller.close();
-        } catch {
-          // stream already closed
-        }
+        } catch {}
       });
+    },
+    cancel() {
+      cleanup();
     },
   });
 

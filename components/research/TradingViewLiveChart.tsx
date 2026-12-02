@@ -62,7 +62,9 @@ import { VisionAtlasLabSidebar } from '../infinity-vision/VisionAtlasLabSidebar'
 import { VisionToolsDropdown } from '../infinity-vision/VisionToolsDropdown';
 import {
   evaluateVisionStrategies,
+  lockVisionSetup,
   SetupQualityFilter,
+  unlockVisionSetup,
   VisionStrategyId,
 } from '@/lib/research/VisionStrategiesEngine';
 
@@ -1061,6 +1063,13 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
               }}
               onToggleEntryZone={setShowEntryZoneOverlay}
               onChangeQualityFilter={setQualityFilter}
+              onSelectSetup={(setup) => {
+                lockVisionSetup(canonicalSymbol, setup);
+                setShowEntryZoneOverlay(true);
+              }}
+              onUnlockSetup={(strategyId) => {
+                unlockVisionSetup(canonicalSymbol, strategyId);
+              }}
             />
 
             <button

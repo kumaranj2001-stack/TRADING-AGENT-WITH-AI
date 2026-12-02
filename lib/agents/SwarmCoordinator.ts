@@ -748,11 +748,13 @@ export class SwarmCoordinator {
     // ⚓ Deterministic State-Latching Protocol Check
     const existingLatched = stateLatchingEngine.getLatchedState(pair);
     const isStateLatched = existingLatched && stateLatchingEngine.isLatchedValid(pair, currentPrice);
+    const isEntryLocked = Boolean(isStateLatched && existingLatched?.isActiveTradeLocked);
 
     if (isStateLatched && existingLatched) {
       finalLots = existingLatched.anchoredLots;
       finalStopLoss = existingLatched.anchoredStopLoss;
       finalTakeProfit = existingLatched.anchoredTakeProfit;
+      finalRiskReward = existingLatched.anchoredRiskReward;
       confluenceGrade = existingLatched.anchoredGrade;
       activeDirection = existingLatched.anchoredDirection;
     } else {
@@ -773,15 +775,17 @@ export class SwarmCoordinator {
       }
     }
 
-    // 🎯 Institutional Entry Threshold (Unlimited Profit Potential & Zero-Loss Exposure Protocol)
+    // 🎯 Institutional Entry Threshold
     const pipMultiplier = PIP_VALUES[pair] || (isGold ? 0.10 : isJpy ? 0.01 : 0.0001);
     let calculatedEntry = existingLatched?.anchoredEntryPrice || risk.parameters.entryPrice;
 
-    // 🌊 Enforce tight variance constraint on proposed entry against live spot price
-    const tightSpec = liveMarketAnchorConstraintEngine.getTightVarianceSpec(pair);
-    const entryDeviation = Math.abs(calculatedEntry - currentPrice);
-    if (entryDeviation > tightSpec.maxEntryVariancePoints) {
-      calculatedEntry = currentPrice;
+    // 🌊 Enforce tight variance constraint ONLY when entry is NOT locked on an active trade
+    if (!isEntryLocked) {
+      const tightSpec = liveMarketAnchorConstraintEngine.getTightVarianceSpec(pair);
+      const entryDeviation = Math.abs(calculatedEntry - currentPrice);
+      if (entryDeviation > tightSpec.maxEntryVariancePoints) {
+        calculatedEntry = currentPrice;
+      }
     }
 
     const calcDirection: 'BUY' | 'SELL' = activeDirection === 'SELL' ? 'SELL' : 'BUY';
@@ -811,19 +815,21 @@ export class SwarmCoordinator {
       finalRiskReward = exhaustiveCorpus.unifiedProfitableSetup.riskRewardRatio;
     }
 
-    // 🌊 Enforce Strict Tight Variance on final execution parameters against authoritative spot price
-    const tightExecutionPlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
-      symbol: pair,
-      direction: calcDirection,
-      proposedEntry: calculatedEntry,
-      proposedStopLoss: finalStopLoss,
-      proposedTakeProfit1: finalTakeProfit,
-      customSpotPrice: currentPrice,
-    });
-    calculatedEntry = tightExecutionPlan.entryPrice;
-    finalStopLoss = tightExecutionPlan.stopLoss;
-    finalTakeProfit = tightExecutionPlan.takeProfit1;
-    finalRiskReward = tightExecutionPlan.riskRewardRatio;
+    // 🌊 Enforce Strict Tight Variance ONLY when setup is not locked
+    if (!isEntryLocked) {
+      const tightExecutionPlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
+        symbol: pair,
+        direction: calcDirection,
+        proposedEntry: calculatedEntry,
+        proposedStopLoss: finalStopLoss,
+        proposedTakeProfit1: finalTakeProfit,
+        customSpotPrice: currentPrice,
+      });
+      calculatedEntry = tightExecutionPlan.entryPrice;
+      finalStopLoss = tightExecutionPlan.stopLoss;
+      finalTakeProfit = tightExecutionPlan.takeProfit1;
+      finalRiskReward = tightExecutionPlan.riskRewardRatio;
+    }
 
     // 🔬 Strict Automated Signal Validation Module Reconciliation:
     // Reconciles live multi-asset stream against technical/fundamental engines,
@@ -917,19 +923,22 @@ export class SwarmCoordinator {
       risk.verdict !== 'VETOED'
     );
 
-    const hardGateBlocked =
-      failSafePauseActive ||
-      !preTradeGuards.executionAllowed ||
-      activeDirection === 'HOLD' ||
-      !mtfAligned ||
-      !orderFlowConfirmed ||
-      overallConfidence < 48 ||
-      finalRiskReward < 1.5 ||
-      risk.verdict === 'VETOED' ||
-      !riskWorkflowCompleted ||
-      !riskGovernanceGatekeeper.passed ||
-      chiefReviewerAudit.status === 'VETOED' ||
-      !preExecutionFilter.allowed;
+    const hardGateBlocked = isEntryLocked
+      ? false
+      : (
+          failSafePauseActive ||
+          !preTradeGuards.executionAllowed ||
+          activeDirection === 'HOLD' ||
+          !mtfAligned ||
+          !orderFlowConfirmed ||
+          overallConfidence < 48 ||
+          finalRiskReward < 1.5 ||
+          risk.verdict === 'VETOED' ||
+          !riskWorkflowCompleted ||
+          !riskGovernanceGatekeeper.passed ||
+          chiefReviewerAudit.status === 'VETOED' ||
+          !preExecutionFilter.allowed
+        );
 
     const orderType: 'BUY_MARKET' | 'SELL_MARKET' | 'NONE' = hardGateBlocked
       ? 'NONE'
@@ -938,9 +947,15 @@ export class SwarmCoordinator {
       : 'BUY_MARKET';
 
     const executionAuthorized = !hardGateBlocked;
-    const executionStatus: 'READY' | 'EXECUTED' | 'VETOED' = hardGateBlocked ? 'VETOED' : 'READY';
+    const executionStatus: 'READY' | 'EXECUTED' | 'VETOED' = hardGateBlocked
+      ? 'VETOED'
+      : isEntryLocked
+      ? 'EXECUTED'
+      : 'READY';
 
-    if (hardGateBlocked) {
+    if (isEntryLocked && existingLatched) {
+      finalLots = existingLatched.anchoredLots;
+    } else if (hardGateBlocked) {
       finalLots = 0;
       unifiedDecision.direction = 'HOLD';
       unifiedDecision.recommendedAction = `${
@@ -998,19 +1013,26 @@ export class SwarmCoordinator {
       }
     }
 
-    const invValidated = validateDirectionalInvariants({
-      symbol: pair,
-      direction: finalEmittedDirection,
-      entry: calculatedEntry,
-      stopLoss: finalStopLoss,
-      takeProfit: finalTakeProfit,
-      atr: technical.indicators?.atr,
-    });
+    if (!isEntryLocked) {
+      const invValidated = validateDirectionalInvariants({
+        symbol: pair,
+        direction: finalEmittedDirection,
+        entry: calculatedEntry,
+        stopLoss: finalStopLoss,
+        takeProfit: finalTakeProfit,
+        atr: technical.indicators?.atr,
+      });
 
-    calculatedEntry = invValidated.entry;
-    finalStopLoss = invValidated.stopLoss;
-    finalTakeProfit = invValidated.takeProfit;
-    finalRiskReward = finalEmittedDirection === 'HOLD' ? 0 : invValidated.rrRatio;
+      calculatedEntry = invValidated.entry;
+      finalStopLoss = invValidated.stopLoss;
+      finalTakeProfit = invValidated.takeProfit;
+      finalRiskReward = finalEmittedDirection === 'HOLD' ? 0 : invValidated.rrRatio;
+    } else if (existingLatched) {
+      calculatedEntry = existingLatched.anchoredEntryPrice;
+      finalStopLoss = existingLatched.anchoredStopLoss;
+      finalTakeProfit = existingLatched.anchoredTakeProfit;
+      finalRiskReward = existingLatched.anchoredRiskReward;
+    }
 
     // Reconcile Unified High-Conviction Setup strictly with final direction & constrained SL/TP
     const finalDirectionForSetup: 'BUY' | 'SELL' | 'HOLD' = finalEmittedDirection;
@@ -1158,14 +1180,16 @@ export class SwarmCoordinator {
         timestamp: new Date().toISOString(),
         latencyMs: streamLatencyMs,
         activeDesksCount: 8,
-        autonomousCadenceSeconds: 1.5,
+        autonomousCadenceSeconds: 1.0,
         executionReadiness: !failSafePauseActive && executionAuthorized,
         isAutonomousLooping: true,
       },
     };
 
-    // Only latch actionable validated setups; release latch immediately if paused/HOLD
-    if (hardGateBlocked || finalEmittedDirection === 'HOLD') {
+    // Only latch actionable validated setups; NEVER purge or overwrite an active locked trade entry until formal exit
+    if (isEntryLocked && existingLatched) {
+      consensusResult.latchedState = existingLatched;
+    } else if (hardGateBlocked || finalEmittedDirection === 'HOLD') {
       stateLatchingEngine.purgeLatch(pair);
     } else {
       const finalLatched = (isStateLatched && existingLatched) 

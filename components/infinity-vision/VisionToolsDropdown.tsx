@@ -36,6 +36,7 @@ export interface VisionToolsDropdownProps {
   onToggleEntryZone: (enabled: boolean) => void;
   onChangeQualityFilter: (filter: SetupQualityFilter) => void;
   onSelectSetup?: (setup: VisionStrategySetup) => void;
+  onUnlockSetup?: (strategyId: VisionStrategyId) => void;
 }
 
 const STRATEGY_ICONS: Record<VisionStrategyId, React.ReactNode> = {
@@ -59,6 +60,7 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
   onToggleEntryZone,
   onChangeQualityFilter,
   onSelectSetup,
+  onUnlockSetup,
 }) => {
   const isLight = theme === 'light';
   const [isOpen, setIsOpen] = useState(false);
@@ -406,30 +408,60 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
               {summary.filteredSetups.length > 0 && (
                 <div className="space-y-1.5 pt-1 border-t border-slate-200/80 dark:border-terminal-border/80">
                   {summary.filteredSetups.slice(0, 3).map((setup) => (
-                    <button
+                    <div
                       key={setup.id}
-                      type="button"
                       onClick={() => onSelectSetup?.(setup)}
-                      className={`w-full text-left p-2 rounded-xl border text-[10px] font-mono transition-colors ${
-                        isLight
-                          ? 'bg-slate-50 border-slate-200 hover:border-cyan-400 text-slate-800'
-                          : 'bg-terminal-900 border-terminal-border hover:border-cyan-500/60 text-slate-200'
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectSetup?.(setup);
+                        }
+                      }}
+                      className={`w-full text-left p-2 rounded-xl border text-[10px] font-mono transition-colors cursor-pointer ${
+                        setup.isLocked
+                          ? isLight
+                            ? 'bg-cyan-50 border-cyan-400 text-slate-900'
+                            : 'bg-cyan-950/30 border-cyan-500/70 text-slate-100'
+                          : isLight
+                            ? 'bg-slate-50 border-slate-200 hover:border-cyan-400 text-slate-800'
+                            : 'bg-terminal-900 border-terminal-border hover:border-cyan-500/60 text-slate-200'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="font-bold truncate">
                           {setup.strategyLabel} • {setup.direction}
+                          {setup.isLocked && (
+                            <span className="ml-1.5 px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 text-[8.5px]">
+                              LOCKED
+                            </span>
+                          )}
                         </span>
-                        <span className={`px-1.5 py-0.2 rounded border text-[9px] font-bold ${gradeBadgeClass(setup.grade)}`}>
-                          {setup.grade} • 1:{setup.riskReward}
-                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {setup.isLocked && onUnlockSetup && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUnlockSetup(setup.strategyId);
+                              }}
+                              className="px-1.5 py-0.2 rounded border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 text-[8.5px] font-bold"
+                            >
+                              Unlock
+                            </button>
+                          )}
+                          <span className={`px-1.5 py-0.2 rounded border text-[9px] font-bold ${gradeBadgeClass(setup.grade)}`}>
+                            {setup.grade} • 1:{setup.riskReward}
+                          </span>
+                        </div>
                       </div>
                       <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 mt-1 text-slate-400">
                         <span>Entry <strong className="text-cyan-400">{setup.entryPrice.toFixed(dec)}</strong></span>
                         <span>SL <strong className="text-rose-400">{setup.stopLoss.toFixed(dec)}</strong></span>
                         <span>TP1 <strong className="text-emerald-400">{setup.target1.toFixed(dec)}</strong></span>
                       </div>
-                    </button>
+                    </div>
                   ))}
                 </div>
               )}

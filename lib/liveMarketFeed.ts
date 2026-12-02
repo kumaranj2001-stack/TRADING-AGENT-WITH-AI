@@ -45,7 +45,11 @@ export class LiveMarketFeedManager {
   private static canonicalCandles: Map<string, Candle[]> = new Map();
   private static canonicalPrices: Map<CurrencyPair, number> = new Map();
   private static listeners: Set<FeedListener> = new Set();
+  private static ratesListeners: Set<(rates: any[]) => void> = new Set();
+  private static latestRates: any[] = [];
   private static activeTicker: NodeJS.Timeout | null = null;
+  private static marketEventSource: EventSource | null = null;
+  private static lastSseFrameTimestamp: number = 0;
   private static currentPair: CurrencyPair = 'EUR/USD';
   private static currentTimeframe: TimeFrame = '1h';
   private static lastTickTimestamp: number = Date.now();
@@ -244,6 +248,47 @@ export class LiveMarketFeedManager {
   }
 
   /**
+   * Subscribe to synchronized multi-asset TradingView rates (drives TickerBar & cross-asset momentum).
+   */
+  public static subscribeRates(listener: (rates: any[]) => void): () => void {
+    this.ratesListeners.add(listener);
+    if (this.latestRates.length > 0) {
+      listener([...this.latestRates]);
+    }
+    return () => {
+      this.ratesListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Update batch live prices & bid/ask spreads across all supported instruments in the canonical store.
+   */
+  public static updateLiveQuotes(
+    quotes: Array<{ pair: CurrencyPair; price: number; bid?: number; ask?: number; source?: string }>
+  ): void {
+    if (!Array.isArray(quotes) || quotes.length === 0) return;
+    const now = Date.now();
+    for (const q of quotes) {
+      if (!q?.pair || !Number.isFinite(q.price) || q.price <= 0) continue;
+      this.canonicalPrices.set(q.pair, q.price);
+      const ba =
+        q.bid && q.ask && q.ask > q.bid
+          ? { bid: q.bid, ask: q.ask }
+          : this.getCanonicalBidAsk(q.pair);
+      canonicalMarketStore.publishQuote({
+        symbol: q.pair,
+        timeframe: this.currentTimeframe,
+        bid: ba.bid,
+        ask: ba.ask,
+        mid: q.price,
+        timestamp: now,
+        source: q.source || 'TRADINGVIEW_BATCH_SYNC',
+        latencyMs: 12,
+      });
+    }
+  }
+
+  /**
    * Subscribe to WebSocket connection telemetry.
    */
   public static subscribeWebSocketTelemetry(listener: WebSocketTelemetryListener): () => void {
@@ -275,7 +320,7 @@ export class LiveMarketFeedManager {
   public static startLiveFeed(
     pair: CurrencyPair,
     timeframe: TimeFrame,
-    tickIntervalMs: number = 1800
+    tickIntervalMs: number = 1000
   ): () => void {
     this.currentPair = pair;
     this.currentTimeframe = timeframe;
@@ -285,19 +330,27 @@ export class LiveMarketFeedManager {
       this.activeTicker = null;
     }
 
+    if (this.marketEventSource) {
+      try {
+        this.marketEventSource.close();
+      } catch {}
+      this.marketEventSource = null;
+    }
+
     canonicalMarketStore.setActiveContext(pair, timeframe);
 
-    // Connect WebSocket streaming pipeline
+    // Connect WebSocket / 1s SSE streaming pipeline
     this.updateWsTelemetry({
       isConnected: true,
       status: 'LIVE_STREAMING',
-      endpoint: `wss://stream.qri-trader.internal/market/${pair.toLowerCase().replace('/', '')}`,
+      protocol: 'Direct Real-Time Streaming',
+      endpoint: `/api/market/stream?pair=${pair}&timeframe=${timeframe}`,
       latencyMs: 12,
     });
 
     const session = MarketSessionManager.getMarketSessionInfo(pair);
 
-    // ❄️ Global State Freeze: Pause all tick intervals and synthetic micro-tickers cleanly while frozen
+    // ❄️ Global State Freeze: Pause all tick intervals and SSE streams cleanly while frozen
     if (session.isFrozen) {
       const key = `${this.currentPair}_${this.currentTimeframe}`;
       const candles = this.canonicalCandles.get(key) || [];
@@ -347,10 +400,107 @@ export class LiveMarketFeedManager {
       };
     }
 
+    // In browser runtime: connect 1-second authoritative TradingView SSE /api/market/stream
+    if (typeof window !== 'undefined' && typeof EventSource !== 'undefined') {
+      try {
+        const url = `/api/market/stream?pair=${encodeURIComponent(pair)}&timeframe=${encodeURIComponent(timeframe)}&count=60`;
+        const es = new EventSource(url);
+        this.marketEventSource = es;
+
+        es.onmessage = (msg) => {
+          try {
+            const data = JSON.parse(msg.data);
+            // Atomic Symbol Guard: discard frames belonging to prior pair or timeframe
+            if (!data || data.symbol !== this.currentPair || data.timeframe !== this.currentTimeframe) {
+              return;
+            }
+            if (MarketSessionManager.isMarketFrozen(this.currentPair)) {
+              this.stopLiveFeed();
+              return;
+            }
+
+            const incomingCandles: Candle[] = Array.isArray(data.candles) ? data.candles : [];
+            const livePrice = Number(data.livePrice);
+            if (!Number.isFinite(livePrice) || livePrice <= 0) return;
+
+            const key = `${this.currentPair}_${this.currentTimeframe}`;
+            if (incomingCandles.length > 0) {
+              this.canonicalCandles.set(key, incomingCandles);
+            }
+            this.canonicalPrices.set(this.currentPair, livePrice);
+
+            if (Array.isArray(data.rates) && data.rates.length > 0) {
+              this.latestRates = data.rates;
+              this.updateLiveQuotes(data.rates);
+              this.ratesListeners.forEach(fn => fn([...data.rates]));
+            }
+
+            const now = Date.now();
+            this.lastTickTimestamp = now;
+            this.lastSseFrameTimestamp = now;
+            this.totalWsTicksReceived++;
+            const latencyMs = typeof data.latencyMs === 'number' ? data.latencyMs : 12;
+
+            const bid = typeof data.bid === 'number' && data.bid > 0 ? data.bid : this.getCanonicalBidAsk(this.currentPair).bid;
+            const ask = typeof data.ask === 'number' && data.ask > bid ? data.ask : this.getCanonicalBidAsk(this.currentPair).ask;
+
+            canonicalMarketStore.publishQuote({
+              symbol: this.currentPair,
+              timeframe: this.currentTimeframe,
+              bid,
+              ask,
+              mid: livePrice,
+              candles: incomingCandles.length > 0 ? incomingCandles : this.getCanonicalCandles(this.currentPair, this.currentTimeframe),
+              timestamp: now,
+              source: data.dataSource || 'TRADINGVIEW_SSE_1S',
+              latencyMs,
+            });
+
+            this.updateWsTelemetry({
+              isConnected: true,
+              status: 'LIVE_STREAMING',
+              ticksCount: this.totalWsTicksReceived,
+              latencyMs,
+            });
+
+            const activeCandles = incomingCandles.length > 0 ? incomingCandles : this.getCanonicalCandles(this.currentPair, this.currentTimeframe);
+            const activeLastCandle = activeCandles[activeCandles.length - 1];
+            if (activeLastCandle) {
+              const event: MarketFeedTickEvent = {
+                pair: this.currentPair,
+                timeframe: this.currentTimeframe,
+                livePrice,
+                candle: activeLastCandle,
+                candles: activeCandles,
+                change24h: typeof data.change24h === 'number' ? data.change24h : 0,
+                timestamp: now,
+                isFrozen: Boolean(data.isFrozen),
+                sourceProtocol: 'DIRECT_STREAM',
+                latencyMs,
+              };
+              this.listeners.forEach(fn => fn(event));
+            }
+          } catch {
+            // Ignore malformed SSE chunk safely
+          }
+        };
+
+        es.onerror = () => {
+          this.updateWsTelemetry({ status: 'RECONNECTING' });
+        };
+      } catch {
+        // Fallback to local canonical interval below
+      }
+    }
+
     this.activeTicker = setInterval(() => {
       // Stop immediately if Global State Freeze engages
       if (MarketSessionManager.isMarketFrozen(this.currentPair)) {
         this.stopLiveFeed();
+        return;
+      }
+      // Yield to live /api/market/stream SSE whenever fresh frames are arriving (< 2500ms old)
+      if (this.marketEventSource && Date.now() - this.lastSseFrameTimestamp < 2500) {
         return;
       }
 
@@ -424,20 +574,23 @@ export class LiveMarketFeedManager {
     }, tickIntervalMs);
 
     return () => {
-      if (this.activeTicker) {
-        clearInterval(this.activeTicker);
-        this.activeTicker = null;
-      }
+      this.stopLiveFeed();
     };
   }
 
   /**
-   * Stop the active ticker.
+   * Stop the active ticker and SSE stream cleanly.
    */
   public static stopLiveFeed(): void {
     if (this.activeTicker) {
       clearInterval(this.activeTicker);
       this.activeTicker = null;
+    }
+    if (this.marketEventSource) {
+      try {
+        this.marketEventSource.close();
+      } catch {}
+      this.marketEventSource = null;
     }
     this.updateWsTelemetry({ status: 'STANDBY' });
   }
@@ -491,16 +644,24 @@ export class LiveMarketFeedManager {
       latched = stateLatchingEngine.latchConsensus(pair, consensus, undefined, RECALIBRATION_INTERVAL_SECONDS / 60);
     }
 
-    // Directional Parity Protocol: Preserve HOLD/VETO states while aligning active directional trades
-    let definitiveDirection: 'BUY' | 'SELL' | 'HOLD';
-    const isHardVetoed =
-      consensus.executionSignal?.status === 'VETOED' ||
-      consensus.agents?.risk?.verdict === 'VETOED' ||
-      consensus.chiefReviewerAudit?.status === 'VETOED' ||
-      consensus.consensusDirection === 'HOLD' ||
-      consensus.overallConfidence < 68;
+    const isEntryLocked = Boolean(latched?.isLatched && latched?.isActiveTradeLocked);
 
-    if (isHardVetoed) {
+    // Directional Parity Protocol: Preserve LOCKED active trade entries unconditionally until formal exit;
+    // otherwise preserve HOLD/VETO states while aligning non-locked setups.
+    let definitiveDirection: 'BUY' | 'SELL' | 'HOLD';
+    const isHardVetoed = isEntryLocked
+      ? false
+      : (
+          consensus.executionSignal?.status === 'VETOED' ||
+          consensus.agents?.risk?.verdict === 'VETOED' ||
+          consensus.chiefReviewerAudit?.status === 'VETOED' ||
+          consensus.consensusDirection === 'HOLD' ||
+          consensus.overallConfidence < 68
+        );
+
+    if (isEntryLocked) {
+      definitiveDirection = latched.anchoredDirection;
+    } else if (isHardVetoed) {
       definitiveDirection = 'HOLD';
     } else if (consensus.debateSynthesis?.definitiveBias === 'SELL' || consensus.unifiedDecision?.direction === 'SELL' || consensus.consensusDirection === 'SELL') {
       definitiveDirection = 'SELL';
@@ -510,8 +671,8 @@ export class LiveMarketFeedManager {
       definitiveDirection = latched.anchoredDirection;
     }
 
-    // If consensus shifted direction relative to old latch, release and re-latch in fresh direction
-    if (definitiveDirection !== 'HOLD' && latched.anchoredDirection !== definitiveDirection) {
+    // If consensus shifted direction relative to old unlocked latch, release and re-latch in fresh direction
+    if (!isEntryLocked && definitiveDirection !== 'HOLD' && latched.anchoredDirection !== definitiveDirection) {
       stateLatchingEngine.releaseLatch(pair, `Directional synchronization: Swarm definitive bias is ${definitiveDirection}`);
       latched = stateLatchingEngine.latchConsensus(pair, { ...consensus, consensusDirection: definitiveDirection }, undefined, RECALIBRATION_INTERVAL_SECONDS / 60);
     }
@@ -526,23 +687,34 @@ export class LiveMarketFeedManager {
     const isBuy = direction === 'BUY';
     const targetOrderType: 'SELL_MARKET' | 'BUY_MARKET' | 'NONE' = isSell ? 'SELL_MARKET' : isBuy ? 'BUY_MARKET' : 'NONE';
 
-    // 🌊 UNIVERSAL REAL-TIME TIGHT-VARIANCE CONSTRAINT PROTOCOL:
-    // Candidate entry, stop loss, and profit targets are strictly bound to live spot price.
-    const constrainedPlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
-      symbol: pair,
-      direction: isSell ? 'SELL' : 'BUY',
-      proposedEntry: livePrice,
-      proposedStopLoss: latched.anchoredStopLoss,
-      proposedTakeProfit1: latched.anchoredTakeProfit,
-      customSpotPrice: livePrice,
-    });
+    // 🌊 UNIVERSAL REAL-TIME TIGHT-VARIANCE CONSTRAINT PROTOCOL (only when setup is NOT entry-locked):
+    // When an entry is actively locked, entry/SL/TP remain 100% immutable until formal exit conditions are met.
+    let liveEntryPrice: number;
+    let dynamicStopLoss: number;
+    let dynamicTakeProfit: number;
+    let anchoredRiskReward: number;
 
-    const liveEntryPrice = constrainedPlan.entryPrice;
-    const dynamicStopLoss = constrainedPlan.stopLoss;
-    const dynamicTakeProfit = constrainedPlan.takeProfit1;
-    const anchoredRiskReward = constrainedPlan.riskRewardRatio;
-    const effectiveStopDist = constrainedPlan.stopLossDistancePoints;
-    const effectiveTargetDist = constrainedPlan.takeProfit1DistancePoints;
+    if (isEntryLocked) {
+      liveEntryPrice = latched.anchoredEntryPrice;
+      dynamicStopLoss = latched.anchoredStopLoss;
+      dynamicTakeProfit = latched.anchoredTakeProfit;
+      anchoredRiskReward = latched.anchoredRiskReward;
+    } else {
+      const constrainedPlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
+        symbol: pair,
+        direction: isSell ? 'SELL' : 'BUY',
+        proposedEntry: livePrice,
+        proposedStopLoss: latched.anchoredStopLoss,
+        proposedTakeProfit1: latched.anchoredTakeProfit,
+        customSpotPrice: livePrice,
+      });
+
+      liveEntryPrice = constrainedPlan.entryPrice;
+      dynamicStopLoss = constrainedPlan.stopLoss;
+      dynamicTakeProfit = constrainedPlan.takeProfit1;
+      anchoredRiskReward = constrainedPlan.riskRewardRatio;
+    }
+
     const safeLots = isHardVetoed ? 0 : Math.max(0.01, latched.anchoredLots || 0.02);
     const anchoredGrade = latched.anchoredGrade || (isHardVetoed ? 'D' : 'A');
 
@@ -551,7 +723,7 @@ export class LiveMarketFeedManager {
       ...consensus.executionSignal,
       orderType: targetOrderType,
       authorized: !isHardVetoed && targetOrderType !== 'NONE',
-      status: isHardVetoed ? ('VETOED' as const) : ('READY' as const),
+      status: isHardVetoed ? ('VETOED' as const) : (isEntryLocked ? ('EXECUTED' as const) : ('READY' as const)),
       entry: liveEntryPrice,
       stopLoss: dynamicStopLoss,
       takeProfit: dynamicTakeProfit,
@@ -568,8 +740,8 @@ export class LiveMarketFeedManager {
       anchoredTakeProfit: dynamicTakeProfit,
       anchoredRiskReward,
       anchoredLots: safeLots,
-      s1Floor: isSell ? dynamicTakeProfit : dynamicStopLoss,
-      resistanceCeiling: isSell ? dynamicStopLoss : dynamicTakeProfit,
+      s1Floor: isEntryLocked ? latched.s1Floor : (isSell ? dynamicTakeProfit : dynamicStopLoss),
+      resistanceCeiling: isEntryLocked ? latched.resistanceCeiling : (isSell ? dynamicStopLoss : dynamicTakeProfit),
     };
 
     // Realistic analytical targets strictly aligned to trade direction and close proximity
@@ -585,11 +757,13 @@ export class LiveMarketFeedManager {
       passed: true,
       symbol: pair,
       proposedEntry: liveEntryPrice,
-      livePrice: liveEntryPrice,
-      pipDistance: 0,
+      livePrice,
+      pipDistance: Number((Math.abs(livePrice - liveEntryPrice) / pipMultiplier).toFixed(1)),
       minBandPips: consensus.entryProximityFilter?.minBandPips ?? 10,
       status: consensus.entryProximityFilter?.status ?? 'APPROVED_WITHIN_BAND',
-      toleranceBandDescription: consensus.entryProximityFilter?.toleranceBandDescription ?? 'Real-time entry aligned to live market feed',
+      toleranceBandDescription: isEntryLocked
+        ? `LOCKED ACTIVE ENTRY @ ${liveEntryPrice} (Immutable until formal exit)`
+        : (consensus.entryProximityFilter?.toleranceBandDescription ?? 'Real-time entry aligned to live market feed'),
       unlimitedProfitPotential: true,
       profitCapEnforced: false,
       zeroLossExposureEliminated: true,
@@ -681,11 +855,25 @@ export class LiveMarketFeedManager {
         }
       : undefined;
 
+    const updatedCanonicalSignal = consensus.canonicalSignal
+      ? {
+          ...consensus.canonicalSignal,
+          direction,
+          grade: anchoredGrade,
+          entry: liveEntryPrice,
+          stopLoss: dynamicStopLoss,
+          takeProfit: dynamicTakeProfit,
+          rrRatio: anchoredRiskReward,
+          lotSize: safeLots,
+        }
+      : consensus.canonicalSignal;
+
     return {
       ...consensus,
       currentPrice: livePrice,
       consensusDirection: direction,
       confluenceGrade: anchoredGrade,
+      canonicalSignal: updatedCanonicalSignal,
       executionSignal: updatedExecutionSignal,
       unifiedDecision: updatedUnifiedDecision,
       debateSynthesis: updatedDebateSynthesis,

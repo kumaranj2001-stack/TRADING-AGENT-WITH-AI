@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { resolveInstitutionalAssetContext } from '@/lib/institutional/helpers';
 import { institutionalHubService } from '@/lib/institutional/InstitutionalHubService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import type { CurrencyPair, TimeFrame } from '@/lib/types';
 
@@ -16,14 +17,41 @@ export async function GET(req: NextRequest) {
   const clientFrozen = searchParams.get('frozen') === '1';
 
   const encoder = new TextEncoder();
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let maxLifeTimer: ReturnType<typeof setTimeout> | null = null;
+  let closed = false;
   let seq = 0;
 
+  const cleanup = () => {
+    closed = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (maxLifeTimer) {
+      clearTimeout(maxLifeTimer);
+      maxLifeTimer = null;
+    }
+  };
+
   const stream = new ReadableStream({
-    start(controller) {
-      const sendFrame = () => {
+    async start(controller) {
+      const sendFrame = async () => {
+        if (closed) return;
         const t0 = performance.now();
         seq += 1;
+        const preCtx = resolveInstitutionalAssetContext(symbol, timeframe);
+        const targetPair = preCtx.symbol as CurrencyPair;
+        try {
+          const { candles } = await RealMarketDataService.fetchRealLiveCandles(targetPair, timeframe, 60);
+          if (!closed && candles.length > 0) {
+            LiveMarketFeedManager.setCanonicalFeed(targetPair, timeframe, candles);
+          }
+        } catch {
+          // Use latest canonical cache if upstream times out transiently
+        }
+        if (closed) return;
+
         const ctx = resolveInstitutionalAssetContext(symbol, timeframe);
         const isFrozen = clientFrozen || MarketSessionManager.isMarketFrozen(ctx.symbol as CurrencyPair);
         const tickSpot = Number(ctx.spotPrice.toFixed(ctx.decimals));
@@ -51,41 +79,39 @@ export async function GET(req: NextRequest) {
           altAlphaScore: enrichment.altDataAlphaScore,
           timestamp: Date.now(),
         };
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        } catch {
+          cleanup();
+        }
       };
 
-      sendFrame();
-      if (!clientFrozen && !MarketSessionManager.isMarketFrozen(symbol as CurrencyPair)) {
-        timer = setInterval(() => {
-          if (clientFrozen || MarketSessionManager.isMarketFrozen(symbol as CurrencyPair)) {
-            if (timer) {
-              clearInterval(timer);
-              timer = null;
-            }
-            return;
-          }
-          sendFrame();
-        }, 1200);
-      }
+      const scheduleNext = () => {
+        if (closed || clientFrozen || MarketSessionManager.isMarketFrozen(symbol as CurrencyPair)) return;
+        timer = setTimeout(async () => {
+          await sendFrame();
+          scheduleNext();
+        }, 1000);
+      };
+
+      await sendFrame();
+      scheduleNext();
 
       // Graceful close before Vercel 60s limit so EventSource reconnects cleanly
-      const maxLifeTimer = setTimeout(() => {
-        if (timer) {
-          clearInterval(timer);
-          timer = null;
-        }
+      maxLifeTimer = setTimeout(() => {
+        cleanup();
         try {
-          controller.enqueue(encoder.encode('retry: 1200\n\n'));
+          controller.enqueue(encoder.encode('retry: 1000\n\n'));
           controller.close();
         } catch {}
       }, 50000);
-      req.signal.addEventListener('abort', () => clearTimeout(maxLifeTimer));
+      req.signal.addEventListener('abort', () => {
+        cleanup();
+        try { controller.close(); } catch {}
+      });
     },
     cancel() {
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-      }
+      cleanup();
     },
   });
 

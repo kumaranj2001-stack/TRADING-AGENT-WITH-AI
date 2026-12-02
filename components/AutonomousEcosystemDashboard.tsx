@@ -30,6 +30,7 @@ import {
   Sparkles 
 } from 'lucide-react';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
+import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { AGENT_PERSONA_SPECS, AgentRoleType } from '@/lib/reasoning/AgentPersonaSpecs';
 
 export interface AutonomousEcosystemDashboardProps {
@@ -54,7 +55,9 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
 
   const fetchTelemetry = async () => {
     try {
-      const res = await fetch('/api/autonomous-ecosystem');
+      const res = await fetch(
+        `/api/autonomous-ecosystem?symbol=${encodeURIComponent(selectedPair)}&timeframe=${encodeURIComponent(timeframe)}`
+      );
       if (res.ok) {
         const data = await res.json();
         setTelemetry(data);
@@ -68,9 +71,13 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
 
   useEffect(() => {
     fetchTelemetry();
-    const interval = setInterval(fetchTelemetry, 6000);
+    const interval = setInterval(() => {
+      if (!MarketSessionManager.isMarketFrozen(selectedPair)) {
+        void fetchTelemetry();
+      }
+    }, 1500);
     return () => clearInterval(interval);
-  }, []);
+  }, [selectedPair, timeframe]);
 
   const handleRunCycle = async () => {
     setIsExecutingCycle(true);

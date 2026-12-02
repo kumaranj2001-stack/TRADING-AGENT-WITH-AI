@@ -24,7 +24,9 @@ import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAn
 import { BrowserStorageManager } from '@/lib/browserStorage';
 import {
   evaluateVisionStrategies,
+  lockVisionSetup,
   SetupQualityFilter,
+  unlockVisionSetup,
   VisionStrategyId,
 } from '@/lib/research/VisionStrategiesEngine';
 
@@ -201,7 +203,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
     [unifiedStrategyMode, activeStrategies, showEntryZoneOverlay, qualityFilter, strategySummary.filteredSetups]
   );
 
-  // 🔄 Architecturally synchronize Vision Atlas with AI Multi-Agent Research Engine outputs
+  // 🔄 Architecturally synchronize Vision Atlas with AI Multi-Agent Research Engine continuously (3s cadence when unfrozen)
   useEffect(() => {
     let cancelled = false;
     const syncResearchReport = async () => {
@@ -225,8 +227,14 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       }
     };
     syncResearchReport();
+    const timer = setInterval(() => {
+      if (!cancelled && !MarketSessionManager.isMarketFrozen(selectedPair)) {
+        void syncResearchReport();
+      }
+    }, 3000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [selectedPair, selectedTf]);
 
@@ -544,6 +552,15 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
           },
           onToggleEntryZone: setShowEntryZoneOverlay,
           onChangeQualityFilter: setQualityFilter,
+          onSelectSetup: (setup) => {
+            lockVisionSetup(selectedPair, setup);
+            setShowEntryZoneOverlay(true);
+            setLiveCandles((prev) => [...prev]);
+          },
+          onUnlockSetup: (strategyId) => {
+            unlockVisionSetup(selectedPair, strategyId);
+            setLiveCandles((prev) => [...prev]);
+          },
         }}
         theme={theme}
         onToggleTheme={handleToggleTheme}

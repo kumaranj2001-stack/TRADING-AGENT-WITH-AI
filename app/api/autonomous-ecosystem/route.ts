@@ -13,10 +13,41 @@ import { continuousFineTuningPipeline } from '@/lib/memory/ContinuousFineTuningP
 import { deterministicRiskFirewall } from '@/lib/governance/DeterministicRiskFirewall';
 import { hardwareKillSwitch } from '@/lib/governance/HardwareKillSwitch';
 import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { BASE_PRICES } from '@/lib/marketData';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 
-export async function GET() {
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
   try {
+    const { searchParams } = new URL(req.url);
+    const rawSymbol = searchParams.get('symbol') || 'XAU/USD';
+    const rawTf = searchParams.get('timeframe') || '1h';
+    const symbol: CurrencyPair = (rawSymbol in BASE_PRICES) ? (rawSymbol as CurrencyPair) : 'XAU/USD';
+    const timeframe: TimeFrame = (['1m', '5m', '15m', '1h', '4h', '1d'].includes(rawTf)) ? (rawTf as TimeFrame) : '1h';
+
+    let liveSpotPrice = LiveMarketFeedManager.getCanonicalPrice(symbol);
+    let momentumBps = 0;
+    let candleSource = 'CANONICAL_CACHE';
+
+    try {
+      const { candles, livePrice, dataSource } = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 40);
+      if (candles.length > 0) {
+        LiveMarketFeedManager.setCanonicalFeed(symbol, timeframe, candles);
+        liveSpotPrice = livePrice;
+        candleSource = dataSource || 'TRADINGVIEW_YAHOO_OHLCV';
+        const last = candles[candles.length - 1];
+        const prev = candles[Math.max(0, candles.length - 2)];
+        if (prev.close > 0) {
+          momentumBps = Number((((last.close - prev.close) / prev.close) * 10000).toFixed(2));
+        }
+      }
+    } catch {
+      // Fallback cleanly to latest canonical price
+    }
+
     const perceptionStats = marketVectorGraphStore.getStats();
     const credibilityProfiles = metaControllerCredibilityEngine.getAllProfiles();
     const brokerTelemetry = institutionalBrokerBridge.getTelemetry();
@@ -32,12 +63,17 @@ export async function GET() {
     const { unifiedLedgerService } = await import('@/lib/ledger/UnifiedLedgerService');
     const unifiedLedger = unifiedLedgerService.getSnapshot();
     const { executionPreTradeGuards } = await import('@/lib/governance/ExecutionPreTradeGuards');
-    const preTradeGuards = executionPreTradeGuards.evaluateAllGuards('XAU/USD');
+    const preTradeGuards = executionPreTradeGuards.evaluateAllGuards(symbol);
 
     return NextResponse.json({
       status: 'ONLINE',
       timestamp: Date.now(),
       ecosystemVersion: '5.0.0-AUTONOMOUS-EVOLVING',
+      activeSymbol: symbol,
+      timeframe,
+      liveSpotPrice,
+      momentumBps,
+      dataSource: candleSource,
       preTradeGuards,
       layer1Perception: {
         vectorGraphStats: perceptionStats,

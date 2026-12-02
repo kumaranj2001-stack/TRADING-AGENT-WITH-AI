@@ -2082,6 +2082,10 @@ export interface LatchedTradeState {
   anchoredTakeProfit: number;
   anchoredRiskReward: number;
   anchoredLots: number;
+  isActiveTradeLocked?: boolean;
+  lockedTradeId?: string;
+  lockedAtEpochMs?: number;
+  exitConditionStatus?: 'ACTIVE_LOCKED' | 'EXITED_TP' | 'EXITED_SL' | 'EXITED_INVALIDATION' | 'EXITED_MANUAL';
   resistanceCeiling: number; // For Sell setup: upper structural invalidation ceiling
   s1Floor: number;           // For Buy setup: lower structural invalidation floor
   winProbabilityPercent: number; // Monte Carlo win probability (e.g. 74.5%)

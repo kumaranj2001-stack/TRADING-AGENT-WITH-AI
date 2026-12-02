@@ -422,7 +422,18 @@ export default function Home() {
     });
 
     JournalStorageManager.recordTradeOpen(autoPos, calibratedResult, 'FULL_AUTOPILOT');
-    showNotification(`⚡ AUTOPILOT EXECUTED: ${autoPos.type} ${autoPos.lots} Lots on ${signal.symbol} @ ${liveFillPrice} (${autoTradeType === 'BUY' ? 'Ask' : 'Bid'} Fill) [Confluence: ${calibratedResult.confluenceGrade}]`);
+    stateLatchingEngine.lockActiveTradeEntry(signal.symbol, {
+      tradeId: autoPos.id,
+      direction: autoPos.type,
+      entryPrice: autoPos.entryPrice,
+      stopLoss: autoPos.stopLoss,
+      takeProfit: autoPos.takeProfit,
+      riskReward: autoPos.riskReward,
+      lots: autoPos.lots,
+      grade: calibratedResult.confluenceGrade,
+      winProbabilityPercent: calibratedResult.latchedState?.winProbabilityPercent,
+    });
+    showNotification(`⚡ AUTOPILOT EXECUTED & ENTRY LOCKED: ${autoPos.type} ${autoPos.lots} Lots on ${signal.symbol} @ ${liveFillPrice} (${autoTradeType === 'BUY' ? 'Ask' : 'Bid'} Fill) [Confluence: ${calibratedResult.confluenceGrade}]`);
   }, []);
 
   // 4. Trigger 5-Agent Swarm (calibrating strictly against Canonical Chart Feed)
@@ -457,8 +468,8 @@ export default function Home() {
     fetchMarketData(selectedPair, timeframe);
     fetchOpportunities();
 
-    // Start 24/7 autonomous loop at 2.0s cadence
-    const stopLoop = AutonomousSwarmEngine.startAutonomousLoop(selectedPair, timeframe, 2000);
+    // Start 24/7 autonomous loop at 1.0s cadence (second-by-second TradingView sync)
+    const stopLoop = AutonomousSwarmEngine.startAutonomousLoop(selectedPair, timeframe, 1000);
 
     const unsubscribe = AutonomousSwarmEngine.subscribe((result, telemetry) => {
       if (result.pair !== selectedPairRef.current) return;
@@ -528,14 +539,20 @@ export default function Home() {
   // Technical (525+ strategies), Fundamental (525+ models across 8 orthogonal families), Candlestick (120+ patterns), News (38 wires), Intermarket, Order Flow, and Risk Management
   useEffect(() => {
     const recalibrationTimer = setInterval(() => {
-      if (MarketSessionManager.isMarketFrozen(selectedPairRef.current)) {
+      const activePair = selectedPairRef.current;
+      if (MarketSessionManager.isMarketFrozen(activePair)) {
+        return;
+      }
+
+      // 🔒 Immutable Entry Lock Guard: Never purge or shift an active locked trade until formal exit
+      if (stateLatchingEngine.hasActiveLockedTrade(activePair)) {
         return;
       }
 
       // Expire old latch and trigger instant 5-desk high-confluence synthesis
-      stateLatchingEngine.purgeLatch(selectedPairRef.current);
+      stateLatchingEngine.purgeLatch(activePair);
 
-      triggerSwarm(selectedPairRef.current, timeframe, candles).then((freshConsensus) => {
+      triggerSwarm(activePair, timeframe, candles).then((freshConsensus) => {
         if (freshConsensus && freshConsensus.pair === selectedPairRef.current) {
           setConsensus(freshConsensus);
           const isHighConfluence =
@@ -564,8 +581,24 @@ export default function Home() {
 
   // 6. Unidirectional Live Market Data Feed Engine (Single Source of Truth)
   useEffect(() => {
-    // Start authoritative real-time live ticker on the chart feed (every 1.5s)
-    const stopTicker = LiveMarketFeedManager.startLiveFeed(selectedPair, timeframe, 1500);
+    // Start authoritative real-time live ticker + 1s TradingView SSE bus (every 1.0s)
+    const stopTicker = LiveMarketFeedManager.startLiveFeed(selectedPair, timeframe, 1000);
+
+    // Sync full multi-asset TradingView rates every second so TickerBar & Portfolio MTM match live TV quotes
+    const unsubscribeRates = LiveMarketFeedManager.subscribeRates((liveRates) => {
+      const pair = selectedPairRef.current;
+      const livePrice = LiveMarketFeedManager.getCanonicalPrice(pair);
+      setRates(prevRates =>
+        LiveMarketFeedManager.synchronizeRates(liveRates.length > 0 ? liveRates : prevRates, pair, livePrice)
+      );
+    });
+
+    // Periodic Scanner Opportunity Matrix sync while market is unfrozen (every 5s)
+    const scannerTimer = setInterval(() => {
+      if (!MarketSessionManager.isMarketFrozen(selectedPairRef.current)) {
+        void fetchOpportunities();
+      }
+    }, 5000);
 
     const unsubscribe = LiveMarketFeedManager.subscribe((event) => {
       if (event.pair !== selectedPairRef.current || event.timeframe !== timeframe) return;
@@ -702,10 +735,12 @@ export default function Home() {
     });
 
     return () => {
+      clearInterval(scannerTimer);
+      unsubscribeRates();
       unsubscribe();
       stopTicker();
     };
-  }, [selectedPair, timeframe]);
+  }, [selectedPair, timeframe, fetchOpportunities]);
 
   // Handle Pair Switch with comprehensive state invalidation & reactive propagation
   const handleSelectPair = useCallback(async (newPair: CurrencyPair) => {
@@ -715,9 +750,13 @@ export default function Home() {
     setConsensus(null);
     setIsAnalyzing(true);
 
-    // 2. Synchronously purge state latches for both old and new pairs
-    stateLatchingEngine.purgeLatch(selectedPairRef.current);
-    stateLatchingEngine.purgeLatch(newPair);
+    // 2. Synchronously purge state latches ONLY if no active trade entry is locked
+    if (!stateLatchingEngine.hasActiveLockedTrade(selectedPairRef.current)) {
+      stateLatchingEngine.purgeLatch(selectedPairRef.current);
+    }
+    if (!stateLatchingEngine.hasActiveLockedTrade(newPair)) {
+      stateLatchingEngine.purgeLatch(newPair);
+    }
 
     // 3. Immediately synthesize initial canonical candles for 0ms visual latency
     let newCandles = LiveMarketFeedManager.getCanonicalCandles(newPair, timeframe);
@@ -742,7 +781,7 @@ export default function Home() {
 
     // 6. Notify Autonomous Swarm and Live Feed of instrument switch
     AutonomousSwarmEngine.updateScope(newPair, timeframe);
-    LiveMarketFeedManager.startLiveFeed(newPair, timeframe);
+    LiveMarketFeedManager.startLiveFeed(newPair, timeframe, 1000);
 
     // 7. Trigger immediate fetch & swarm cycle strictly against freshly fetched candles
     try {
@@ -1093,6 +1132,19 @@ export default function Home() {
     // 📓 Persistent Trading Journal: Auto-log entry credentials, stop-loss ratios & trade parameters
     JournalStorageManager.recordTradeOpen(newPosition, consensus, executionMode);
 
+    // 🔒 Immutable Entry Lock: Freeze triggered entry, SL & TP until formal exit conditions are met
+    stateLatchingEngine.lockActiveTradeEntry(signal.symbol, {
+      tradeId: newPosition.id,
+      direction: newPosition.type,
+      entryPrice: newPosition.entryPrice,
+      stopLoss: newPosition.stopLoss,
+      takeProfit: newPosition.takeProfit,
+      riskReward: newPosition.riskReward,
+      lots: newPosition.lots,
+      grade: consensus?.confluenceGrade,
+      winProbabilityPercent: consensus?.latchedState?.winProbabilityPercent,
+    });
+
     // 📡 Dedicated Execution Latency & Slippage Logger
     executionTelemetryEngine.logTradeExecution({
       symbol: signal.symbol,
@@ -1231,8 +1283,8 @@ export default function Home() {
 
     showNotification(alertMsg);
 
-    // Real-Time Liquidity Re-Synchronization: Release stale latched credentials and trigger fresh setup derivation
-    stateLatchingEngine.releaseLatch(pos.symbol, 'Position Closed: Setup reset to synchronize with live market liquidity');
+    // Real-Time Liquidity Re-Synchronization: Formal exit unlocks immutable entry lock and enables fresh setup derivation
+    stateLatchingEngine.unlockOnFormalExit(pos.symbol, exitReason || 'MANUAL_CLOSE', pos.id);
     if (pos.symbol === selectedPair) {
       triggerSwarm(selectedPair, timeframe, candles);
     }

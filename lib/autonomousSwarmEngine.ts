@@ -60,12 +60,12 @@ class AutonomousSwarmEngineImpl {
 
   /**
    * Start 24/7 autonomous loop monitoring and updating trading signals
-   * at specified cadence (default 2000ms / 2.0s).
+   * at specified cadence (default 1000ms / 1.0s for second-by-second TradingView sync).
    */
   public startAutonomousLoop(
     pair: CurrencyPair = 'XAU/USD',
     timeframe: TimeFrame = '1h',
-    cadenceMs: number = 2000
+    cadenceMs: number = 1000
   ): () => void {
     this.activePair = pair;
     this.activeTimeframe = timeframe;

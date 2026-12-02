@@ -45,6 +45,56 @@ export interface VisionStrategySetup {
   rationale: string;
   factors: string[];
   geometry?: StrategyPatternGeometry;
+  isLocked?: boolean;
+  lockedAt?: number;
+  lockStatus?: 'ARMED' | 'ACTIVE_LOCKED' | 'EXITED_TP' | 'EXITED_SL';
+  exitReason?: string;
+}
+
+const lockedVisionSetups = new Map<string, VisionStrategySetup>();
+
+function getVisionLockKey(symbol: string, strategyId: VisionStrategyId): string {
+  return `${symbol}::${strategyId}`;
+}
+
+export function lockVisionSetup(symbol: string, setup: VisionStrategySetup): VisionStrategySetup {
+  const locked: VisionStrategySetup = {
+    ...setup,
+    isLocked: true,
+    lockedAt: setup.lockedAt || Date.now(),
+    lockStatus: 'ACTIVE_LOCKED',
+    exitReason: undefined,
+  };
+  lockedVisionSetups.set(getVisionLockKey(symbol, setup.strategyId), locked);
+  return locked;
+}
+
+export function unlockVisionSetup(symbol: string, strategyId?: VisionStrategyId): void {
+  if (strategyId) {
+    lockedVisionSetups.delete(getVisionLockKey(symbol, strategyId));
+    return;
+  }
+  const prefix = `${symbol}::`;
+  for (const key of lockedVisionSetups.keys()) {
+    if (key.startsWith(prefix)) {
+      lockedVisionSetups.delete(key);
+    }
+  }
+}
+
+export function getLockedVisionSetups(symbol: string): VisionStrategySetup[] {
+  const prefix = `${symbol}::`;
+  const result: VisionStrategySetup[] = [];
+  for (const [key, val] of lockedVisionSetups.entries()) {
+    if (key.startsWith(prefix)) {
+      result.push(val);
+    }
+  }
+  return result;
+}
+
+export function clearLockedVisionSetups(): void {
+  lockedVisionSetups.clear();
 }
 
 export interface VisionStrategyEvaluationSummary {
@@ -982,23 +1032,99 @@ export function evaluateVisionStrategies(params: {
     fusion: fusionSetups,
   };
 
+  // 🔒 Immutable Strategy Entry Lock Lifecycle:
+  // 1. Check any locked setup for formal SL/TP2 exit on the latest live bar.
+  // 2. While still open inside [SL, TP2], preserve exact locked entry/SL/TP1/TP2 without shifting.
+  // 3. When an active strategy's candidate entry price triggers against live bar range, lock it automatically.
+  const latestCandle = safeCandles[safeCandles.length - 1];
+  const liveHigh = latestCandle?.high ?? 0;
+  const liveLow = latestCandle?.low ?? 0;
+  const liveClose = latestCandle?.close ?? 0;
+  const activeStrategySet = new Set<VisionStrategyId>(
+    unifiedMode ? ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'] : activeStrategies
+  );
+
+  for (const stratId of ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'] as VisionStrategyId[]) {
+    const lockKey = getVisionLockKey(symbol, stratId);
+    const existingLocked = lockedVisionSetups.get(lockKey);
+
+    if (existingLocked && latestCandle) {
+      const canEvaluateExit =
+        safeCandles.length - 1 > existingLocked.candleIndex ||
+        (existingLocked.lockedAt !== undefined && Date.now() - existingLocked.lockedAt > 1500);
+
+      if (canEvaluateExit) {
+        const slHit =
+          existingLocked.direction === 'BUY'
+            ? liveLow <= existingLocked.stopLoss || liveClose <= existingLocked.stopLoss
+            : liveHigh >= existingLocked.stopLoss || liveClose >= existingLocked.stopLoss;
+        const tpHit =
+          existingLocked.direction === 'BUY'
+            ? liveHigh >= existingLocked.target2 || liveClose >= existingLocked.target2
+            : liveLow <= existingLocked.target2 || liveClose <= existingLocked.target2;
+
+        if (slHit || tpHit) {
+          lockedVisionSetups.delete(lockKey);
+          continue;
+        } else {
+          // Keep the immutable locked entry anchored as primary for this strategy
+          const lockedHead: VisionStrategySetup = {
+            ...existingLocked,
+            isLocked: true,
+            lockStatus: 'ACTIVE_LOCKED',
+          };
+          const remaining = byStrategy[stratId].filter((s) => s.id !== lockedHead.id);
+          byStrategy[stratId] = [lockedHead, ...remaining];
+          continue;
+        }
+      } else {
+        const lockedHead: VisionStrategySetup = {
+          ...existingLocked,
+          isLocked: true,
+          lockStatus: 'ACTIVE_LOCKED',
+        };
+        const remaining = byStrategy[stratId].filter((s) => s.id !== lockedHead.id);
+        byStrategy[stratId] = [lockedHead, ...remaining];
+        continue;
+      }
+    }
+
+    // Auto-lock top candidate ONLY if strategy is enabled and live bar triggers its entry level
+    if (activeStrategySet.has(stratId) && latestCandle && byStrategy[stratId].length > 0) {
+      const topCandidate = byStrategy[stratId][0];
+      if (matchesQualityFilter(topCandidate.grade, qualityFilter)) {
+        const entryTouched =
+          (liveLow <= topCandidate.entryPrice && liveHigh >= topCandidate.entryPrice) ||
+          (atr > 0 && Math.abs(liveClose - topCandidate.entryPrice) <= atr * 0.25);
+        if (entryTouched) {
+          const lockedNow = lockVisionSetup(symbol, topCandidate);
+          byStrategy[stratId][0] = lockedNow;
+        }
+      }
+    }
+  }
+
   const totalTodayByStrategy: Record<VisionStrategyId, number> = {
-    ict: ictSetups.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    smc: smcSetups.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    price_action: paSetups.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    elliott_wave: ewSetups.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    fusion: fusionSetups.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
+    ict: byStrategy.ict.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
+    smc: byStrategy.smc.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
+    price_action: byStrategy.price_action.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
+    elliott_wave: byStrategy.elliott_wave.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
+    fusion: byStrategy.fusion.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
   };
 
   const activeSetupsRaw: VisionStrategySetup[] = unifiedMode
-    ? [...ictSetups, ...smcSetups, ...paSetups, ...ewSetups, ...fusionSetups]
+    ? [...byStrategy.ict, ...byStrategy.smc, ...byStrategy.price_action, ...byStrategy.elliott_wave, ...byStrategy.fusion]
     : activeStrategies.flatMap((id) => byStrategy[id] || []);
 
   const filteredSetups = activeSetupsRaw
     .filter((s) => matchesQualityFilter(s.grade, qualityFilter))
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => {
+      if (a.isLocked && !b.isLocked) return -1;
+      if (!a.isLocked && b.isLocked) return 1;
+      return b.score - a.score;
+    });
 
-  const allQualifiedSetups = [...ictSetups, ...smcSetups, ...paSetups, ...ewSetups, ...fusionSetups].sort(
+  const allQualifiedSetups = [...byStrategy.ict, ...byStrategy.smc, ...byStrategy.price_action, ...byStrategy.elliott_wave, ...byStrategy.fusion].sort(
     (a, b) => b.score - a.score
   );
 

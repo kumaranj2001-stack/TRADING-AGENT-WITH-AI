@@ -78,6 +78,12 @@ export class StateLatchingEngine {
     const state = this.latchedStates.get(pair);
     if (!state || !state.isLatched || state.pair !== pair) return null;
 
+    // 🔒 Active Triggered Entry Lock: NEVER expire on 15-second recalibration while trade/setup lock is active
+    if (state.isActiveTradeLocked) {
+      state.timeRemainingSeconds = 0;
+      return state;
+    }
+
     // Check expiration (15-second institutional recalibration interval)
     const now = Date.now();
     if (now >= state.timeWindowExpiryEpochMs) {
@@ -96,10 +102,16 @@ export class StateLatchingEngine {
   /**
    * Checks whether an existing latched setup is still active and valid against live price.
    * If price breaks beyond Resistance Ceiling or S1 Floor, or if live consensus flips, releases the latch.
+   * Active triggered trade entries remain strictly locked until formal exit conditions are met.
    */
   public isLatchedValid(pair: CurrencyPair, currentPrice: number, currentConsensusDirection?: string): boolean {
     const state = this.getLatchedState(pair);
     if (!state || !state.isLatched || state.pair !== pair) return false;
+
+    // 🔒 Immutable Entry Lock: do NOT recalibrate, shift, or release due to pip drift or consensus flicker
+    if (state.isActiveTradeLocked) {
+      return true;
+    }
 
     // 0. Check Consensus Bias Flip: If live multi-desk consensus flipped opposing the latched state, invalidate immediately
     if (currentConsensusDirection && (currentConsensusDirection === 'BUY' || currentConsensusDirection === 'SELL')) {
@@ -159,6 +171,10 @@ export class StateLatchingEngine {
     candles: Candle[] = [],
     timeWindowMinutes: number = DEFAULT_LATCH_TTL_MINUTES
   ): LatchedTradeState {
+    const existingLocked = this.latchedStates.get(pair);
+    if (existingLocked?.isLatched && existingLocked?.isActiveTradeLocked && existingLocked.pair === pair) {
+      return existingLocked;
+    }
     const isJpy = pair.includes('JPY');
     const isIndian = pair === 'NIFTY 50' || pair === 'BANK NIFTY' || 
                      pair === 'RELIANCE' || pair === 'TCS' || 
@@ -337,11 +353,121 @@ export class StateLatchingEngine {
   }
 
   /**
+   * Returns true if a strategy-triggered or open-trade entry is currently locked for this symbol.
+   */
+  public hasActiveLockedTrade(pair: CurrencyPair): boolean {
+    const state = this.latchedStates.get(pair);
+    return Boolean(state && state.isLatched && state.isActiveTradeLocked && state.pair === pair);
+  }
+
+  /**
+   * Locks an active triggered entry point, stop loss, and take profit immutably until formal exit conditions are met.
+   * Prevents 15s recalibration, pip-drift invalidation, or live-spot overwrites while the trade is open.
+   */
+  public lockActiveTradeEntry(
+    pair: CurrencyPair,
+    params: {
+      tradeId?: string;
+      direction: 'BUY' | 'SELL';
+      entryPrice: number;
+      stopLoss: number;
+      takeProfit: number;
+      riskReward: number;
+      lots: number;
+      grade?: ConfluenceGrade;
+      winProbabilityPercent?: number;
+    }
+  ): LatchedTradeState {
+    const existing = this.latchedStates.get(pair);
+    const now = Date.now();
+    const isJpy = pair.includes('JPY');
+    const isGold = pair === 'XAU/USD';
+    const pipMultiplier = PIP_VALUES[pair] || (isGold ? 0.10 : isJpy ? 0.01 : 0.0001);
+    const isSell = params.direction === 'SELL';
+    const invalidationLevel = params.stopLoss;
+
+    const lockedState: LatchedTradeState = {
+      pair,
+      isLatched: true,
+      latchStatus: 'LATCHED_ACTIVE',
+      latchedAtEpochMs: existing?.latchedAtEpochMs || now,
+      timeWindowExpiryEpochMs: Number.MAX_SAFE_INTEGER,
+      timeWindowMinutes: existing?.timeWindowMinutes || 15,
+      timeRemainingSeconds: 0,
+      anchoredDirection: params.direction,
+      anchoredGrade: params.grade || existing?.anchoredGrade || 'A+',
+      anchoredEntryPrice: params.entryPrice,
+      anchoredStopLoss: params.stopLoss,
+      anchoredTakeProfit: params.takeProfit,
+      anchoredRiskReward: params.riskReward,
+      anchoredLots: params.lots,
+      isActiveTradeLocked: true,
+      lockedTradeId: params.tradeId,
+      lockedAtEpochMs: now,
+      exitConditionStatus: 'ACTIVE_LOCKED',
+      resistanceCeiling: isSell ? params.stopLoss : Math.max(params.takeProfit, params.entryPrice + (params.entryPrice - params.stopLoss)),
+      s1Floor: isSell ? Math.min(params.takeProfit, params.entryPrice - (params.stopLoss - params.entryPrice)) : params.stopLoss,
+      winProbabilityPercent: params.winProbabilityPercent ?? existing?.winProbabilityPercent ?? 78,
+      probabilityFirstBoost: existing?.probabilityFirstBoost ?? true,
+      invalidationLevel,
+      invalidationDistancePips: Number((Math.abs(params.entryPrice - invalidationLevel) / pipMultiplier).toFixed(1)),
+      invalidationTriggerReason: undefined,
+      synthesisSources: existing?.synthesisSources || {
+        fundamentalRegime: 'Active Locked Position',
+        newsSentimentScore: 0,
+        technicalPocLevel: params.entryPrice,
+        valueAreaHigh: Math.max(params.entryPrice, params.stopLoss, params.takeProfit),
+        valueAreaLow: Math.min(params.entryPrice, params.stopLoss, params.takeProfit),
+        intermarketBullionYield: 'Locked Entry Integrity',
+        monteCarloVar95Usd: Number((params.lots * 150).toFixed(0)),
+        matchedRulesCount: 0,
+      },
+    };
+
+    this.latchedStates.set(pair, lockedState);
+    this.persistState(lockedState);
+    return lockedState;
+  }
+
+  /**
+   * Unlocks an active entry point strictly when formal exit conditions (SL, TP, invalidation, or manual close) are met.
+   */
+  public unlockOnFormalExit(
+    pair: CurrencyPair,
+    exitReason: string,
+    tradeId?: string
+  ): void {
+    const existing = this.latchedStates.get(pair);
+    if (!existing) return;
+    if (tradeId && existing.lockedTradeId && existing.lockedTradeId !== tradeId) {
+      return;
+    }
+
+    const upperReason = exitReason.toUpperCase();
+    existing.isActiveTradeLocked = false;
+    existing.isLatched = false;
+    existing.latchStatus = 'UNLATCHED_EXECUTED';
+    existing.exitConditionStatus = upperReason.includes('TP')
+      ? 'EXITED_TP'
+      : upperReason.includes('SL')
+        ? 'EXITED_SL'
+        : upperReason.includes('INVALID') || upperReason.includes('DRAWDOWN')
+          ? 'EXITED_INVALIDATION'
+          : 'EXITED_MANUAL';
+    existing.invalidationTriggerReason = `Formal Exit Cleared (${exitReason})`;
+    this.latchedStates.delete(pair);
+    this.removePersistedState(pair);
+  }
+
+  /**
    * Releases an active latch due to structural invalidation, manual reset, or trade execution.
    */
-  public releaseLatch(pair: CurrencyPair, reason: string): void {
+  public releaseLatch(pair: CurrencyPair, reason: string, force = false): void {
     const existing = this.latchedStates.get(pair);
     if (existing) {
+      if (existing.isActiveTradeLocked && !force) {
+        return;
+      }
       existing.isLatched = false;
       existing.latchStatus = 'UNLATCHED_INVALIDATED';
       existing.invalidationTriggerReason = reason;
@@ -351,30 +477,44 @@ export class StateLatchingEngine {
   }
 
   /**
-   * Immediately purges any latched state for the specified pair with zero latency.
+   * Immediately purges any latched state for the specified pair with zero latency
+   * unless an active trade entry is locked (pass force=true on formal exit/override).
    */
-  public purgeLatch(pair: CurrencyPair): void {
+  public purgeLatch(pair: CurrencyPair, force = false): void {
+    const existing = this.latchedStates.get(pair);
+    if (existing?.isActiveTradeLocked && !force) {
+      return;
+    }
     this.latchedStates.delete(pair);
     this.removePersistedState(pair);
   }
 
   /**
-   * Purges all latched trade states across all instruments and clears Firebase snapshot.
+   * Purges all non-locked latched trade states (or all if force=true) across instruments.
    */
-  public purgeAllLatches(): void {
-    this.latchedStates.clear();
+  public purgeAllLatches(force = false): void {
+    if (force) {
+      this.latchedStates.clear();
+    } else {
+      for (const [key, value] of this.latchedStates.entries()) {
+        if (!value.isActiveTradeLocked) {
+          this.latchedStates.delete(key);
+        }
+      }
+    }
+    const snapshot = Object.fromEntries(this.latchedStates.entries());
     import('./firebaseStore')
       .then(({ writeFirestoreDoc }) => {
-        void writeFirestoreDoc('latched_states', 'active', {}, false);
+        void writeFirestoreDoc('latched_states', 'active', snapshot, false);
       })
       .catch(() => {});
   }
 
   /**
-   * Forces an immediate recalculation and fresh re-anchor for the specified pair.
+   * Forces an immediate recalculation and fresh re-anchor for the specified pair when unlocked.
    */
-  public forceRecalibrate(pair: CurrencyPair): void {
-    this.purgeLatch(pair);
+  public forceRecalibrate(pair: CurrencyPair, force = false): void {
+    this.purgeLatch(pair, force);
   }
 }
 

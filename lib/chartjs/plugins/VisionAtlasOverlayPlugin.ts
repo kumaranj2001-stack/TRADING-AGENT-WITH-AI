@@ -420,7 +420,7 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
 
           drawSingleLevel(
             primary.entryPrice,
-            `${primary.direction} ENTRY (${primary.grade})`,
+            `${primary.direction} ENTRY (${primary.grade})${primary.isLocked ? ' • LOCKED' : ''}`,
             '#06b6d4',
             'rgba(8, 145, 178, 0.92)',
             false
@@ -454,7 +454,8 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
           // Top-left concise Framework + Quality HUD
           const filterTag = strat.qualityFilter === 'A+' ? 'A+ ONLY' : strat.qualityFilter === 'A+_A' ? 'A+ & A' : 'A+ / A / B';
           const modeLabel = strat.unifiedMode ? 'UNIFIED FUSION' : primary.strategyLabel.toUpperCase();
-          const hud = `${modeLabel} [${filterTag}] • ${primary.direction} @ ${primary.entryPrice.toFixed(dec)} • SL ${primary.stopLoss.toFixed(dec)} • R:R 1:${primary.riskReward}`;
+          const lockTag = primary.isLocked ? ' • 🔒 ENTRY LOCKED' : '';
+          const hud = `${modeLabel} [${filterTag}]${lockTag} • ${primary.direction} @ ${primary.entryPrice.toFixed(dec)} • SL ${primary.stopLoss.toFixed(dec)} • R:R 1:${primary.riskReward}`;
           ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
           const hw = Math.min(chartArea.right - chartArea.left - 16, ctx.measureText(hud).width + 16);
           ctx.fillStyle = 'rgba(9, 13, 22, 0.86)';

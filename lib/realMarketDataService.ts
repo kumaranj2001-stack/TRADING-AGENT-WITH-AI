@@ -75,8 +75,8 @@ export class RealMarketDataService {
   private static quoteCache: Map<CurrencyPair, { quote: LiveMarketQuote; fetchedAt: number }> = new Map();
   private static candleCache: Map<string, { candles: Candle[]; fetchedAt: number; source: string; ssotVerified: boolean }> = new Map();
   private static liveCurrencyStrength: CurrencyStrength[] = [...CURRENCY_STRENGTH_INDEX];
-  private static CACHE_TTL_MS = 3000; // 3-second freshness window
-  private static CANDLE_CACHE_TTL_MS = 10000; // 10-second historical bar cache window
+  private static CACHE_TTL_MS = 1000; // 1-second continuous TradingView quote freshness window
+  private static CANDLE_CACHE_TTL_MS = 3000; // 3-second OHLCV candle tail refresh window
 
   public static getLatestCurrencyStrength(): CurrencyStrength[] {
     return this.liveCurrencyStrength;
