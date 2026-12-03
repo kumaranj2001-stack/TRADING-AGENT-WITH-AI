@@ -359,7 +359,10 @@ export function detectCandlePattern(candles: Candle[]): string {
     return 'Indecision Doji';
   }
 
-  return isBullish1 ? 'Bullish Expansion Candle' : 'Bearish Impulse Candle';
+  const isStrongBody = range1 > 0 && body1 / range1 >= 0.55;
+  if (isBullish1 && isStrongBody && c1.close > c2.high) return 'Bullish Expansion Candle';
+  if (isBearish1 && isStrongBody && c1.close < c2.low) return 'Bearish Impulse Candle';
+  return isBullish1 ? 'Minor Bullish Pullback Bar' : isBearish1 ? 'Minor Bearish Retrace Bar' : 'Standard Consolidation';
 }
 
 export function computeTechnicalIndicators(candles: Candle[]): TechnicalIndicators {

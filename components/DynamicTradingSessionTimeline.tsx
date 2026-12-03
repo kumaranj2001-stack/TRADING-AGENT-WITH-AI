@@ -766,23 +766,34 @@ export const DynamicTradingSessionTimeline: React.FC<DynamicTradingSessionTimeli
               <span>24:00</span>
             </div>
 
-            {/* Lane 1: Sydney (21:00 - 06:00 UTC) */}
-            <div className="relative w-full h-4 rounded bg-slate-950/60 overflow-hidden z-10">
-              <div
-                style={{ left: '0%', width: '25%' }}
-                className="absolute inset-y-0 rounded-r bg-sky-500/25 border border-sky-500/50 flex items-center px-1.5 text-[9px] font-bold text-sky-200 whitespace-nowrap"
-                title="Sydney Session: 00:00 - 06:00 UTC"
-              >
-                🇦🇺 Sydney (00:00-06:00)
-              </div>
-              <div
-                style={{ left: '87.5%', width: '12.5%' }}
-                className="absolute inset-y-0 rounded-l bg-sky-500/25 border border-sky-500/50 flex items-center justify-center text-[8px] font-bold text-sky-200 whitespace-nowrap"
-                title="Sydney Open: 21:00 - 24:00 UTC"
-              >
-                🇦🇺 Syd
-              </div>
-            </div>
+            {/* Lane 1: Sydney (Synced dynamically to card & overlap DST state) */}
+            {(() => {
+              const syd = activeSessionsConfig.find((s) => s.id === 'sydney') || SESSIONS[0];
+              const sydLabel = `${String(syd.utcOpenHour).padStart(2, '0')}:00-${String(syd.utcCloseHour).padStart(2, '0')}:00 UTC`;
+              const morningWidthPct = Number(((syd.utcCloseHour / 24) * 100).toFixed(2));
+              const eveningLeftPct = Number(((syd.utcOpenHour / 24) * 100).toFixed(2));
+              const eveningWidthPct = Number((100 - eveningLeftPct).toFixed(2));
+              return (
+                <>
+                  <div className="relative w-full h-4 rounded bg-slate-950/60 overflow-hidden z-10">
+                    <div
+                      style={{ left: '0%', width: `${morningWidthPct}%` }}
+                      className="absolute inset-y-0 rounded-r bg-sky-500/25 border border-sky-500/50 flex items-center px-1.5 text-[9px] font-bold text-sky-200 whitespace-nowrap"
+                      title={`Sydney Session (${sydLabel})`}
+                    >
+                      🇦🇺 Sydney (00:00-{String(syd.utcCloseHour).padStart(2, '0')}:00)
+                    </div>
+                    <div
+                      style={{ left: `${eveningLeftPct}%`, width: `${eveningWidthPct}%` }}
+                      className="absolute inset-y-0 rounded-l bg-sky-500/25 border border-sky-500/50 flex items-center justify-center text-[8px] font-bold text-sky-200 whitespace-nowrap"
+                      title={`Sydney Open (${String(syd.utcOpenHour).padStart(2, '0')}:00-24:00 UTC)`}
+                    >
+                      🇦🇺 {String(syd.utcOpenHour).padStart(2, '0')}:00
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
 
             {/* Lane 2: Tokyo (00:00 - 09:00 UTC) */}
             <div className="relative w-full h-4 rounded bg-slate-950/60 overflow-hidden z-10">
@@ -828,12 +839,20 @@ export const DynamicTradingSessionTimeline: React.FC<DynamicTradingSessionTimeli
           </div>
 
           <div className="flex items-center justify-between text-[9px] text-slate-400 mt-1.5 px-0.5 flex-wrap gap-1">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" /> Sydney (21:00-06:00)
-              <span className="w-2 h-2 rounded-full bg-amber-400 inline-block ml-1" /> Tokyo (00:00-09:00)
-              <span className="w-2 h-2 rounded-full bg-purple-400 inline-block ml-1" /> London (08:00-16:30)
-              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block ml-1" /> New York (13:00-21:00)
-            </span>
+            {(() => {
+              const syd = activeSessionsConfig.find((s) => s.id === 'sydney') || SESSIONS[0];
+              const ldn = activeSessionsConfig.find((s) => s.id === 'london') || SESSIONS[2];
+              const ny = activeSessionsConfig.find((s) => s.id === 'newyork') || SESSIONS[3];
+              const fmtH = (o: number, c: number) => `${String(o).padStart(2, '0')}:00-${String(c).padStart(2, '0')}:00`;
+              return (
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" /> Sydney ({fmtH(syd.utcOpenHour, syd.utcCloseHour)})
+                  <span className="w-2 h-2 rounded-full bg-amber-400 inline-block ml-1" /> Tokyo (00:00-09:00)
+                  <span className="w-2 h-2 rounded-full bg-purple-400 inline-block ml-1" /> London ({fmtH(ldn.utcOpenHour, ldn.utcCloseHour)})
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block ml-1" /> New York ({fmtH(ny.utcOpenHour, ny.utcCloseHour)})
+                </span>
+              );
+            })()}
             <span className="text-rose-400 font-bold flex items-center gap-1" suppressHydrationWarning>
               <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
               Live Cursor: {mounted ? (currentUtcFraction * 100).toFixed(1) : '--.-'}% of 24h Day

@@ -4,6 +4,7 @@ import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { unifiedEventBus } from '@/lib/unifiedEventBus';
+import { calculateRSI } from '@/lib/indicators';
 import { Candle, CurrencyPair, TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -33,20 +34,9 @@ function computeLiveMomentum(candles: Candle[]): LiveMomentumMetrics {
   const roc5BarPercent = prev5.close > 0 ? Number((((last.close - prev5.close) / prev5.close) * 100).toFixed(4)) : 0;
   const momentumBps = Number((roc1BarPercent * 100).toFixed(2));
 
-  // Wilder 14-period RSI over available closes
-  const lookback = candles.slice(-15);
-  let gains = 0;
-  let losses = 0;
-  for (let i = 1; i < lookback.length; i++) {
-    const diff = lookback[i].close - lookback[i - 1].close;
-    if (diff > 0) gains += diff;
-    else losses += Math.abs(diff);
-  }
-  const periods = Math.max(1, lookback.length - 1);
-  const avgGain = gains / periods;
-  const avgLoss = losses / periods;
-  const rs = avgLoss === 0 ? (avgGain > 0 ? 100 : 1) : avgGain / avgLoss;
-  const rsi14 = Number((100 - 100 / (1 + rs)).toFixed(2));
+  // Authoritative Wilder 14-period RSI aligned with chart & TechnicalAnalyst
+  const rsiSeries = calculateRSI(candles.map((c) => c.close), 14);
+  const rsi14 = Number((rsiSeries[rsiSeries.length - 1] ?? 50).toFixed(2));
 
   let trendVelocity: LiveMomentumMetrics['trendVelocity'] = 'NEUTRAL';
   if (roc5BarPercent >= 0.25 && rsi14 >= 60) trendVelocity = 'ACCELERATING_BULL';
@@ -157,7 +147,7 @@ export async function GET(req: NextRequest) {
             candles,
             rates,
             currencyStrength: currencyStrength.length > 0 ? currencyStrength : CURRENCY_STRENGTH_INDEX,
-            activeSession: getActiveTradingSession(),
+            activeSession: getActiveTradingSession(new Date(), pair),
             sessionInfo,
             isFrozen,
             momentum,

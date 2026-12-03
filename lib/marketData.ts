@@ -19,7 +19,7 @@ export const CRYPTO_EQUITIES: CurrencyPair[] = [
 
 export const BASE_PRICES: Record<CurrencyPair, number> = {
   // Forex Majors (Live OANDA / Global Spot Market Parity)
-  'EUR/USD': 1.0968,
+  'EUR/USD': 1.08165,
   'GBP/USD': 1.3086,
   'USD/JPY': 158.56,
   'AUD/USD': 0.6619,
@@ -35,7 +35,7 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'WTI_CRUDE': 83.41, // WTI Light Sweet Crude Oil ($/bbl) (Matches TradingView NYMEX:CL1!)
   'BRENT_CRUDE': 92.57,// Brent Global Benchmark ($/bbl) (Matches TradingView NYMEX:BB1!)
   // Indian Market & Currency (Live NSE & FX Parity)
-  'NIFTY 50': 25800.60,
+  'NIFTY 50': 25681.90,
   'BANK NIFTY': 64635.20,
   'USD/INR': 92.66,
   'EUR/INR': 101.62,
@@ -45,10 +45,24 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'HDFC BANK': 846.00,
   'INFY': 1098.00,
   // Crypto & US Equities
-  'BTC/USD': 96420.00,
-  'ETH/USD': 3410.00,
+  'BTC/USD': 59125.00,
+  'ETH/USD': 2650.00,
   'NVDA': 142.10,
 };
+
+export function getDefaultSpreadPips(pair: CurrencyPair | string): number {
+  const s = (pair || '').toUpperCase().trim();
+  if (s === 'BTC/USD' || s === 'ETH/USD') return 2.5;
+  if (s === 'XAU/USD') return 1.8;
+  if (s === 'XAG/USD') return 2.5;
+  if (s === 'WTI_CRUDE' || s === 'BRENT_CRUDE') return 3.0; // $0.03 energy spread (3.0 x 0.01)
+  if (s === 'COPPER') return 2.0;
+  if (s.includes('JPY')) return 1.1;
+  if (s === 'NIFTY 50' || s === 'BANK NIFTY' || s === 'RELIANCE' || s === 'TCS' || s === 'HDFC BANK' || s === 'INFY') {
+    return 2.0;
+  }
+  return 0.9;
+}
 
 export const PIP_VALUES: Record<CurrencyPair, number> = {
   'EUR/USD': 0.0001,
@@ -547,10 +561,17 @@ const SEEDED_MACRO_ECONOMIC_CALENDAR: MacroIndicator[] = [
 ];
 
 export const MACRO_ECONOMIC_CALENDAR: MacroIndicator[] = SEEDED_MACRO_ECONOMIC_CALENDAR.map(
-  (item) => ({
-    ...item,
-    date: resolveDynamicMacroDate(item.date),
-  })
+  (item) => {
+    const resolvedDate = resolveDynamicMacroDate(item.date);
+    const utcRaw = (item.timeUTC || '12:00').replace(/[^0-9:]/g, '') || '12:00';
+    const [hh, mm] = utcRaw.split(':');
+    const resolvedTs = Date.parse(`${resolvedDate}T${String(hh || '12').padStart(2, '0')}:${String(mm || '00').padStart(2, '0')}:00Z`);
+    return {
+      ...item,
+      date: resolvedDate,
+      timestamp: Number.isFinite(resolvedTs) ? resolvedTs : item.timestamp,
+    };
+  }
 );
 
 export const CURRENCY_STRENGTH_INDEX: CurrencyStrength[] = [
@@ -565,8 +586,45 @@ export const CURRENCY_STRENGTH_INDEX: CurrencyStrength[] = [
   { currency: 'CHF', score: 7.1, trend: 'STRENGTHENING' },
 ];
 
-export function getActiveTradingSession(targetDate: Date = new Date()): {
-  session: 'TOKYO' | 'LONDON' | 'NEW_YORK' | 'LONDON_NY_OVERLAP' | 'NSE_INDIA' | 'OFF_HOURS' | 'WEEKEND_FREEZE';
+export function computeInstrumentPnlUsd(
+  symbol: CurrencyPair,
+  side: 'BUY' | 'SELL',
+  lots: number,
+  entryPrice: number,
+  exitOrCurrentPrice: number
+): number {
+  if (!Number.isFinite(lots) || lots <= 0 || !Number.isFinite(entryPrice) || !Number.isFinite(exitOrCurrentPrice)) {
+    return 0;
+  }
+  const s = (symbol || '').toUpperCase();
+  const pipVal = PIP_VALUES[symbol] || (s === 'XAU/USD' ? 0.10 : s.includes('JPY') ? 0.01 : 0.0001);
+  const priceDiff = side === 'BUY' ? exitOrCurrentPrice - entryPrice : entryPrice - exitOrCurrentPrice;
+  const pipDiff = priceDiff / pipVal;
+
+  // Institutional dollar-per-pip per 1.00 standard lot (USD account equivalent)
+  let pipDollarPerStdLot = 10.0;
+  if (s.includes('JPY')) {
+    pipDollarPerStdLot = 1000 / Math.max(80, exitOrCurrentPrice || 150);
+  } else if (s === 'BTC/USD') {
+    pipDollarPerStdLot = 1.0; // 1 BTC per 1.00 std lot -> $1 per $1 move
+  } else if (s === 'ETH/USD') {
+    pipDollarPerStdLot = 1.0; // 10 ETH per 1.00 std lot * $0.10 pip = $1/pip
+  } else if (s === 'NVDA') {
+    pipDollarPerStdLot = 1.0; // 100 shares * $0.01 = $1/tick
+  } else if (s.includes('NIFTY') || s === 'RELIANCE' || s === 'TCS' || s === 'HDFC BANK' || s === 'INFY') {
+    pipDollarPerStdLot = 0.05; // Native INR point normalized to USD account (~Rs.2.5/pt @ ~90 INR)
+  } else if (s.includes('/INR')) {
+    pipDollarPerStdLot = 1.2;
+  }
+
+  return Number((pipDiff * pipDollarPerStdLot * lots).toFixed(2));
+}
+
+export function getActiveTradingSession(
+  targetDate: Date = new Date(),
+  pair?: CurrencyPair
+): {
+  session: 'TOKYO' | 'SYDNEY_TOKYO_OVERLAP' | 'LONDON' | 'NEW_YORK' | 'LONDON_NY_OVERLAP' | 'NSE_INDIA' | 'OFF_HOURS' | 'WEEKEND_FREEZE';
   liquidityRating: 'OPTIMAL' | 'MODERATE' | 'LOW' | 'THIN';
   volatilityExpected: 'HIGH' | 'NORMAL' | 'SUBDUED';
   isMarketClosed?: boolean;
@@ -582,11 +640,15 @@ export function getActiveTradingSession(targetDate: Date = new Date()): {
   const istMinute = istMinutes % 60;
   const istTotal = istHour * 60 + istMinute;
 
-  // Weekend check: Friday 22:00 UTC to Sunday 22:00 UTC
-  const isWeekend = 
-    (currentUtcDay === 5 && currentUtcMinutes >= 22 * 60) || // Friday after 22:00 UTC
-    (currentUtcDay === 6) ||                                 // All Saturday
-    (currentUtcDay === 0 && currentUtcMinutes < 22 * 60);    // Sunday before 22:00 UTC
+  const isCryptoAsset = pair === 'BTC/USD' || pair === 'ETH/USD';
+  const isIndiaAsset = pair ? isIndianSymbol(pair) : false;
+
+  // Weekend check: Friday 22:00 UTC to Sunday 21:00 UTC (Crypto 24/7 stays live)
+  const isWeekend =
+    !isCryptoAsset &&
+    ((currentUtcDay === 5 && currentUtcMinutes >= 22 * 60) ||
+      currentUtcDay === 6 ||
+      (currentUtcDay === 0 && currentUtcMinutes < 21 * 60));
 
   if (isWeekend) {
     return {
@@ -597,8 +659,8 @@ export function getActiveTradingSession(targetDate: Date = new Date()): {
     };
   }
 
-  // NSE Indian hours: Monday-Friday 09:15 to 15:30 IST (03:45 to 10:00 UTC)
-  if (istDay >= 1 && istDay <= 5 && istTotal >= (9 * 60 + 15) && istTotal <= (15 * 60 + 30)) {
+  // NSE Indian hours (only when inspecting NSE/India instruments): Monday-Friday 09:15 to 15:30 IST (03:45 to 10:00 UTC)
+  if (isIndiaAsset && istDay >= 1 && istDay <= 5 && istTotal >= 9 * 60 + 15 && istTotal <= 15 * 60 + 30) {
     return {
       session: 'NSE_INDIA',
       liquidityRating: 'OPTIMAL',
@@ -607,7 +669,7 @@ export function getActiveTradingSession(targetDate: Date = new Date()): {
     };
   }
 
-  if (currentUtcHour >= 13 && currentUtcHour <= 16) {
+  if (currentUtcHour >= 13 && currentUtcHour < 16 || (currentUtcHour === 16 && currentUtcMinute <= 30)) {
     return {
       session: 'LONDON_NY_OVERLAP',
       liquidityRating: 'OPTIMAL',
@@ -621,14 +683,21 @@ export function getActiveTradingSession(targetDate: Date = new Date()): {
       volatilityExpected: 'HIGH',
       isMarketClosed: false,
     };
-  } else if (currentUtcHour > 16 && currentUtcHour <= 21) {
+  } else if (currentUtcHour >= 16 && currentUtcHour < 21) {
     return {
       session: 'NEW_YORK',
       liquidityRating: 'MODERATE',
       volatilityExpected: 'NORMAL',
       isMarketClosed: false,
     };
-  } else if (currentUtcHour >= 0 && currentUtcHour < 8) {
+  } else if (currentUtcHour >= 0 && currentUtcHour < 6) {
+    return {
+      session: 'SYDNEY_TOKYO_OVERLAP',
+      liquidityRating: 'MODERATE',
+      volatilityExpected: 'NORMAL',
+      isMarketClosed: false,
+    };
+  } else if (currentUtcHour >= 6 && currentUtcHour < 8) {
     return {
       session: 'TOKYO',
       liquidityRating: 'MODERATE',
@@ -637,7 +706,7 @@ export function getActiveTradingSession(targetDate: Date = new Date()): {
     };
   } else {
     return {
-      session: 'OFF_HOURS',
+      session: 'TOKYO',
       liquidityRating: 'THIN',
       volatilityExpected: 'SUBDUED',
       isMarketClosed: false,

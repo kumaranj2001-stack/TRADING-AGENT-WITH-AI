@@ -63,7 +63,7 @@ export class InstitutionalHubService {
       newsNoveltyEns: alt.newsNoveltyScores[0]?.ensNoveltyScore ?? 75,
       soprSignal: `aSOPR ${onchain.soprMetrics.entityAdjustedSopr} / MVRV-Z ${onchain.soprMetrics.mvrvZScore}`,
       summaryBulletPoints: [
-        `FIX 4.4 / MT5 Bridge: ${exec.slippageEstimate.totalSlippageBps} bps modeled L2 slippage across ${exec.smartRouting.length} venues`,
+        `FIX 5.0 SP2 / MT5 Bridge: ${exec.slippageEstimate.totalSlippageBps} bps modeled L2 slippage across ${exec.smartRouting.length} venues`,
         `Dealer Gamma Regime: ${opts.gammaRegime} (Zero Gamma Flip @ ${opts.zeroGammaFlipLevel})`,
         `Alt Data & Novelty: Composite Alpha ${alt.compositeAltAlphaScore}/100 (RavenPack ENS ${alt.newsNoveltyScores[0]?.ensNoveltyScore})`,
         `On-Chain & Macro: aSOPR=${onchain.soprMetrics.entityAdjustedSopr}, Funding Arb up to ${Math.max(...onchain.fundingArbitrageMatrix.map((f) => f.annualizedFundingPct))}% APR`,

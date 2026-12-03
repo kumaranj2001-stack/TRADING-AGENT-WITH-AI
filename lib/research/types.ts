@@ -67,7 +67,7 @@ export interface CommunityChatMessage {
   id: string;
   username: string;
   userAvatar?: string;
-  badge: 'PRO TRADER' | 'MACRO ANALYST' | 'ALGO SCALPER' | 'CHARTIST' | 'RETAIL' | 'COMMUNITY';
+  badge: 'SYSTEM DESK' | 'ORDER FLOW' | 'MACRO DESK' | 'RISK GUARD' | 'PRO TRADER' | 'MACRO ANALYST' | 'ALGO SCALPER' | 'CHARTIST' | 'RETAIL' | 'COMMUNITY';
   ticker: string; // e.g. 'NVDA', 'XAU/USD', 'EUR/USD'
   tickerTag: string; // e.g. '$NVDA', '$XAUUSD'
   text: string;

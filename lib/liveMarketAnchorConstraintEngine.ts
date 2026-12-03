@@ -283,6 +283,7 @@ export class LiveMarketAnchorConstraintEngine {
     customBid?: number;
     customAsk?: number;
     strictExecutableLock?: boolean;
+    minRiskRewardRatio?: number;
   }): ConstrainedTradePlan {
     const { symbol, direction, strictExecutableLock } = params;
     const spec = this.getTightVarianceSpec(symbol);
@@ -353,15 +354,17 @@ export class LiveMarketAnchorConstraintEngine {
       ? Number((entryPrice - effectiveStopLossDist).toFixed(spec.decimals))
       : Number((entryPrice + effectiveStopLossDist).toFixed(spec.decimals));
 
-    // 3. Constrain Take Profit 1 (Target 1: 1.5 - 2.0x SL distance)
-    const effectiveTP1DistPips = candidateSLDistPips * 1.8;
+    // 3. Constrain Take Profit 1 & 2 to satisfy >=1:3.0 institutional R:R policy cleanly
+    const minRRRatio = params.minRiskRewardRatio && params.minRiskRewardRatio >= 1.5 ? params.minRiskRewardRatio : 3.0;
+    const tp1Mult = Math.max(3.1, minRRRatio);
+    const effectiveTP1DistPips = candidateSLDistPips * tp1Mult;
     const effectiveTP1Dist = effectiveTP1DistPips * spec.pipMultiplier;
     const takeProfit1 = isBuy
       ? Number((entryPrice + effectiveTP1Dist).toFixed(spec.decimals))
       : Number((entryPrice - effectiveTP1Dist).toFixed(spec.decimals));
 
-    // 4. Constrain Take Profit 2 (Runner Target 2: 2.8 - 3.2x SL distance)
-    const effectiveTP2DistPips = candidateSLDistPips * 3.2;
+    // 4. Constrain Take Profit 2 (Runner Target 2: 4.5x SL distance)
+    const effectiveTP2DistPips = candidateSLDistPips * Math.max(4.5, tp1Mult + 1.4);
     const effectiveTP2Dist = effectiveTP2DistPips * spec.pipMultiplier;
     const takeProfit2 = isBuy
       ? Number((entryPrice + effectiveTP2Dist).toFixed(spec.decimals))

@@ -14,7 +14,7 @@ export class ForexMarketAnalystAgent extends BaseAgent {
 
   public analyze(pair: CurrencyPair): ForexAnalysis {
     const [base, quote] = pair.split('/');
-    const session = getActiveTradingSession();
+    const session = getActiveTradingSession(new Date(), pair);
     const liveStrengthIndex = RealMarketDataService.getLatestCurrencyStrength();
 
     // 1. Live Currency Strength Meter lookup (derived from real-time FX spot moves)
@@ -80,7 +80,20 @@ export class ForexMarketAnalystAgent extends BaseAgent {
       ? `${base} holds strength edge (+${strengthDelta.toFixed(1)} pts) over ${quote}` 
       : `${quote} holds strength edge (+${Math.abs(strengthDelta).toFixed(1)} pts) over ${base}`;
 
-    const thesis = `Forex currency strength matrix registers ${base} at ${baseCS}/10 and ${quote} at ${quoteCS}/10 (${relativeAdvantage}). DXY is in a ${dxyTrend} posture. The net annual carry yield differential is ${carrySpread > 0 ? '+' : ''}${carrySpread}%. Current trading window (${session.session}) provides ${session.liquidityRating.toLowerCase()} liquidity with ${session.volatilityExpected.toLowerCase()} execution slippage. Overall FX positioning tilts ${bias.replace('_', ' ')}.`;
+    const isIndianAsset = pair === 'NIFTY 50' || pair === 'BANK NIFTY' || pair === 'RELIANCE' || pair === 'TCS' || pair === 'HDFC BANK' || pair === 'INFY';
+    const isMetalAsset = pair === 'XAU/USD' || pair === 'XAG/USD' || pair === 'XPT/USD' || pair === 'COPPER';
+    const isOilAsset = pair === 'WTI_CRUDE' || pair === 'BRENT_CRUDE';
+    const isCryptoOrUsEquity = pair === 'BTC/USD' || pair === 'ETH/USD' || pair === 'NVDA';
+
+    const thesis = isIndianAsset
+      ? `Indian Equities Intermarket Desk tracks USD/INR stability & NIFTY institutional flows. DXY stands ${dxyTrend}. Active window (${session.session}) provides ${session.liquidityRating.toLowerCase()} liquidity with ${session.volatilityExpected.toLowerCase()} execution slippage. Positioning tilts ${bias.replace('_', ' ')}.`
+      : isMetalAsset
+      ? `Precious & Industrial Metals Intermarket Desk tracks DXY (${dxyTrend}) inverse correlation (-0.82) & US 10Y real yields. Active window (${session.session}) provides ${session.liquidityRating.toLowerCase()} liquidity with ${session.volatilityExpected.toLowerCase()} execution slippage. Positioning tilts ${bias.replace('_', ' ')}.`
+      : isOilAsset
+      ? `Energy Commodities Intermarket Desk evaluates Brent/WTI crack spreads and USD (${dxyTrend}) sensitivity. Active window (${session.session}) provides ${session.liquidityRating.toLowerCase()} liquidity with ${session.volatilityExpected.toLowerCase()} execution slippage. Positioning tilts ${bias.replace('_', ' ')}.`
+      : isCryptoOrUsEquity
+      ? `Digital Asset & US Equity Intermarket Desk monitors USD liquidity (${dxyTrend}) and Treasury yield beta. Active window (${session.session}) provides ${session.liquidityRating.toLowerCase()} liquidity with ${session.volatilityExpected.toLowerCase()} execution slippage. Positioning tilts ${bias.replace('_', ' ')}.`
+      : `Forex currency strength matrix registers ${base} at ${baseCS}/10 and ${quote} at ${quoteCS}/10 (${relativeAdvantage}). DXY is in a ${dxyTrend} posture. The net annual carry yield differential is ${carrySpread > 0 ? '+' : ''}${carrySpread}%. Current trading window (${session.session}) provides ${session.liquidityRating.toLowerCase()} liquidity with ${session.volatilityExpected.toLowerCase()} execution slippage. Overall FX positioning tilts ${bias.replace('_', ' ')}.`;
 
     return {
       role: 'forex_analyst',

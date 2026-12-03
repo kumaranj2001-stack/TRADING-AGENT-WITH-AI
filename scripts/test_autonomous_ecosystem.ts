@@ -88,10 +88,10 @@ async function runAutonomousEcosystemVerification() {
     orderType: 'MARKET',
     quantityUnits: sizing.recommendedUnits,
     price: currentPrice,
-    protocol: 'FIX_4_4',
+    protocol: 'FIX_5_0_SP2',
     timeInForce: 'IOC',
   });
-  console.log(`✓ Institutional Order Routed via FIX.4.4:`);
+  console.log(`✓ Institutional Order Routed via FIX.5.0SP2:`);
   console.log(`  - Status: ${execReport.ordStatus} | FillPrice: ${execReport.fillPrice.toFixed(4)} | Slippage: ${execReport.slippagePips.toFixed(2)}p | Latency: ${execReport.latencyMs}ms`);
 
   const pos = activeTradeLifecycleManager.registerNewPosition(
@@ -161,7 +161,7 @@ async function runAutonomousEcosystemVerification() {
       side: 'BUY',
       orderType: 'MARKET',
       quantityUnits: 50000,
-      protocol: 'FIX_4_4',
+      protocol: 'FIX_5_0_SP2',
       timeInForce: 'IOC',
     },
     100000,
@@ -180,7 +180,7 @@ async function runAutonomousEcosystemVerification() {
       side: 'BUY',
       orderType: 'MARKET',
       quantityUnits: 500000,
-      protocol: 'FIX_4_4',
+      protocol: 'FIX_5_0_SP2',
       timeInForce: 'IOC',
     },
     100000,

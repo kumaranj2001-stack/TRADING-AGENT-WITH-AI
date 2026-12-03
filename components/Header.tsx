@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { CurrencyPair, ExecutionMode, MarketSegment, MarketSessionInfo, TimeFrame, NavigationTab } from '@/lib/types';
 import { PortfolioState } from '@/lib/store';
-import { FOREX_PAIRS, INDIAN_MARKET_ASSETS, METALS_COMMODITIES, CRYPTO_EQUITIES } from '@/lib/marketData';
+import { FOREX_PAIRS, INDIAN_MARKET_ASSETS, METALS_COMMODITIES, CRYPTO_EQUITIES, getMarketSegmentForSymbol } from '@/lib/marketData';
 
 export interface HeaderProps {
   theme?: 'dark' | 'light';
@@ -80,11 +80,13 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleFreeze,
   cycleNumber,
 }) => {
-  const pairs = marketSegment === 'INDIAN_MARKET'
+  const activeSegment = selectedPair ? getMarketSegmentForSymbol(selectedPair) : marketSegment;
+
+  const pairs = activeSegment === 'INDIAN_MARKET'
     ? INDIAN_MARKET_ASSETS
-    : marketSegment === 'METALS_COMMODITIES'
+    : activeSegment === 'METALS_COMMODITIES'
     ? METALS_COMMODITIES
-    : marketSegment === 'CRYPTO_EQUITIES'
+    : activeSegment === 'CRYPTO_EQUITIES'
     ? CRYPTO_EQUITIES
     : FOREX_PAIRS;
 
@@ -92,19 +94,19 @@ export const Header: React.FC<HeaderProps> = ({
     ? pairs
     : [selectedPair, ...pairs];
 
-  const segmentIcon = marketSegment === 'INDIAN_MARKET'
+  const segmentIcon = activeSegment === 'INDIAN_MARKET'
     ? '🇮🇳'
-    : marketSegment === 'METALS_COMMODITIES'
+    : activeSegment === 'METALS_COMMODITIES'
     ? <Coins className="w-3.5 h-3.5 text-amber-400" />
-    : marketSegment === 'CRYPTO_EQUITIES'
+    : activeSegment === 'CRYPTO_EQUITIES'
     ? <Cpu className="w-3.5 h-3.5 text-violet-400" />
     : <Globe className="w-3.5 h-3.5 text-cyan-400" />;
 
-  const segmentLabel = marketSegment === 'INDIAN_MARKET'
+  const segmentLabel = activeSegment === 'INDIAN_MARKET'
     ? 'NSE India'
-    : marketSegment === 'METALS_COMMODITIES'
+    : activeSegment === 'METALS_COMMODITIES'
     ? 'Metals & Commodities'
-    : marketSegment === 'CRYPTO_EQUITIES'
+    : activeSegment === 'CRYPTO_EQUITIES'
     ? 'Crypto & US Equities'
     : 'Spot Forex';
 
@@ -166,8 +168,8 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}>
                   {isMarketFrozen ? `❄️ STATE FROZEN (${sessionInfo?.statusLabel || activeSession})` : activeSession}
                 </span>
-                <span className="text-sky-400 font-bold hidden md:inline">• 95 DYNAMIC FEEDS</span>
-                <span className="text-cyan-400 hidden lg:inline font-bold">• 2,100+ QUANT RULES</span>
+                <span className="text-sky-400 font-bold hidden md:inline">• 38 INSTITUTIONAL WIRES</span>
+                <span className="text-cyan-400 hidden lg:inline font-bold">• 1,170+ QUANT MODELS</span>
                 <button
                   onClick={() => setActiveTab && setActiveTab('ecosystem')}
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold flex items-center gap-1 transition-all ${
@@ -193,7 +195,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onSelectPair('EUR/USD');
                 }}
                 className={`px-2 sm:px-2.5 py-1 rounded flex items-center gap-1 transition-colors ${
-                  marketSegment === 'FOREX'
+                  activeSegment === 'FOREX'
                     ? 'bg-cyan-600 text-white font-bold shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
@@ -208,7 +210,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onSelectPair('XAU/USD');
                 }}
                 className={`px-2 sm:px-2.5 py-1 rounded flex items-center gap-1 transition-colors ${
-                  marketSegment === 'METALS_COMMODITIES'
+                  activeSegment === 'METALS_COMMODITIES'
                     ? 'bg-amber-500 text-black font-extrabold shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
@@ -224,7 +226,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onSelectPair('NIFTY 50');
                 }}
                 className={`px-2 sm:px-2.5 py-1 rounded flex items-center gap-1 transition-colors ${
-                  marketSegment === 'INDIAN_MARKET'
+                  activeSegment === 'INDIAN_MARKET'
                     ? 'bg-orange-600 text-white font-bold shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
@@ -240,7 +242,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onSelectPair('BTC/USD');
                 }}
                 className={`px-2 sm:px-2.5 py-1 rounded flex items-center gap-1 transition-colors ${
-                  marketSegment === 'CRYPTO_EQUITIES'
+                  activeSegment === 'CRYPTO_EQUITIES'
                     ? 'bg-violet-600 text-white font-bold shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
@@ -388,7 +390,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onSelectPair('EUR/USD');
               }}
               className={`px-2 py-1 rounded flex items-center gap-1 transition-colors ${
-                marketSegment === 'FOREX'
+                activeSegment === 'FOREX'
                   ? 'bg-cyan-600 text-white font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
@@ -403,7 +405,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onSelectPair('XAU/USD');
               }}
               className={`px-2 py-1 rounded flex items-center gap-1 transition-colors ${
-                marketSegment === 'METALS_COMMODITIES'
+                activeSegment === 'METALS_COMMODITIES'
                   ? 'bg-amber-500 text-black font-extrabold shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
@@ -419,7 +421,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onSelectPair('NIFTY 50');
               }}
               className={`px-2 py-1 rounded flex items-center gap-1 transition-colors ${
-                marketSegment === 'INDIAN_MARKET'
+                activeSegment === 'INDIAN_MARKET'
                   ? 'bg-orange-600 text-white font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
@@ -435,7 +437,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onSelectPair('BTC/USD');
               }}
               className={`px-2 py-1 rounded flex items-center gap-1 transition-colors ${
-                marketSegment === 'CRYPTO_EQUITIES'
+                activeSegment === 'CRYPTO_EQUITIES'
                   ? 'bg-violet-600 text-white font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}

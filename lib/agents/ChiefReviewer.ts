@@ -375,15 +375,35 @@ export class ChiefReviewerAgent extends BaseAgent {
     // ===============================================================
     // 3. DIALECTICAL SYNTHESIS: BUY SIDE CASE vs SELL SIDE CASE
     // ===============================================================
-    const buySideCase = `BUY SIDE THESIS: Technical desk establishes structural demand floor anchored by SMC order block at ${technical.keySupport} with ${technical.candlestickPattern} and RSI momentum (${technical.indicatorSummary.rsiStatus}). Macro desk confirms sovereign real yield spread of ${fundamental.realInterestRateSpread > 0 ? '+' : ''}${fundamental.realInterestRateSpread}% supporting ${fundamental.baseCurrencyOutlook.currency} reserves. Candlestick specialist confirms ${candlestickPattern?.detectedPattern || 'Bullish Formation'} with defining candle boundary hold. 38-source financial speed-wire reflects ${news.marketMood} sentiment (${news.sentimentScore}) with positive institutional accumulation. Intermarket desk reports ${forex.activeTradingSession.session} session liquidity and favorable DXY alignment (${forex.dxyTrend}). Risk governance clears non-speculative proportional sizing (${risk.parameters.positionSizeLots} lots, R:R ${risk.parameters.riskRewardRatio}:1).`;
+    const isUsdBase = pair.startsWith('USD/');
+    const isInverseUsdPair = pair.endsWith('/USD') || pair.includes('XAU') || pair.includes('XAG') || pair.includes('XPT') || pair.includes('COPPER') || pair.includes('CRUDE') || pair.includes('BTC') || pair.includes('ETH') || pair === 'NVDA';
+    const dxySupportsBuy =
+      forex.dxyTrend === 'RANGING'
+        ? true
+        : isUsdBase
+        ? forex.dxyTrend === 'BULLISH'
+        : isInverseUsdPair
+        ? forex.dxyTrend === 'BEARISH'
+        : true;
+    const dxyBuyPhrase = dxySupportsBuy
+      ? `favorable DXY alignment (${forex.dxyTrend})`
+      : `absorbing DXY (${forex.dxyTrend}) USD cross-wind via resting demand`;
+    const candleBuyMatches = !candlestickPattern || (!candlestickPattern.bias.includes('SELL') && !candlestickPattern.detectedPattern.includes('BEARISH'));
+    const buyCandleNote = candleBuyMatches
+      ? `Candlestick specialist confirms ${candlestickPattern?.detectedPattern || 'Bullish Formation'} with defining candle boundary hold.`
+      : `Candlestick specialist notes short-term pullback (${candlestickPattern?.detectedPattern}) holding above structural support.`;
+    const buySideCase = `BUY SIDE THESIS: Technical desk establishes structural demand floor anchored by SMC order block at ${technical.keySupport} with ${technical.candlestickPattern} and RSI momentum (${technical.indicatorSummary.rsiStatus}). Macro desk tracks real rate spread of ${fundamental.realInterestRateSpread > 0 ? '+' : ''}${fundamental.realInterestRateSpread}% (${fundamental.baseCurrencyOutlook.interestRate > 0 ? `${fundamental.baseCurrencyOutlook.currency} ${fundamental.baseCurrencyOutlook.interestRate}% vs ${fundamental.quoteCurrencyOutlook.currency} ${fundamental.quoteCurrencyOutlook.interestRate}%` : `${fundamental.baseCurrencyOutlook.currency} flow vs ${fundamental.quoteCurrencyOutlook.currency} ${fundamental.quoteCurrencyOutlook.interestRate}%`}). ${buyCandleNote} 38-source financial speed-wire reflects ${news.marketMood} sentiment (${news.sentimentScore}) with positive institutional accumulation. Intermarket desk reports ${forex.activeTradingSession.session} session liquidity and ${dxyBuyPhrase}. Risk governance clears non-speculative proportional sizing (${risk.parameters.positionSizeLots} lots, R:R ${risk.parameters.riskRewardRatio}:1).`;
 
     const sellSideCase = `SELL SIDE COUNTER-ARGUMENT: Technical desk identifies overhead resistance ceiling at ${technical.keyResistance} with potential liquidity hunt and exhaustion wicks. Macro desk cautions against ${fundamental.quoteCurrencyOutlook.currency} hawkish pivot and real yield spread compression. Candlestick desk monitors upper-wick rejection boundary at ${candlestickPattern?.definingCandleBoundary?.extremeWickPrice || technical.keyResistance}. News wire monitors potential contrarian geopolitical or breaking headline risk across 38 outlets. Intermarket desk flags currency strength divergence and session liquidity transition risks. Risk governance enforces mandatory hard stop loss at ${risk.parameters.stopLoss} to guard against tail-risk invalidation.`;
 
+    const totalStrats = exhaustiveCorpus ? exhaustiveCorpus.totalEvaluatedStrategies : 1170;
     let comparativeVerdict = '';
     if (agreeCount >= 5 && risk.verdict !== 'VETOED' && confidenceScore >= 68 && proposedDirection !== 'HOLD') {
-      comparativeVerdict = `CHIEF REVIEWER VERDICT: ${proposedDirection} DIRECTION AUTHORIZED (${agreementRatio} Agents in Alignment). The 8-agent debate rigorously evaluated both Buy-Side and Sell-Side arguments against 1,170 quantitative models (525 technical, 525 fundamental, 120 candlestick patterns) alongside live 95-source wire feeds. The ${proposedDirection} thesis maintains a dominant mathematical edge.`;
+      comparativeVerdict = `CHIEF REVIEWER VERDICT: ${proposedDirection} DIRECTION AUTHORIZED (${agreementRatio} Agents in Alignment). The 8-agent debate rigorously evaluated both Buy-Side and Sell-Side arguments against ${totalStrats} quantitative models (525 technical, 525 fundamental, 120 candlestick patterns) alongside 38 real-time institutional wire feeds. The ${proposedDirection} thesis maintains a dominant mathematical edge.`;
+    } else if (agreeCount < 5) {
+      comparativeVerdict = `CHIEF REVIEWER HARD VETO / HOLD (${agreementRatio} Agents Aligned < 5/8 Supermajority). Contradictions across specialist desks prevent execution authorization. Zero trade dispatch permitted until supermajority confluence is restored.`;
     } else {
-      comparativeVerdict = `CHIEF REVIEWER HARD VETO / HOLD (${agreementRatio} Agents Aligned < 5/8 Supermajority or Gate Failed). Contradictions across specialist desks prevent execution authorization. Zero trade dispatch permitted until supermajority confluence is restored.`;
+      comparativeVerdict = `CHIEF REVIEWER HOLD / GATED (${agreementRatio} Agents Aligned; ${risk.verdict === 'VETOED' ? 'Risk gate veto' : proposedDirection === 'HOLD' ? 'Neutral/HOLD consensus' : `Confidence ${confidenceScore}% < 68% institutional threshold`}). Execution gated until institutional criteria are satisfied.`;
     }
 
     // ===============================================================
@@ -477,10 +497,8 @@ export class ChiefReviewerAgent extends BaseAgent {
 
     const gatekeeperSignature = `CR-GATEKEEPER-AUDIT-${pair.replace(/[^A-Z0-9]/g, '')}-${Date.now().toString(36).toUpperCase()}`;
 
-    const totalStrats = exhaustiveCorpus ? exhaustiveCorpus.totalEvaluatedStrategies : 2101;
-    const topRulesSummary = topConfluenceRules.slice(0, 4).map(r => `${r.id} (${r.expectedWinRate}%)`).join(', ');
     const institutionalTierNote = institutionalGrading
-      ? ` | Calibrated Tier: ${institutionalGrading.grade} (${institutionalGrading.isGradeAPlus ? 'Grade A+ Unanimous/Supermajority Core' : institutionalGrading.isGradeA ? 'Grade A Primary Institutional' : 'Retail Dilution Filtered'}) | Dialectical Friction: ${institutionalGrading.dialecticalFriction}% | Order Book Depth Wall: ${institutionalGrading.liquidityWallVerified ? 'CONFIRMED' : 'UNVERIFIED'}`
+      ? ` | Calibrated Tier: ${institutionalGrading.grade} (${institutionalGrading.isGradeAPlus ? 'Grade A+ Unanimous/Supermajority Core' : institutionalGrading.isGradeA ? 'Grade A Primary Institutional' : `Tiered ${institutionalGrading.grade}`}) | Dialectical Friction: ${institutionalGrading.dialecticalFriction}% | Order Book Depth Wall: ${institutionalGrading.liquidityWallVerified ? 'CONFIRMED' : 'UNVERIFIED'}`
       : '';
     const crossExaminationNotes = `Continuous 24/7 cross-examination of all ${totalStrats} strategies (${exhaustiveCorpus?.technicalEvaluatedCount || 525} Technical + ${exhaustiveCorpus?.fundamentalEvaluatedCount || 525} Fundamental + ${exhaustiveCorpus?.candlestickEvaluatedCount || 120} Candlestick models across 8 orthogonal families) with zero heuristic pruning. Meta-consensus score: ${exhaustiveCorpus?.metaConsensusScore ?? confidenceScore}%, dialectical friction: ${exhaustiveCorpus?.debateFrictionIndex ?? 22.5}%. Capital preservation gate: ${capitalPreservationGate?.status || 'VERIFIED'}. 8-agent debate audited: ${agreeCount}/8 agents agree, ${disagreeCount}/8 agents disagree.${institutionalTierNote}`;
 

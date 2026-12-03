@@ -1,4 +1,4 @@
-import { PIP_VALUES } from '../marketData';
+import { PIP_VALUES, computeInstrumentPnlUsd } from '../marketData';
 import type { CurrencyPair, Position, TradeHistoryItem } from '../types';
 import type { PortfolioState } from '../store';
 
@@ -92,10 +92,7 @@ export class UnifiedLedgerService {
   }
 
   public computePositionPnlUsd(symbol: CurrencyPair, side: 'BUY' | 'SELL', lots: number, entryPrice: number, exitOrCurrentPrice: number): number {
-    const pipVal = PIP_VALUES[symbol] || (symbol === 'XAU/USD' ? 0.1 : symbol.includes('JPY') ? 0.01 : 0.0001);
-    const pipDiff = side === 'BUY' ? (exitOrCurrentPrice - entryPrice) / pipVal : (entryPrice - exitOrCurrentPrice) / pipVal;
-    const pipDollarPerStdLot = symbol.includes('NIFTY') ? 2.5 : symbol.includes('/INR') ? 1.2 : 10;
-    return Number((pipDiff * pipDollarPerStdLot * lots).toFixed(2));
+    return computeInstrumentPnlUsd(symbol, side, lots, entryPrice, exitOrCurrentPrice);
   }
 
   public syncPortfolioState(
@@ -194,11 +191,11 @@ export class UnifiedLedgerService {
           exitPrice: execExit,
           stopLoss: pos.stopLoss,
           takeProfit: pos.takeProfit,
-          reason: slHit
+          reason: (realized >= 0
+            ? (tpHit ? 'TAKE_PROFIT_HIT' : 'TAKE_PROFIT_HIT')
+            : slHit
             ? 'STOP_LOSS_HIT'
-            : tpHit
-            ? 'TAKE_PROFIT_HIT'
-            : 'MAX_PER_TRADE_RISK_FLATTEN',
+            : 'MAX_PER_TRADE_RISK_FLATTEN') as RiskEnforcementEvent['reason'],
           realizedPnlUsd: realized,
           timestamp: Date.now(),
         };

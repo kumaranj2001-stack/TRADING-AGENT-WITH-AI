@@ -193,17 +193,55 @@ export class StateLatchingEngine {
 
     const pipMultiplier = PIP_VALUES[pair] || (isJpy ? 0.01 : 0.0001);
     const livePrice = consensus.currentPrice;
+    const isHoldState =
+      consensus.consensusDirection === 'HOLD' ||
+      consensus.unifiedDecision?.direction === 'HOLD' ||
+      consensus.executionSignal?.status === 'VETOED';
+
+    if (isHoldState) {
+      const nowHold = Date.now();
+      const holdState: LatchedTradeState = {
+        pair,
+        isLatched: false,
+        latchStatus: 'UNLATCHED_HOLD',
+        latchedAtEpochMs: nowHold,
+        timeWindowExpiryEpochMs: nowHold,
+        timeWindowMinutes,
+        timeRemainingSeconds: 0,
+        anchoredDirection: 'HOLD',
+        anchoredGrade: consensus.confluenceGrade,
+        anchoredEntryPrice: Number(livePrice.toFixed(decimals)),
+        anchoredStopLoss: 0,
+        anchoredTakeProfit: 0,
+        anchoredRiskReward: 0,
+        anchoredLots: 0,
+        resistanceCeiling: Number((livePrice + 35 * pipMultiplier).toFixed(decimals)),
+        s1Floor: Number((livePrice - 35 * pipMultiplier).toFixed(decimals)),
+        winProbabilityPercent: Math.min(88, Math.max(25, consensus.overallConfidence || 50)),
+        probabilityFirstBoost: false,
+        invalidationLevel: Number(livePrice.toFixed(decimals)),
+        invalidationDistancePips: 0,
+        invalidationTriggerReason: 'Consensus direction is HOLD / gate vetoed — entry suppressed until directional alignment clears.',
+        synthesisSources: {
+          fundamentalRegime: consensus.agents?.fundamental?.macroRegime || 'NEUTRAL',
+          newsSentimentScore: consensus.agents?.news?.sentimentScore ?? 0,
+          technicalPocLevel: Number(livePrice.toFixed(decimals)),
+          valueAreaHigh: Number((livePrice + 25 * pipMultiplier).toFixed(decimals)),
+          valueAreaLow: Number((livePrice - 25 * pipMultiplier).toFixed(decimals)),
+          intermarketBullionYield: `DXY ${consensus.agents?.forex?.dxyTrend || 'RANGING'}`,
+          monteCarloVar95Usd: 0,
+          matchedRulesCount: 0,
+        },
+      };
+      this.latchedStates.delete(pair);
+      return holdState;
+    }
+
     let direction: 'BUY' | 'SELL';
     if (consensus.unifiedDecision.direction === 'SELL' || consensus.consensusDirection === 'SELL') {
       direction = 'SELL';
-    } else if (consensus.unifiedDecision.direction === 'BUY' || consensus.consensusDirection === 'BUY') {
-      direction = 'BUY';
     } else {
-      const synth = consensus.debateSynthesis?.definitiveBias || '';
-      const tech = consensus.agents?.technical?.bias || '';
-      const fund = consensus.agents?.fundamental?.bias || '';
-      const isBearish = synth.includes('SELL') || tech.includes('SELL') || fund.includes('SELL');
-      direction = isBearish ? 'SELL' : 'BUY';
+      direction = 'BUY';
     }
     const isSell = direction === 'SELL';
 

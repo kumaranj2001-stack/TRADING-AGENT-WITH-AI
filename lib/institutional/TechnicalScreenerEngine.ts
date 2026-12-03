@@ -1,4 +1,5 @@
 import { getMarketSegmentForSymbol } from '../marketData';
+import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { unifiedMarketAuthority } from '../unifiedMarketAuthority';
 import type { Candle, CurrencyPair, TimeFrame } from '../types';
 import type { TechnicalScreenerSnapshot } from './types';
@@ -349,22 +350,22 @@ export class TechnicalScreenerEngine {
         : assetClass === 'FOREX'
           ? [
               { symbol: ctx.symbol, price: ctx.spotPrice, rvolMultiplier: 3.18, changePct: 0.46, floatTurnoverPct: 4.1, alertTag: 'EXTREME_SURGE' },
-              { symbol: 'EUR/USD', price: 1.0935, rvolMultiplier: 2.52, changePct: 0.32, floatTurnoverPct: 3.4, alertTag: 'INSTITUTIONAL_OPEN' },
-              { symbol: 'GBP/USD', price: 1.2984, rvolMultiplier: 2.24, changePct: 0.28, floatTurnoverPct: 2.8, alertTag: 'INSTITUTIONAL_OPEN' },
-              { symbol: 'USD/JPY', price: 153.42, rvolMultiplier: 2.79, changePct: -0.54, floatTurnoverPct: 3.7, alertTag: 'EXTREME_SURGE' },
+              { symbol: 'EUR/USD', price: LiveMarketFeedManager.getCanonicalPrice('EUR/USD'), rvolMultiplier: 2.52, changePct: 0.32, floatTurnoverPct: 3.4, alertTag: 'INSTITUTIONAL_OPEN' },
+              { symbol: 'GBP/USD', price: LiveMarketFeedManager.getCanonicalPrice('GBP/USD'), rvolMultiplier: 2.24, changePct: 0.28, floatTurnoverPct: 2.8, alertTag: 'INSTITUTIONAL_OPEN' },
+              { symbol: 'USD/JPY', price: LiveMarketFeedManager.getCanonicalPrice('USD/JPY'), rvolMultiplier: 2.79, changePct: -0.54, floatTurnoverPct: 3.7, alertTag: 'EXTREME_SURGE' },
             ]
           : assetClass === 'INDIAN_EQUITY_INDEX'
             ? [
                 { symbol: ctx.symbol, price: ctx.spotPrice, rvolMultiplier: 3.28, changePct: 1.12, floatTurnoverPct: 2.4, alertTag: 'EXTREME_SURGE' },
-                { symbol: 'RELIANCE', price: 1377.5, rvolMultiplier: 2.61, changePct: 1.65, floatTurnoverPct: 1.8, alertTag: 'INSTITUTIONAL_OPEN' },
-                { symbol: 'HDFC BANK', price: 1742.8, rvolMultiplier: 2.34, changePct: 1.18, floatTurnoverPct: 1.5, alertTag: 'INSTITUTIONAL_OPEN' },
-                { symbol: 'TCS', price: 4125.4, rvolMultiplier: 2.12, changePct: 0.89, floatTurnoverPct: 1.1, alertTag: 'EXTREME_SURGE' },
+                { symbol: 'RELIANCE', price: LiveMarketFeedManager.getCanonicalPrice('RELIANCE'), rvolMultiplier: 2.61, changePct: 1.65, floatTurnoverPct: 1.8, alertTag: 'INSTITUTIONAL_OPEN' },
+                { symbol: 'HDFC BANK', price: LiveMarketFeedManager.getCanonicalPrice('HDFC BANK'), rvolMultiplier: 2.34, changePct: 1.18, floatTurnoverPct: 1.5, alertTag: 'INSTITUTIONAL_OPEN' },
+                { symbol: 'TCS', price: LiveMarketFeedManager.getCanonicalPrice('TCS'), rvolMultiplier: 2.12, changePct: 0.89, floatTurnoverPct: 1.1, alertTag: 'EXTREME_SURGE' },
               ]
             : [
                 { symbol: ctx.symbol, price: ctx.spotPrice, rvolMultiplier: 3.42, changePct: 1.84, floatTurnoverPct: 2.1, alertTag: 'EXTREME_SURGE' },
-                { symbol: 'NVDA', price: 142.1, rvolMultiplier: 2.86, changePct: 3.12, floatTurnoverPct: 4.8, alertTag: 'INSTITUTIONAL_OPEN' },
-                { symbol: 'BTC/USD', price: 96420.0, rvolMultiplier: 2.58, changePct: 2.45, floatTurnoverPct: 3.2, alertTag: 'INSTITUTIONAL_OPEN' },
-                { symbol: 'ETH/USD', price: 3410.0, rvolMultiplier: 2.29, changePct: 1.94, floatTurnoverPct: 2.6, alertTag: 'EXTREME_SURGE' },
+                { symbol: 'NVDA', price: LiveMarketFeedManager.getCanonicalPrice('NVDA'), rvolMultiplier: 2.86, changePct: 3.12, floatTurnoverPct: 4.8, alertTag: 'INSTITUTIONAL_OPEN' },
+                { symbol: 'BTC/USD', price: LiveMarketFeedManager.getCanonicalPrice('BTC/USD'), rvolMultiplier: 2.58, changePct: 2.45, floatTurnoverPct: 3.2, alertTag: 'INSTITUTIONAL_OPEN' },
+                { symbol: 'ETH/USD', price: LiveMarketFeedManager.getCanonicalPrice('ETH/USD'), rvolMultiplier: 2.29, changePct: 1.94, floatTurnoverPct: 2.6, alertTag: 'EXTREME_SURGE' },
               ];
 
     const sp500SectorHeatmap =

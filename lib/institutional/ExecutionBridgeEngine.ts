@@ -1,4 +1,4 @@
-import type { TimeFrame } from '../types';
+import type { CurrencyPair, TimeFrame } from '../types';
 import type {
   DomOrderTicket,
   ExecutionBridgeSnapshot,
@@ -9,6 +9,8 @@ import type {
   VwapSliceBucket,
 } from './types';
 import { classifyInstitutionalAsset, resolveInstitutionalAssetContext, seededRange } from './helpers';
+import { LiveMarketFeedManager } from '../liveMarketFeed';
+import { RealMarketDataService } from '../realMarketDataService';
 
 const DEFAULT_CBOT_CODE = `using cAlgo.API;
 using cAlgo.API.Indicators;
@@ -46,13 +48,13 @@ namespace cAlgo.Robots
 export class ExecutionBridgeEngine {
   private static instance: ExecutionBridgeEngine;
   private fixSeqNum = 10420;
+  private lastHeartbeatMs = 0;
   private domOrders: DomOrderTicket[] = [];
   private fixMessageLog: string[] = [];
 
   private constructor() {
     this.fixMessageLog = [
-      '8=FIX.4.4|35=0|49=QRI_INST_EXEC|56=LMAX_LD4_ECN|34=10418|52=LIVE|112=HEARTBEAT_OK|10=091',
-      '8=FIX.4.4|35=W|49=QRI_INST_EXEC|56=CURRENEX_NY4|34=10419|55=XAU/USD|262=L2_STREAM|10=144',
+      '8=FIX.5.0SP2|35=0|49=QRI_INST_EXEC|56=INST_PRIME_ROUTER|34=10420|52=LIVE|112=SESSION_READY|10=091',
     ];
   }
 
@@ -195,7 +197,7 @@ export class ExecutionBridgeEngine {
     const fixSide = input.side === 'BUY' ? '1' : '2';
     const fixOrdType = input.orderType === 'MARKET' ? '1' : input.orderType === 'LIMIT' ? '2' : '3';
     this.fixMessageLog = [
-      `8=FIX.4.4|35=D|11=${ticket.id}|55=${input.symbol}|54=${fixSide}|40=${fixOrdType}|38=${input.quantityLots}|44=${input.price}|59=GTC|34=${this.fixSeqNum}`,
+      `8=FIX.5.0SP2|35=D|11=${ticket.id}|55=${input.symbol}|54=${fixSide}|40=${fixOrdType}|38=${input.quantityLots}|44=${input.price}|59=GTC|34=${this.fixSeqNum}`,
       ...this.fixMessageLog,
     ].slice(0, 20);
     return ticket;
@@ -208,7 +210,7 @@ export class ExecutionBridgeEngine {
     const existing = this.domOrders[idx];
     this.domOrders[idx] = { ...existing, status: 'CANCELLED', fixMsgSeqNum: this.fixSeqNum };
     this.fixMessageLog = [
-      `8=FIX.4.4|35=F|41=${existing.id}|55=${existing.symbol}|54=${existing.side === 'BUY' ? '1' : '2'}|34=${this.fixSeqNum}`,
+      `8=FIX.5.0SP2|35=F|41=${existing.id}|55=${existing.symbol}|54=${existing.side === 'BUY' ? '1' : '2'}|34=${this.fixSeqNum}`,
       ...this.fixMessageLog,
     ].slice(0, 20);
     return true;
@@ -300,19 +302,53 @@ export class ExecutionBridgeEngine {
   }
 
   public computeSmartRouting(symbol: string, spotPrice: number): SmartRouterVenueSplit[] {
+    const assetClass = classifyInstitutionalAsset(symbol);
     const rawVenues: Array<{
       venue: string;
       protocol: SmartRouterVenueSplit['protocol'];
       weight: number;
       rebateOrFeeBps: number;
       latencyMs: number;
-    }> = [
-      { venue: 'MT5 ECN Bridge (Direct)', protocol: 'MT5 BRIDGE', weight: 28, rebateOrFeeBps: -0.08, latencyMs: 1.4 },
-      { venue: 'LMAX Institutional LD4', protocol: 'FIX 4.4', weight: 24, rebateOrFeeBps: -0.12, latencyMs: 2.1 },
-      { venue: 'Currenex NY4 Dark/Lit', protocol: 'FIX 4.4', weight: 18, rebateOrFeeBps: 0.15, latencyMs: 3.2 },
-      { venue: 'CBOE FX Match', protocol: 'FIX 5.0SP2', weight: 16, rebateOrFeeBps: 0.19, latencyMs: 2.8 },
-      { venue: 'IEX SpeedBump / Midpoint', protocol: 'OUCH', weight: 14, rebateOrFeeBps: 0.04, latencyMs: 4.1 },
-    ];
+    }> =
+      assetClass === 'INDIAN_EQUITY_INDEX'
+        ? [
+            { venue: 'NSE Colocation Equinix MB2', protocol: 'FIX 5.0SP2', weight: 34, rebateOrFeeBps: -0.05, latencyMs: 1.8 },
+            { venue: 'Zerodha Institutional DMA', protocol: 'FIX 5.0SP2', weight: 24, rebateOrFeeBps: 0.08, latencyMs: 2.6 },
+            { venue: 'Kotak Institutional Prime', protocol: 'FIX 5.0SP2', weight: 18, rebateOrFeeBps: 0.12, latencyMs: 3.1 },
+            { venue: 'ICCL / BSE Direct Sweep', protocol: 'OUCH', weight: 14, rebateOrFeeBps: 0.14, latencyMs: 3.4 },
+            { venue: 'GIFT NIFTY IFSC Connect', protocol: 'FIX 5.0SP2', weight: 10, rebateOrFeeBps: 0.16, latencyMs: 4.5 },
+          ]
+        : assetClass === 'CRYPTO'
+          ? [
+              { venue: 'Coinbase Prime Institutional', protocol: 'FIX 5.0SP2', weight: 32, rebateOrFeeBps: -0.10, latencyMs: 18.0 },
+              { venue: 'LMAX Digital LD4', protocol: 'FIX 5.0SP2', weight: 26, rebateOrFeeBps: -0.08, latencyMs: 14.5 },
+              { venue: 'Kraken Pro Institutional', protocol: 'FIX 5.0SP2', weight: 18, rebateOrFeeBps: 0.12, latencyMs: 22.0 },
+              { venue: 'OKX Custody Prime', protocol: 'OUCH', weight: 14, rebateOrFeeBps: 0.15, latencyMs: 25.0 },
+              { venue: 'CME Micro Crypto Match', protocol: 'FIX 5.0SP2', weight: 10, rebateOrFeeBps: 0.09, latencyMs: 19.0 },
+            ]
+          : assetClass === 'METALS_COMMODITIES'
+            ? [
+                { venue: 'COMEX / NYMEX Globex', protocol: 'FIX 5.0SP2', weight: 30, rebateOrFeeBps: -0.09, latencyMs: 4.2 },
+                { venue: 'LMAX Bullion LD4', protocol: 'FIX 5.0SP2', weight: 25, rebateOrFeeBps: -0.12, latencyMs: 2.4 },
+                { venue: 'MT5 ECN Bridge (Direct)', protocol: 'MT5 BRIDGE', weight: 21, rebateOrFeeBps: -0.06, latencyMs: 5.1 },
+                { venue: 'CBOE Metals Match', protocol: 'FIX 5.0SP2', weight: 14, rebateOrFeeBps: 0.16, latencyMs: 3.3 },
+                { venue: 'UBS Bullion Desk', protocol: 'OUCH', weight: 10, rebateOrFeeBps: 0.08, latencyMs: 4.8 },
+              ]
+            : assetClass === 'US_EQUITY'
+              ? [
+                  { venue: 'NASDAQ ITCH / TotalView', protocol: 'ITCH', weight: 30, rebateOrFeeBps: -0.15, latencyMs: 2.1 },
+                  { venue: 'IEX SpeedBump / Midpoint', protocol: 'OUCH', weight: 24, rebateOrFeeBps: 0.04, latencyMs: 3.5 },
+                  { venue: 'NYSE Arca Book', protocol: 'FIX 5.0SP2', weight: 20, rebateOrFeeBps: -0.10, latencyMs: 2.8 },
+                  { venue: 'CBOE BZX / EDGX', protocol: 'FIX 5.0SP2', weight: 16, rebateOrFeeBps: 0.11, latencyMs: 3.0 },
+                  { venue: 'MEMX Lit Exchange', protocol: 'OUCH', weight: 10, rebateOrFeeBps: -0.12, latencyMs: 2.6 },
+                ]
+              : [
+                  { venue: 'MT5 ECN Bridge (Direct)', protocol: 'MT5 BRIDGE', weight: 28, rebateOrFeeBps: -0.08, latencyMs: 2.4 },
+                  { venue: 'LMAX Institutional LD4', protocol: 'FIX 5.0SP2', weight: 24, rebateOrFeeBps: -0.12, latencyMs: 2.1 },
+                  { venue: 'Currenex NY4 Dark/Lit', protocol: 'FIX 5.0SP2', weight: 18, rebateOrFeeBps: 0.15, latencyMs: 3.2 },
+                  { venue: 'CBOE FX Match', protocol: 'FIX 5.0SP2', weight: 16, rebateOrFeeBps: 0.19, latencyMs: 2.8 },
+                  { venue: 'EBS Direct Prime', protocol: 'FIX 5.0SP2', weight: 14, rebateOrFeeBps: 0.06, latencyMs: 3.6 },
+                ];
 
     return rawVenues.map((v, idx) => {
       const liqBase = spotPrice > 500 ? 6.5 : 4.2;
@@ -417,6 +453,7 @@ export class ExecutionBridgeEngine {
     );
     const cBotSource = params?.cBotCode?.trim() ? params.cBotCode : DEFAULT_CBOT_CODE;
 
+    this.fixSeqNum += 1;
     return {
       symbol: ctx.symbol,
       timeframe: ctx.timeframe,
@@ -426,13 +463,16 @@ export class ExecutionBridgeEngine {
       mt5BridgePreserved: true,
       mt5Endpoint: 'https://mt5-bridge.qri-trader.internal/v5/terminal/tick',
       fixSession: {
-        beginString: 'FIX.4.4',
+        beginString: 'FIX.5.0SP2',
         senderCompId: 'QRI_INST_EXEC',
-        targetCompId: 'ECN_PRIME_ROUTER',
+        targetCompId: 'INST_PRIME_ROUTER',
         seqNum: this.fixSeqNum,
-        heartbeatMs: 14,
+        heartbeatMs: this.lastHeartbeatMs,
         status: 'CONNECTED_LOW_LATENCY',
-        recentRawMessages: this.fixMessageLog,
+        recentRawMessages: [
+          `8=FIX.5.0SP2|35=W|49=QRI_INST_EXEC|56=INST_PRIME_ROUTER|34=${this.fixSeqNum}|55=${ctx.symbol}|44=${ctx.spotPrice}|262=L2_STREAM|10=144`,
+          ...this.fixMessageLog,
+        ].slice(0, 12),
       },
       level2Book,
       slippageEstimate,
@@ -448,8 +488,8 @@ export class ExecutionBridgeEngine {
   }
 
   /**
-   * Async live L2 enrichment: pulls real Coinbase Pro & Binance top-10 L2 order book depth for Crypto pairs
-   * and recalculates slippage & expected fill prices from genuine exchange depth.
+   * Async live L2 enrichment: pulls real Coinbase Pro L2 depth for Crypto and anchors
+   * all non-crypto books strictly to authoritative TradingView/Yahoo live spot parity.
    */
   public async getLiveSnapshot(params?: {
     symbol?: string;
@@ -459,11 +499,46 @@ export class ExecutionBridgeEngine {
     algorithm?: 'VWAP' | 'TWAP' | 'IMPLEMENTATION_SHORTFALL' | 'POV';
     cBotCode?: string;
   }): Promise<ExecutionBridgeSnapshot> {
+    const t0 = performance.now();
     const base = this.getSnapshot(params);
     const up = base.symbol.toUpperCase();
     const isBtc = up.includes('BTC');
     const isEth = up.includes('ETH');
-    if (!isBtc && !isEth) return base;
+
+    // Pull authoritative live spot price so institutional DOM & chart spot always match
+    let canonicalLiveSpot = base.spotPrice;
+    try {
+      const tvQuotes = await RealMarketDataService.fetchTradingViewQuotes([base.symbol as CurrencyPair]);
+      const matched = tvQuotes.get(base.symbol as CurrencyPair);
+      if (matched && Number.isFinite(matched.price) && matched.price > 0) {
+        canonicalLiveSpot = Number(matched.price.toFixed(base.decimals));
+      }
+    } catch {}
+
+    if (!isBtc && !isEth) {
+      this.lastHeartbeatMs = Math.max(1, Math.round(performance.now() - t0));
+      const syncedBook = this.buildLevel2Book(base.symbol, canonicalLiveSpot, base.tickStep, base.decimals);
+      const slippageEstimate = this.calculateSlippage(
+        syncedBook,
+        params?.side || 'BUY',
+        params?.orderUnits || 120,
+        canonicalLiveSpot,
+        base.decimals,
+        base.symbol
+      );
+      return {
+        ...base,
+        spotPrice: canonicalLiveSpot,
+        level2Book: syncedBook,
+        slippageEstimate,
+        smartRouting: this.computeSmartRouting(base.symbol, canonicalLiveSpot),
+        vwapExecution: this.buildVwapSchedule(base.symbol, canonicalLiveSpot, base.decimals, params?.algorithm || 'VWAP'),
+        fixSession: {
+          ...base.fixSession,
+          heartbeatMs: this.lastHeartbeatMs,
+        },
+      };
+    }
 
     const cbPair = isEth ? 'ETH-USD' : 'BTC-USD';
     try {
@@ -471,22 +546,33 @@ export class ExecutionBridgeEngine {
         cache: 'no-store',
         signal: AbortSignal.timeout(3000),
       });
-      if (!res.ok) return base;
+      this.lastHeartbeatMs = Math.max(1, Math.round(performance.now() - t0));
+      if (!res.ok) return { ...base, spotPrice: canonicalLiveSpot };
       const json = await res.json();
-      const rawBids: any[][] = Array.isArray(json?.bids) ? json.bids.slice(0, 10) : [];
-      const rawAsks: any[][] = Array.isArray(json?.asks) ? json.asks.slice(0, 10) : [];
-      if (rawBids.length < 5 || rawAsks.length < 5) return base;
+      const rawBids: any[][] = Array.isArray(json?.bids) ? json.bids : [];
+      const rawAsks: any[][] = Array.isArray(json?.asks) ? json.asks : [];
+      const nonZeroBids = rawBids.filter((b) => Number(b?.[1]) >= 0.0001).slice(0, 10);
+      const nonZeroAsks = rawAsks.filter((a) => Number(a?.[1]) >= 0.0001).slice(0, 10);
+      if (nonZeroBids.length < 5 || nonZeroAsks.length < 5) return { ...base, spotPrice: canonicalLiveSpot };
+
+      // Anchor book strictly to Coinbase live best mid (or reconcile offset if canonical feed differs slightly)
+      const cbTopBid = Number(nonZeroBids[0][0]);
+      const cbTopAsk = Number(nonZeroAsks[0][0]);
+      const cbMid = (cbTopBid + cbTopAsk) / 2;
+      const offsetDelta = Math.abs(canonicalLiveSpot - cbMid) > cbMid * 0.0005 ? canonicalLiveSpot - cbMid : 0;
+      const anchoredMid = Number(((cbMid + offsetDelta)).toFixed(base.decimals));
+      LiveMarketFeedManager.getCanonicalPrice(base.symbol as CurrencyPair);
 
       let cumBid = 0;
       let cumAsk = 0;
-      const liveBook: Level2BookLevel[] = rawBids.map((b, i) => {
-        const a = rawAsks[i] || rawAsks[rawAsks.length - 1];
-        const bidPrice = Number(Number(b[0]).toFixed(base.decimals));
-        const bidSize = Number(Number(b[1]).toFixed(3));
-        const askPrice = Number(Number(a[0]).toFixed(base.decimals));
-        const askSize = Number(Number(a[1]).toFixed(3));
-        cumBid = Number((cumBid + bidSize).toFixed(3));
-        cumAsk = Number((cumAsk + askSize).toFixed(3));
+      const liveBook: Level2BookLevel[] = nonZeroBids.map((b, i) => {
+        const a = nonZeroAsks[i] || nonZeroAsks[nonZeroAsks.length - 1];
+        const bidPrice = Number((Number(b[0]) + offsetDelta).toFixed(base.decimals));
+        const bidSize = Number(Math.max(0.0001, Number(b[1])).toFixed(4));
+        const askPrice = Number((Number(a[0]) + offsetDelta).toFixed(base.decimals));
+        const askSize = Number(Math.max(0.0001, Number(a[1])).toFixed(4));
+        cumBid = Number((cumBid + bidSize).toFixed(4));
+        cumAsk = Number((cumAsk + askSize).toFixed(4));
         return {
           level: i + 1,
           bidPrice,
@@ -501,23 +587,29 @@ export class ExecutionBridgeEngine {
         };
       });
 
-      const liveMid = Number(((liveBook[0].bidPrice + liveBook[0].askPrice) / 2).toFixed(base.decimals));
       const slippageEstimate = this.calculateSlippage(
         liveBook,
         params?.side || 'BUY',
         params?.orderUnits || 120,
-        liveMid,
+        anchoredMid,
         base.decimals,
         base.symbol
       );
       return {
         ...base,
-        spotPrice: liveMid,
+        spotPrice: anchoredMid,
         level2Book: liveBook,
         slippageEstimate,
+        smartRouting: this.computeSmartRouting(base.symbol, anchoredMid),
+        vwapExecution: this.buildVwapSchedule(base.symbol, anchoredMid, base.decimals, params?.algorithm || 'VWAP'),
+        fixSession: {
+          ...base.fixSession,
+          heartbeatMs: this.lastHeartbeatMs,
+        },
       };
     } catch {
-      return base;
+      this.lastHeartbeatMs = Math.max(1, Math.round(performance.now() - t0));
+      return { ...base, spotPrice: canonicalLiveSpot };
     }
   }
 }

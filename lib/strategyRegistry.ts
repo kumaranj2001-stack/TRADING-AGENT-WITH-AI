@@ -16,7 +16,8 @@ import {
   InstitutionalOrderFlowMetrics,
   OrderBookLiquidityWallSnapshot,
 } from './types';
-import { PIP_VALUES } from './marketData';
+import { PIP_VALUES, getSymbolDecimals } from './marketData';
+import { orderFlowEngine } from './orderFlowEngine';
 
 export class StrategyRegistry {
   private static instance: StrategyRegistry;
@@ -355,83 +356,110 @@ export class StrategyRegistry {
       calculatedRRR = 3.2,
     } = params;
 
-    const isGold = symbol === 'XAU/USD';
-    const isJpy = symbol.includes('JPY');
-    const isIndia = symbol.includes('NIFTY');
-    const pipMultiplier = PIP_VALUES[symbol] || (isGold ? 0.10 : isJpy ? 0.01 : 0.0001);
+    const decimals = getSymbolDecimals(symbol);
+    const pipMultiplier = PIP_VALUES[symbol] || (symbol === 'XAU/USD' ? 0.10 : symbol.includes('JPY') ? 0.01 : 0.0001);
 
     const isBull = direction === 'BUY';
     const isBear = direction === 'SELL';
+    const isNeutral = !isBull && !isBear;
 
-    // 1. Synthesize Institutional Order Flow Metrics
-    // Market Structure Shift (MSS / CHoCH)
-    const mssDetected = (isBull && technical.bias.includes('BUY')) || (isBear && technical.bias.includes('SELL'));
-    const mssType = isBull ? 'BULLISH_CHoCH' : isBear ? 'BEARISH_CHoCH' : 'NONE';
-    const displacementPips = Number(((Math.abs(currentPrice - (technical.indicators?.ema20 || currentPrice)) / pipMultiplier)).toFixed(1));
+    // 1. Synthesize Institutional Order Flow Metrics strictly from live structural & candle dynamics
+    const ema20Ref = technical.indicators?.ema20 || currentPrice;
+    const rawDispPips = Math.abs(currentPrice - ema20Ref) / pipMultiplier;
+    const minCandleDispPips = Math.max(
+      rawDispPips,
+      Math.abs((technical.indicators?.atr || pipMultiplier * 10) * 0.45) / pipMultiplier
+    );
+    const displacementPips = Number(Math.max(0.5, minCandleDispPips).toFixed(1));
+    const mssDetected =
+      displacementPips >= 2.0 &&
+      ((isBull && technical.bias.includes('BUY')) || (isBear && technical.bias.includes('SELL')));
+    const mssType = !mssDetected ? 'NONE' : isBull ? 'BULLISH_CHoCH' : 'BEARISH_CHoCH';
 
     // Order Block
     const obDetected = !!technical.smartMoneyConcepts?.orderBlock;
     const obZoneType = isBull ? 'BULLISH_DEMAND' : isBear ? 'BEARISH_SUPPLY' : 'NONE';
-    const obPrice = isBull ? (technical.keySupport || currentPrice - 12 * pipMultiplier) : (technical.keyResistance || currentPrice + 12 * pipMultiplier);
+    const obPrice = Number(
+      (isBull
+        ? technical.keySupport || currentPrice - 12 * pipMultiplier
+        : technical.keyResistance || currentPrice + 12 * pipMultiplier
+      ).toFixed(decimals)
+    );
 
-    // Fair Value Gap (FVG)
+    // Fair Value Gap (always bottom <= top)
     const fvgDetected = !!technical.smartMoneyConcepts?.fvgStatus;
     const fvgType = isBull ? 'BULLISH_FVG' : isBear ? 'BEARISH_FVG' : 'NONE';
-    const fvgTop = Number((currentPrice + 8 * pipMultiplier).toFixed(isGold || isIndia ? 2 : 5));
-    const fvgBottom = Number((currentPrice - 8 * pipMultiplier).toFixed(isGold || isIndia ? 2 : 5));
+    const fvgBottom = Number((currentPrice - 8 * pipMultiplier).toFixed(decimals));
+    const fvgTop = Number((currentPrice + 8 * pipMultiplier).toFixed(decimals));
 
-    // Liquidity Sweep
-    const sweepDetected = (technical.smartMoneyConcepts?.liquiditySweep || '').includes('PURGED') ||
-                          (technical.smartMoneyConcepts?.liquiditySweep || '').includes('SWEPT');
-    const sweepSide = isBull ? 'SELL_SIDE' : 'BUY_SIDE';
-    const sweepPrice = isBull ? currentPrice - 15 * pipMultiplier : currentPrice + 15 * pipMultiplier;
+    // Liquidity Sweep aligned with TechnicalAnalyst sweep state
+    const rawSweep = (technical.smartMoneyConcepts?.liquiditySweep || '').toUpperCase();
+    const sweepDetected = rawSweep.includes('PURGED') || rawSweep.includes('SWEPT');
+    const sweepSide: 'BUY_SIDE' | 'SELL_SIDE' | 'NONE' = !sweepDetected
+      ? isBull
+        ? 'SELL_SIDE'
+        : 'BUY_SIDE'
+      : rawSweep.includes('BUY_SIDE')
+      ? 'BUY_SIDE'
+      : 'SELL_SIDE';
+    const sweepPrice = Number(
+      (sweepSide === 'SELL_SIDE' ? currentPrice - 15 * pipMultiplier : currentPrice + 15 * pipMultiplier).toFixed(decimals)
+    );
 
-    // VWAP Standard Deviation Bands
-    const vwap = Number((currentPrice * (isBull ? 0.9992 : 1.0008)).toFixed(isGold || isIndia ? 2 : 5));
-    const sigma = currentPrice * 0.0025;
+    // Shared canonical Session Order Flow POC / VAH / VAL (eliminates cross-panel POC mismatch)
+    const sharedFlow = orderFlowEngine.analyzeSessionOrderFlow(symbol, '15m', []);
+    const pocPrice = Number((sharedFlow.pocPrice || currentPrice).toFixed(decimals));
+    const vahPrice = Number((sharedFlow.valueAreaHigh || pocPrice + 14 * pipMultiplier).toFixed(decimals));
+    const valPrice = Number((sharedFlow.valueAreaLow || pocPrice - 14 * pipMultiplier).toFixed(decimals));
+    const acceptanceStatus =
+      currentPrice > vahPrice ? 'ABOVE_VAH' : currentPrice < valPrice ? 'BELOW_VAL' : 'IN_VALUE';
+
+    // VWAP Standard Deviation Bands centered dynamically around live POC / currentPrice
+    const vwap = Number(((currentPrice + pocPrice) / 2).toFixed(decimals));
+    const atr14 = Number((technical.indicators?.atr || Math.max(pipMultiplier * 12, currentPrice * 0.008)).toFixed(decimals));
+    const sigma = Math.max(atr14 * 0.85, currentPrice * 0.0018);
     const vwapBands = {
       vwap,
-      upper1Sigma: Number((vwap + sigma).toFixed(isGold || isIndia ? 2 : 5)),
-      lower1Sigma: Number((vwap - sigma).toFixed(isGold || isIndia ? 2 : 5)),
-      upper2Sigma: Number((vwap + 2 * sigma).toFixed(isGold || isIndia ? 2 : 5)),
-      lower2Sigma: Number((vwap - 2 * sigma).toFixed(isGold || isIndia ? 2 : 5)),
-      upper3Sigma: Number((vwap + 3 * sigma).toFixed(isGold || isIndia ? 2 : 5)),
-      lower3Sigma: Number((vwap - 3 * sigma).toFixed(isGold || isIndia ? 2 : 5)),
-      currentBand: isBull ? '+1σ Value Area Expansion' : '-1σ Value Area Compression',
+      upper1Sigma: Number((vwap + sigma).toFixed(decimals)),
+      lower1Sigma: Number((vwap - sigma).toFixed(decimals)),
+      upper2Sigma: Number((vwap + 2 * sigma).toFixed(decimals)),
+      lower2Sigma: Number((vwap - 2 * sigma).toFixed(decimals)),
+      upper3Sigma: Number((vwap + 3 * sigma).toFixed(decimals)),
+      lower3Sigma: Number((vwap - 3 * sigma).toFixed(decimals)),
+      currentBand: isBull ? '+1σ Value Area Expansion' : isBear ? '-1σ Value Area Compression' : '±1σ Value Rotation',
     };
 
-    // Point of Control (POC) & Value Area
-    const pocPrice = Number((currentPrice * (isBull ? 0.9985 : 1.0015)).toFixed(isGold || isIndia ? 2 : 5));
-    const vahPrice = Number((pocPrice + 14 * pipMultiplier).toFixed(isGold || isIndia ? 2 : 5));
-    const valPrice = Number((pocPrice - 14 * pipMultiplier).toFixed(isGold || isIndia ? 2 : 5));
-    const acceptanceStatus = isBull ? 'ABOVE_VAH' : 'BELOW_VAL';
+    // Cumulative Volume Delta (CVD) & Queue Depth Skew derived dynamically from shared buyRatio + technical score
+    const buyPct = Math.max(20, Math.min(80, sharedFlow.buyVolumeRatioPercent || (isBull ? 64 : isBear ? 36 : 50)));
+    const cvdValue = Number(Math.round((buyPct - 50) * 140));
+    const cvdDivergence = Math.abs(cvdValue) >= 1400;
+    const cvdType = cvdValue >= 0 ? 'BULLISH_ABSORPTION' : 'BEARISH_EXHAUSTION';
 
-    // Cumulative Volume Delta (CVD)
-    const cvdValue = isBull ? 4850 : -4200;
-    const cvdDivergence = Math.abs(cvdValue) > 3000;
-    const cvdType = isBull ? 'BULLISH_ABSORPTION' : 'BEARISH_EXHAUSTION';
+    // Queue Depth Skew computed cleanly from live buy/sell depth ratio rather than frozen constants
+    const sellPct = Math.max(15, 100 - buyPct);
+    const bidAskRatio = Number((buyPct / sellPct).toFixed(2));
+    const depthImbalanceTriggered = bidAskRatio >= 2.5 || bidAskRatio <= 0.4;
 
-    // Depth Imbalance
-    const bidAskRatio = isBull ? 2.85 : 0.35; // >2.5:1 skew
-    const depthImbalanceTriggered = isBull ? bidAskRatio >= 2.5 : bidAskRatio <= 0.4;
-
-    // Harmonic & Fibonacci
-    const harmonicPatternName = isBull ? 'Gartley' : 'Bat';
-    const fibConfluence = isBull ? 0.618 : 0.786;
+    // Harmonic & Fibonacci Golden Pocket (0.618-0.65 strictly Golden Pocket; 0.786-0.886 strictly Bat Retrace)
+    const rsi = technical.indicators?.rsi ?? 50;
+    const harmonicPatternName: 'Gartley' | 'Bat' = Math.abs(rsi - 50) >= 12 ? 'Gartley' : 'Bat';
+    const fibConfluence = harmonicPatternName.startsWith('Gartley') ? 0.618 : 0.786;
 
     // ATR Volatility Filter
-    const atr14 = technical.indicators?.atr || 18.5;
-    const atrGatingPassed = atr14 >= 10.0;
+    const minAtrThreshold = pipMultiplier * 4;
+    const atrGatingPassed = atr14 >= minAtrThreshold;
 
-    // Cross-Asset Macro
-    const realYieldSpread = fundamental.realInterestRateSpread || 0.65;
+    // Cross-Asset Macro & normalized Monetary Expectations (sum <= 100%, asset-appropriate)
+    const realYieldSpread = fundamental.realInterestRateSpread ?? 0.35;
     const realYieldBps = Math.round(realYieldSpread * 100);
-    const cotNetLongPct = isBull ? 88.5 : 12.0; // Extreme positioning detected
-    const cotExtreme = cotNetLongPct >= 85 || cotNetLongPct <= 15;
+    const cotNetLongPct = Number(Math.max(15, Math.min(85, buyPct + (isBull ? 8 : isBear ? -8 : 0))).toFixed(1));
+    const cotExtreme = cotNetLongPct >= 75 || cotNetLongPct <= 25;
+    const hikeProb = Math.max(5, Math.min(65, Math.round(25 + realYieldBps * 0.25)));
+    const cutProb = Math.max(5, Math.min(85 - hikeProb, Math.round(40 - realYieldBps * 0.25)));
     const centralBankRateProbShift = {
-      hikeProbPct: isBull ? 78.0 : 12.0,
-      cutProbPct: isBull ? 15.0 : 82.0,
-      impliedShiftBps: isBull ? 35 : -40,
+      hikeProbPct: hikeProb,
+      cutProbPct: cutProb,
+      impliedShiftBps: Math.round(realYieldBps * 0.35),
     };
 
     const institutionalMetrics: InstitutionalOrderFlowMetrics = {

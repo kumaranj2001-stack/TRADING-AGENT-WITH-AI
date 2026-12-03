@@ -1,6 +1,7 @@
 import { BaseAgent } from './BaseAgent';
 import { Candle, CurrencyPair, OrderFlowAnalysis, SignalDirection, KnowledgeRule } from '../types';
-import { PIP_VALUES, BASE_PRICES } from '../marketData';
+import { PIP_VALUES, BASE_PRICES, getSymbolDecimals } from '../marketData';
+import { orderFlowEngine } from '../orderFlowEngine';
 
 export class OrderFlowAnalystAgent extends BaseAgent {
   constructor() {
@@ -11,22 +12,36 @@ export class OrderFlowAnalystAgent extends BaseAgent {
     );
   }
 
-  public analyze(pair: CurrencyPair, candles: Candle[] = []): OrderFlowAnalysis {
+  public analyze(
+    pair: CurrencyPair,
+    candles: Candle[] = [],
+    liquiditySweepHint?: string
+  ): OrderFlowAnalysis {
     const isGold = pair === 'XAU/USD';
     const isSilver = pair === 'XAG/USD';
     const isOil = pair.includes('CRUDE');
     const isIndian = pair.includes('NIFTY') || pair.includes('SENSEX') || pair.includes('RELIANCE');
+    const decimals = getSymbolDecimals(pair);
     const pipMultiplier = PIP_VALUES[pair] || (isGold ? 0.10 : isSilver ? 0.01 : isOil ? 0.01 : isIndian ? 1.0 : 0.0001);
 
     const price = candles.length > 0 ? candles[candles.length - 1].close : (BASE_PRICES[pair] || 1.0850);
     const recentCandles = candles.slice(-20);
+
+    // Normalize raw exchange quote/notional volumes (e.g. BTC-USD billions) into bounded contract equivalents
+    const normalizeBarVolume = (rawVol?: number): number => {
+      if (!rawVol || !Number.isFinite(rawVol) || rawVol <= 0) return 0;
+      if (rawVol <= 5000) return Math.round(rawVol);
+      // Smooth compressed contract equivalent scaled between 400 and 3,500 contracts per bar
+      const scaled = Math.round(350 + Math.min(3150, Math.log10(rawVol / 5000 + 1) * 850));
+      return scaled;
+    };
 
     // 1. Calculate VWAP and Standard Deviation Bands
     let sumVol = 0;
     let sumVolPrice = 0;
     for (const c of recentCandles) {
       const typicalPrice = (c.high + c.low + c.close) / 3;
-      const vol = c.volume || 1000;
+      const vol = normalizeBarVolume(c.volume) || 250;
       sumVol += vol;
       sumVolPrice += typicalPrice * vol;
     }
@@ -36,14 +51,14 @@ export class OrderFlowAnalystAgent extends BaseAgent {
     let sumSquaredDiff = 0;
     for (const c of recentCandles) {
       const typicalPrice = (c.high + c.low + c.close) / 3;
-      const vol = c.volume || 1000;
+      const vol = normalizeBarVolume(c.volume) || 250;
       sumSquaredDiff += vol * Math.pow(typicalPrice - vwap, 2);
     }
     const vwapStdDev = sumVol > 0 ? Math.sqrt(sumSquaredDiff / sumVol) : (price * 0.0025);
-    const upper1Sigma = Number((vwap + vwapStdDev).toFixed(5));
-    const lower1Sigma = Number((vwap - vwapStdDev).toFixed(5));
-    const upper2Sigma = Number((vwap + 2 * vwapStdDev).toFixed(5));
-    const lower2Sigma = Number((vwap - 2 * vwapStdDev).toFixed(5));
+    const upper1Sigma = Number((vwap + vwapStdDev).toFixed(decimals));
+    const lower1Sigma = Number((vwap - vwapStdDev).toFixed(decimals));
+    const upper2Sigma = Number((vwap + 2 * vwapStdDev).toFixed(decimals));
+    const lower2Sigma = Number((vwap - 2 * vwapStdDev).toFixed(decimals));
 
     let currentSigmaBand = 'INSIDE_1_SIGMA_CORE';
     let meanReversionProbability = 55;
@@ -61,19 +76,20 @@ export class OrderFlowAnalystAgent extends BaseAgent {
       meanReversionProbability = 68;
     }
 
-    // 2. Volume Profile (POC, VAH, VAL) Estimation
+    // 2. Volume Profile (POC, VAH, VAL) derived from shared canonical OrderFlowEngine session analysis
     const high = Math.max(...recentCandles.map(c => c.high), price * 1.002);
     const low = Math.min(...recentCandles.map(c => c.low), price * 0.998);
     const range = high - low || (price * 0.005);
-    const pocPrice = Number((low + range * 0.52).toFixed(5));
-    const vahPrice = Number((low + range * 0.76).toFixed(5));
-    const valPrice = Number((low + range * 0.28).toFixed(5));
+    const sharedSessionFlow = orderFlowEngine.analyzeSessionOrderFlow(pair, '15m', recentCandles);
+    const pocPrice = Number((sharedSessionFlow.pocPrice || (low + range * 0.52)).toFixed(decimals));
+    const vahPrice = Number((sharedSessionFlow.valueAreaHigh || (low + range * 0.76)).toFixed(decimals));
+    const valPrice = Number((sharedSessionFlow.valueAreaLow || (low + range * 0.28)).toFixed(decimals));
 
     let valueAreaAcceptance: OrderFlowAnalysis['volumeProfile']['valueAreaAcceptance'] = 'ROTATING_IN_VALUE';
     if (price > vahPrice) valueAreaAcceptance = 'ACCEPTANCE_ABOVE_VAH';
     else if (price < valPrice) valueAreaAcceptance = 'ACCEPTANCE_BELOW_VAL';
 
-    // 3. Cumulative Volume Delta (CVD) & Absorption Divergence
+    // 3. Cumulative Volume Delta (CVD) & Absorption Divergence (bounded in contract units)
     let cvdSum = 0;
     let deltaAtPoc = 0;
     for (let i = 0; i < recentCandles.length; i++) {
@@ -82,30 +98,30 @@ export class OrderFlowAnalystAgent extends BaseAgent {
       const closePos = (c.close - c.low) / candleRange; // 0 to 1
       const buyFraction = closePos;
       const sellFraction = 1 - closePos;
-      const vol = c.volume || 1000;
+      const vol = normalizeBarVolume(c.volume) || 250;
       const candleDelta = Math.round(vol * (buyFraction - sellFraction));
       cvdSum += candleDelta;
       if (Math.abs(c.close - pocPrice) < (range * 0.1)) {
         deltaAtPoc += candleDelta;
       }
     }
+    // Clamp CVD cleanly within institutional session bounds (prevents raw exchange quote volume blow-ups)
+    cvdSum = Math.max(-25000, Math.min(25000, cvdSum));
 
     // Absorption Divergence Detection
-    // Bullish Absorption: Price makes lower low or tests support, but CVD makes higher low (passive limit bids absorbing aggressive market sells)
-    // Bearish Exhaustion: Price makes higher high, but CVD collapses or diverges negatively
     const firstPrice = recentCandles[0]?.close || price;
     const priceChange = price - firstPrice;
     let divergenceType: OrderFlowAnalysis['cvdMetrics']['divergenceType'] = 'NONE';
     let cvdTrend: OrderFlowAnalysis['cvdMetrics']['trend'] = 'NEUTRAL';
     let cvdInterpretation = 'Balanced order flow delta with normal market order participation.';
 
-    if (cvdSum > 2500) cvdTrend = 'ACCUMULATING';
-    else if (cvdSum < -2500) cvdTrend = 'DISTRIBUTING';
+    if (cvdSum > 1200) cvdTrend = 'ACCUMULATING';
+    else if (cvdSum < -1200) cvdTrend = 'DISTRIBUTING';
 
-    if (priceChange <= 0 && cvdSum > 1500) {
+    if (priceChange <= 0 && cvdSum > 900) {
       divergenceType = 'BULLISH_ABSORPTION';
       cvdInterpretation = 'Bullish Absorption detected: Aggressive market sellers absorbed by large passive institutional limit bids at support.';
-    } else if (priceChange >= 0 && cvdSum < -1500) {
+    } else if (priceChange >= 0 && cvdSum < -900) {
       divergenceType = 'BEARISH_EXHAUSTION';
       cvdInterpretation = 'Bearish Exhaustion detected: Aggressive market buyers exhausted into thick institutional sell liquidity walls.';
     } else if (cvdTrend === 'ACCUMULATING') {
@@ -131,19 +147,27 @@ export class OrderFlowAnalystAgent extends BaseAgent {
     }
 
     // 5. Resting Order Book Liquidity Walls
-    const wallBuffer = range * 0.45;
-    const bidWallPrice = Number((low - (range * 0.15)).toFixed(5));
-    const askWallPrice = Number((high + (range * 0.15)).toFixed(5));
+    const bidWallPrice = Number((low - (range * 0.15)).toFixed(decimals));
+    const askWallPrice = Number((high + (range * 0.15)).toFixed(decimals));
     const bidWallVolume = Math.round(18000 + Math.abs(cvdSum) * 1.5);
     const askWallVolume = Math.round(17500 + Math.abs(cvdSum) * 1.2);
     const wallDominance = bidWallVolume > askWallVolume ? 'BID_DOMINANT' : 'ASK_DOMINANT';
 
-    // 6. Trapped Participants
+    // 6. Trapped Participants (Strictly consistent with Liquidity Sweep direction)
+    const sweepHintUp = (liquiditySweepHint || '').toUpperCase();
     let trappedDetected = false;
     let trappedSide: OrderFlowAnalysis['trappedParticipants']['trappedSide'] = 'NONE';
     let squeezePotential: OrderFlowAnalysis['trappedParticipants']['squeezePotential'] = 'LOW';
 
-    if (divergenceType === 'BULLISH_ABSORPTION' || (stackedImbalanceSide === 'BUY_STACK' && price < vahPrice)) {
+    if (sweepHintUp.includes('BUY_SIDE_SWEPT') || sweepHintUp.includes('BUY_SIDE')) {
+      trappedDetected = true;
+      trappedSide = 'TRAPPED_BUYERS';
+      squeezePotential = 'HIGH';
+    } else if (sweepHintUp.includes('SELL_SIDE_SWEPT') || sweepHintUp.includes('SELL_SIDE')) {
+      trappedDetected = true;
+      trappedSide = 'TRAPPED_SELLERS';
+      squeezePotential = 'HIGH';
+    } else if (divergenceType === 'BULLISH_ABSORPTION' || (stackedImbalanceSide === 'BUY_STACK' && price < vahPrice)) {
       trappedDetected = true;
       trappedSide = 'TRAPPED_SELLERS';
       squeezePotential = 'HIGH';

@@ -442,7 +442,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
             </div>
             <div className="flex items-center justify-between text-[10px] text-slate-400">
               <span>Inter-Module Drift: <strong className="text-emerald-400 font-bold">{interModuleDriftPips.toFixed(2)} pips</strong></span>
-              <span>Seq #{ssotSeqId} · 8ms</span>
+              <span>Seq #{ssotSeqId} · {LiveMarketFeedManager.getWebSocketTelemetry().latencyMs >= 1 ? `${Math.round(LiveMarketFeedManager.getWebSocketTelemetry().latencyMs)}ms` : 'SYNC'}</span>
             </div>
           </div>
 
@@ -1467,7 +1467,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
                 LATENCY ARBITRAGE DEFENSE & INSTITUTIONAL ORDER FLOW PROTECTION
               </h3>
             </div>
-            <span className="text-[11px] text-slate-400">Sub-Millisecond Pipeline & Anti-Front-Running Guard</span>
+            <span className="text-[11px] text-slate-400">Real-Time Event Pipeline &amp; Anti-Front-Running Guard</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
@@ -1475,9 +1475,13 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
             <div className="p-3.5 rounded-lg border border-slate-200 dark:border-terminal-border bg-slate-50 dark:bg-terminal-900 space-y-2">
               <div className="flex justify-between items-center">
                 <span className="text-slate-400 text-[10px]">INGESTION LATENCY</span>
-                <span className="text-emerald-400 text-[10px] font-bold">SUB-MS GRID</span>
+                <span className="text-emerald-400 text-[10px] font-bold">IN-PROC SYNC</span>
               </div>
-              <span className="text-2xl font-bold text-white block">8.2 ms</span>
+              <span className="text-2xl font-bold text-white block">
+                {LiveMarketFeedManager.getWebSocketTelemetry().latencyMs >= 1
+                  ? `${Math.round(LiveMarketFeedManager.getWebSocketTelemetry().latencyMs)} ms`
+                  : 'LIVE SYNC'}
+              </span>
               <p className="text-[10px] text-slate-400">
                 Direct WebSocket tick stream synchronized to Terminal live ticker. Latency ceiling: 250ms SLA.
               </p>

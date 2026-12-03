@@ -32,6 +32,7 @@ import {
   Cpu
 } from 'lucide-react';
 import { CurrencyPair, ExecutionMode, MarketSegment, NavigationTab } from '@/lib/types';
+import { INITIAL_JOURNALS, JournalStorageManager } from '@/lib/journalStorage';
 
 export interface LeftNavigationDrawerProps {
   isOpen: boolean;
@@ -84,8 +85,14 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
   theme = 'dark',
   onToggleTheme,
   selectedPair = 'EUR/USD',
-  journalCount = 14,
+  journalCount,
 }) => {
+  const [liveJournalCount, setLiveJournalCount] = useState<number>(
+    journalCount ?? INITIAL_JOURNALS.length
+  );
+  useEffect(() => {
+    setLiveJournalCount(journalCount ?? JournalStorageManager.getJournals().length);
+  }, [journalCount, isOpen, activeTab]);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const hoverOpenTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -317,7 +324,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       color: 'text-emerald-400',
       activeBg: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-semibold',
       isActive: activeTab === 'journals',
-      badge: `${journalCount} LOGS`,
+      badge: `${liveJournalCount} LOGS`,
       badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
       action: () => {
         setActiveTab('journals');
@@ -439,6 +446,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       badge: 'ONLINE',
       badgeColor: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
       action: () => {
+        if (onOpenFirebase) onOpenFirebase();
         setActiveTab('firebase');
         closeDrawerCleanly();
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -470,7 +478,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       color: 'text-emerald-400',
       activeBg: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-semibold',
       isActive: activeTab === 'institutional-execution' || activeTab === 'institutional-suite',
-      badge: 'FIX 4.4',
+      badge: 'FIX 5.0 SP2',
       badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
       action: () => {
         setActiveTab('institutional-execution');
@@ -723,8 +731,13 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
               const Icon = item.icon;
               return (
                 <button
+                  type="button"
                   key={item.id}
-                  onClick={item.action}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    item.action();
+                  }}
                   className={`w-full text-left px-3 py-2.5 rounded-lg border transition-all flex items-center gap-3 group ${
                     item.isActive
                       ? item.activeBg

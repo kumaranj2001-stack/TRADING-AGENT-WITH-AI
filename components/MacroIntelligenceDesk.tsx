@@ -283,7 +283,7 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold flex items-center gap-1">
                 <Activity className="w-2.5 h-2.5 text-emerald-400" />
-                TELEMETRY BRIDGE ACTIVE (12ms)
+                {activeReport?.dataConvergence?.latencyMs ? `TELEMETRY BRIDGE (${activeReport.dataConvergence.latencyMs}ms)` : 'TELEMETRY BRIDGE ACTIVE'}
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-bold flex items-center gap-1">
                 <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" />

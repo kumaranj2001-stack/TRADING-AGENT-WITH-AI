@@ -50,7 +50,7 @@ export const ExecutionMicrostructureDesk: React.FC<Props> = ({
   }, [symbol, execution, microstructure]);
 
   const handleDomOrder = async (side: 'BUY' | 'SELL', price: number, orderType: 'LIMIT' | 'MARKET' = 'LIMIT') => {
-    setBusyMsg(`Routing ${side} ${orderType} @ ${price} via FIX 4.4 / MT5 Bridge...`);
+    setBusyMsg(`Routing ${side} ${orderType} @ ${price} via FIX 5.0 SP2 / MT5 Bridge...`);
     await onRefreshExecution({
       action: 'DOM_SUBMIT',
       symbol,
@@ -82,7 +82,7 @@ export const ExecutionMicrostructureDesk: React.FC<Props> = ({
         {/* Top Bridge Banner */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div className="bg-terminal-950 border border-emerald-500/30 rounded-lg p-3">
-            <div className="text-[10px] font-mono text-slate-400">MT5 + FIX 4.4 BRIDGE</div>
+            <div className="text-[10px] font-mono text-slate-400">MT5 + FIX 5.0 SP2 BRIDGE</div>
             <div className="text-sm font-bold text-emerald-400 flex items-center gap-1.5 mt-1">
               <ShieldCheck className="w-4 h-4" />
               <span>{execution.fixSession.status}</span>

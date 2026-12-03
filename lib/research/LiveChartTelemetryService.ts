@@ -21,7 +21,9 @@ import {
   calculateMACD,
   calculateRSI,
 } from '../indicators';
-import { Candle } from '../types';
+import { Candle, CurrencyPair, TimeFrame } from '../types';
+import { RealMarketDataService } from '../realMarketDataService';
+import { LiveMarketFeedManager } from '../liveMarketFeed';
 
 export interface SymbolResolution {
   symbol: string;      // Canonical app symbol, e.g. 'NVDA', 'XAU/USD', 'EUR/USD'
@@ -66,7 +68,7 @@ const KNOWN_INSTRUMENTS: Record<string, SymbolResolution> = {
   'BRENT_CRUDE': { symbol: 'BRENT_CRUDE', tvSymbol: 'TVC:UKOIL', yahooSymbol: 'BZ=F', name: 'Brent Crude Oil Benchmark', assetClass: 'METALS', benchmark: 'Global Energy Benchmark', currency: 'USD ($)', isIndian: false, fallbackPrice: 92.57 },
 
   // Forex Majors
-  'EUR/USD': { symbol: 'EUR/USD', tvSymbol: 'FX:EURUSD', yahooSymbol: 'EURUSD=X', name: 'Euro / US Dollar FX Spot', assetClass: 'FOREX', benchmark: 'US Dollar Index (DXY)', currency: 'USD ($)', isIndian: false, fallbackPrice: 1.0958 },
+  'EUR/USD': { symbol: 'EUR/USD', tvSymbol: 'FX:EURUSD', yahooSymbol: 'EURUSD=X', name: 'Euro / US Dollar FX Spot', assetClass: 'FOREX', benchmark: 'US Dollar Index (DXY)', currency: 'USD ($)', isIndian: false, fallbackPrice: 1.08165 },
   'GBP/USD': { symbol: 'GBP/USD', tvSymbol: 'FX:GBPUSD', yahooSymbol: 'GBPUSD=X', name: 'British Pound / US Dollar FX Spot', assetClass: 'FOREX', benchmark: 'US Dollar Index (DXY)', currency: 'USD ($)', isIndian: false, fallbackPrice: 1.3086 },
   'USD/JPY': { symbol: 'USD/JPY', tvSymbol: 'FX:USDJPY', yahooSymbol: 'USDJPY=X', name: 'US Dollar / Japanese Yen FX Spot', assetClass: 'FOREX', benchmark: 'US Dollar Index (DXY)', currency: 'JPY (¥)', isIndian: false, fallbackPrice: 158.56 },
   'AUD/USD': { symbol: 'AUD/USD', tvSymbol: 'FX:AUDUSD', yahooSymbol: 'AUDUSD=X', name: 'Australian Dollar / US Dollar FX Spot', assetClass: 'FOREX', benchmark: 'US Dollar Index (DXY)', currency: 'USD ($)', isIndian: false, fallbackPrice: 0.6619 },
@@ -75,8 +77,12 @@ const KNOWN_INSTRUMENTS: Record<string, SymbolResolution> = {
   'NZD/USD': { symbol: 'NZD/USD', tvSymbol: 'FX:NZDUSD', yahooSymbol: 'NZDUSD=X', name: 'New Zealand Dollar / US Dollar FX Spot', assetClass: 'FOREX', benchmark: 'US Dollar Index (DXY)', currency: 'USD ($)', isIndian: false, fallbackPrice: 0.5471 },
   'EUR/GBP': { symbol: 'EUR/GBP', tvSymbol: 'FX:EURGBP', yahooSymbol: 'EURGBP=X', name: 'Euro / British Pound FX Spot', assetClass: 'FOREX', benchmark: 'ECB / BOE Differential', currency: 'GBP (£)', isIndian: false, fallbackPrice: 0.8382 },
 
+  // Crypto Spot
+  'BTC/USD': { symbol: 'BTC/USD', tvSymbol: 'COINBASE:BTCUSD', yahooSymbol: 'BTC-USD', name: 'Bitcoin / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 59125.00 },
+  'ETH/USD': { symbol: 'ETH/USD', tvSymbol: 'COINBASE:ETHUSD', yahooSymbol: 'ETH-USD', name: 'Ethereum / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 2650.00 },
+
   // Indian Markets
-  'NIFTY 50': { symbol: 'NIFTY 50', tvSymbol: 'NSE:NIFTY', yahooSymbol: '^NSEI', name: 'NSE NIFTY 50 Benchmark Index', assetClass: 'INDIAN_MARKET', benchmark: 'NIFTY 50 Index (NSE)', currency: 'INR (₹)', isIndian: true, fallbackPrice: 25349.65 },
+  'NIFTY 50': { symbol: 'NIFTY 50', tvSymbol: 'NSE:NIFTY', yahooSymbol: '^NSEI', name: 'NSE NIFTY 50 Benchmark Index', assetClass: 'INDIAN_MARKET', benchmark: 'NIFTY 50 Index (NSE)', currency: 'INR (₹)', isIndian: true, fallbackPrice: 25681.90 },
   'BANK NIFTY': { symbol: 'BANK NIFTY', tvSymbol: 'NSE:BANKNIFTY', yahooSymbol: '^NSEBANK', name: 'NSE NIFTY Bank Index', assetClass: 'INDIAN_MARKET', benchmark: 'NIFTY 50 Index (NSE)', currency: 'INR (₹)', isIndian: true, fallbackPrice: 53635.20 },
   'RELIANCE': { symbol: 'RELIANCE', tvSymbol: 'NSE:RELIANCE', yahooSymbol: 'RELIANCE.NS', name: 'Reliance Industries Ltd (NSE)', assetClass: 'INDIAN_MARKET', benchmark: 'NIFTY 50 Index (NSE)', currency: 'INR (₹)', isIndian: true, fallbackPrice: 1351.00 },
   'TCS': { symbol: 'TCS', tvSymbol: 'NSE:TCS', yahooSymbol: 'TCS.NS', name: 'Tata Consultancy Services (NSE)', assetClass: 'INDIAN_MARKET', benchmark: 'NIFTY 50 Index (NSE)', currency: 'INR (₹)', isIndian: true, fallbackPrice: 4120.00 },
@@ -424,6 +430,46 @@ export class LiveChartTelemetryService {
       if (widerYahoo.candles.length > candles.length) {
         candles = widerYahoo.candles;
       }
+    }
+    if (candles.length < 10) {
+      const canonical = LiveMarketFeedManager.getCanonicalCandles(
+        resolved.symbol as CurrencyPair,
+        (tf as TimeFrame) || '1h'
+      );
+      if (canonical && canonical.length >= 2) {
+        const hasRealVariance = canonical.some((c) => Math.abs(c.high - c.low) > 0);
+        if (hasRealVariance) {
+          candles = canonical.map((c) => ({
+            timestamp: c.timestamp || now,
+            time: c.time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: c.volume || 0,
+          }));
+        }
+      }
+    }
+    if (candles.length < 10) {
+      try {
+        const realRes = await RealMarketDataService.fetchRealLiveCandles(
+          resolved.symbol as CurrencyPair,
+          (tf as TimeFrame) || '1h',
+          60
+        );
+        if (realRes.candles && realRes.candles.length >= 2) {
+          candles = realRes.candles.map((c) => ({
+            timestamp: c.timestamp || now,
+            time: c.time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: c.volume || 0,
+          }));
+        }
+      } catch {}
     }
     const lastUpstreamCandle = candles.length > 0 ? candles[candles.length - 1] : undefined;
 
@@ -799,10 +845,20 @@ export class LiveChartTelemetryService {
         finalBars = agg;
       }
 
+      const regularPrevClose =
+        typeof meta.regularMarketPreviousClose === 'number'
+          ? meta.regularMarketPreviousClose
+          : typeof meta.previousClose === 'number'
+          ? meta.previousClose
+          : finalBars.length >= 2
+          ? finalBars[finalBars.length - 2].close
+          : typeof meta.chartPreviousClose === 'number'
+          ? meta.chartPreviousClose
+          : undefined;
       return {
         candles: finalBars,
         livePrice: typeof meta.regularMarketPrice === 'number' ? meta.regularMarketPrice : undefined,
-        prevClose: typeof meta.chartPreviousClose === 'number' ? meta.chartPreviousClose : undefined,
+        prevClose: regularPrevClose,
         name: meta.longName || meta.shortName,
       };
     } catch {

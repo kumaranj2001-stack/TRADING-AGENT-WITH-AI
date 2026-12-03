@@ -97,16 +97,16 @@ export function resolveInstitutionalAssetContext(
   }
 
   const fallbackDefaults: Record<string, number> = {
-    NVDA: 142.1,
+    NVDA: BASE_PRICES['NVDA'] || 142.1,
     TSLA: 262.4,
     AAPL: 229.8,
     MSFT: 428.5,
-    'BTC/USD': 96420,
-    BTC: 96420,
-    'ETH/USD': 3410,
-    ETH: 3410,
-    'SOL/USD': 218.4,
-    SOL: 218.4,
+    'BTC/USD': BASE_PRICES['BTC/USD'] || 59125,
+    BTC: BASE_PRICES['BTC/USD'] || 59125,
+    'ETH/USD': BASE_PRICES['ETH/USD'] || 2650,
+    ETH: BASE_PRICES['ETH/USD'] || 2650,
+    'SOL/USD': 165.4,
+    SOL: 165.4,
     SPY: 598.4,
     QQQ: 514.2,
   };

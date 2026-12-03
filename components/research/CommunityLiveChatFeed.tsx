@@ -82,7 +82,6 @@ export const CommunityLiveChatFeed: React.FC<CommunityLiveChatFeedProps> = ({
   const [inputText, setInputText] = useState<string>('');
   const [inputSentiment, setInputSentiment] = useState<'BULLISH' | 'BEARISH' | 'NEUTRAL'>('BULLISH');
   const [isStreamingActive, setIsStreamingActive] = useState<boolean>(true);
-  const [onlineCount, setOnlineCount] = useState<number>(1428);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const lastSyncKeyRef = useRef<string>('');
   const chartTelemetryRef = useRef<ChartLiveContext | null>(chartTelemetry);
@@ -185,12 +184,14 @@ export const CommunityLiveChatFeed: React.FC<CommunityLiveChatFeedProps> = ({
     return m.tickerTag.toUpperCase() === activeTagFilter.toUpperCase() || m.ticker.toUpperCase() === activeTagFilter.replace('$', '').toUpperCase();
   });
 
-  // Calculate sentiment percentages for room header
-  const total = filteredMessages.length || 1;
-  const bullCount = filteredMessages.filter((m) => m.sentiment === 'BULLISH').length;
-  const bearCount = filteredMessages.filter((m) => m.sentiment === 'BEARISH').length;
-  const bullPct = Math.round((bullCount / total) * 100);
-  const bearPct = Math.round((bearCount / total) * 100);
+  // Calculate sentiment percentages for room header (fallback safely to full message list or live telemetry when empty)
+  const sentimentPool = filteredMessages.length > 0 ? filteredMessages : messages;
+  const directionalTotal = sentimentPool.length;
+  const bullCount = sentimentPool.filter((m) => m.sentiment === 'BULLISH').length;
+  const bearCount = sentimentPool.filter((m) => m.sentiment === 'BEARISH').length;
+  const bullBase = report?.compositeScore ? Math.max(20, Math.min(80, Math.round(report.compositeScore))) : 50;
+  const bullPct = directionalTotal > 0 ? Math.round((bullCount / directionalTotal) * 100) : bullBase;
+  const bearPct = directionalTotal > 0 ? Math.round((bearCount / directionalTotal) * 100) : 100 - bullBase;
 
   return (
     <div className="bg-terminal-950 border border-terminal-border rounded-xl flex flex-col h-full shadow-xl overflow-hidden font-mono text-xs">
@@ -202,7 +203,7 @@ export const CommunityLiveChatFeed: React.FC<CommunityLiveChatFeedProps> = ({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-bold text-white text-xs tracking-wider truncate">COMMUNITY LIVE CHAT</span>
+              <span className="font-bold text-white text-xs tracking-wider truncate">DESK TELEMETRY &amp; RESEARCH NOTES</span>
               <span className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-950/80 px-1.5 py-0.5 rounded border border-emerald-800">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 <span>SYNCED</span>
@@ -211,7 +212,7 @@ export const CommunityLiveChatFeed: React.FC<CommunityLiveChatFeedProps> = ({
             <div className="text-[10px] text-slate-400 flex items-center gap-2 flex-wrap">
               <span className="flex items-center gap-1">
                 <Users className="w-3 h-3 text-slate-500" />
-                <span>{onlineCount.toLocaleString()}</span>
+                <span>{messages.length} Live Feeds</span>
               </span>
               <span className="text-cyan-300 font-bold">{activeTag} ({(chartTelemetry?.timeframe || activeTimeframe).toUpperCase()})</span>
               {chartTelemetry?.livePrice && (

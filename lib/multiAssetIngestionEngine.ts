@@ -109,7 +109,7 @@ export class MultiAssetIngestionEngine {
         decimals,
         timestamp: Date.now(),
         protocol: 'WSS_DIRECT',
-        ingestionLatencyMs: 8,
+        ingestionLatencyMs: 0,
         volume24h: 154200,
         vwap: basePx,
       };
@@ -119,7 +119,8 @@ export class MultiAssetIngestionEngine {
     }
   }
 
-  public resolveAssetClass(sym: CurrencyPair): 'FOREX' | 'METALS_COMMODITIES' | 'EQUITIES' | 'INDICES' {
+  public resolveAssetClass(sym: CurrencyPair): 'FOREX' | 'METALS_COMMODITIES' | 'CRYPTO' | 'EQUITIES' | 'INDICES' {
+    if (sym === 'BTC/USD' || sym === 'ETH/USD') return 'CRYPTO';
     if (METALS_COMMODITIES.includes(sym)) return 'METALS_COMMODITIES';
     if (sym === 'NIFTY 50' || sym === 'BANK NIFTY') return 'INDICES';
     if (sym === 'RELIANCE' || sym === 'TCS' || sym === 'HDFC BANK' || sym === 'INFY' || sym === 'NVDA') return 'EQUITIES';
@@ -131,24 +132,19 @@ export class MultiAssetIngestionEngine {
   }
 
   public resolveDecimals(sym: CurrencyPair): number {
-    const isGold = sym === 'XAU/USD';
-    const isOil = sym.includes('CRUDE');
-    const isIndian = sym === 'NIFTY 50' || sym === 'BANK NIFTY' || sym === 'RELIANCE' || sym === 'TCS';
-    const isSilver = sym === 'XAG/USD';
-    const isJpy = sym.includes('JPY');
-    const isCopper = sym === 'COPPER';
-
-    if (isIndian || isGold || isOil) return 2;
-    if (isSilver || isJpy) return 3;
-    if (isCopper) return 4;
-    return 5;
+    return getSymbolDecimals(sym);
   }
 
   public resolveDefaultSpreadPips(sym: CurrencyPair): number {
+    if (sym === 'BTC/USD' || sym === 'ETH/USD') return 2.5;
     if (sym === 'XAU/USD') return 1.8;
     if (sym === 'XAG/USD') return 2.5;
+    if (sym === 'WTI_CRUDE' || sym === 'BRENT_CRUDE') return 3.0;
+    if (sym === 'COPPER') return 2.0;
     if (sym.includes('JPY')) return 1.2;
-    if (sym === 'NIFTY 50' || sym === 'BANK NIFTY') return 2.0;
+    if (sym === 'NIFTY 50' || sym === 'BANK NIFTY' || sym === 'RELIANCE' || sym === 'TCS' || sym === 'HDFC BANK' || sym === 'INFY') {
+      return 2.0;
+    }
     return 0.9;
   }
 
@@ -198,8 +194,12 @@ export class MultiAssetIngestionEngine {
   /**
    * Ingest incoming tick from live WebSocket or FIX feed.
    */
-  public ingestTick(sym: CurrencyPair, liveMid: number, protocol: 'FIX_5_0_SP2' | 'WSS_DIRECT' = 'WSS_DIRECT'): MultiAssetNormalizedTick {
-    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+  public ingestTick(
+    sym: CurrencyPair,
+    liveMid: number,
+    protocol: 'FIX_5_0_SP2' | 'WSS_DIRECT' = 'WSS_DIRECT',
+    measuredNetworkLatencyMs?: number
+  ): MultiAssetNormalizedTick {
     const pipMultiplier = this.resolvePipMultiplier(sym);
     const decimals = getSymbolDecimals(sym);
     const liveBa = LiveMarketFeedManager.getCanonicalBidAsk(sym);
@@ -222,9 +222,13 @@ export class MultiAssetIngestionEngine {
     const prevVwap = prevTicks.length > 0 ? prevTicks[prevTicks.length - 1].vwap : liveMid;
     const newVwap = Number(((prevVwap * 0.95) + (liveMid * 0.05)).toFixed(decimals));
 
-    const latencyMs = typeof performance !== 'undefined'
-      ? Number(Math.max(0.01, performance.now() - t0).toFixed(3))
-      : 0.05;
+    const wsLatency = LiveMarketFeedManager.getWebSocketTelemetry().latencyMs;
+    const latencyMs =
+      typeof measuredNetworkLatencyMs === 'number' && measuredNetworkLatencyMs >= 1
+        ? Math.round(measuredNetworkLatencyMs)
+        : wsLatency >= 1
+          ? Math.round(wsLatency)
+          : 0;
 
     const tick: MultiAssetNormalizedTick = {
       symbol: sym,
@@ -261,7 +265,7 @@ export class MultiAssetIngestionEngine {
 
     this.unsubFeed = LiveMarketFeedManager.subscribe((event) => {
       if (!event.isFrozen && event.livePrice > 0) {
-        this.ingestTick(event.pair, event.livePrice, 'WSS_DIRECT');
+        this.ingestTick(event.pair, event.livePrice, 'WSS_DIRECT', event.latencyMs);
       }
     });
 
@@ -341,10 +345,12 @@ export class MultiAssetIngestionEngine {
     let totalLatency = 0;
     let latencyCount = 0;
     this.latestNormalizedTicks.forEach(t => {
-      totalLatency += t.ingestionLatencyMs || 0.05;
-      latencyCount += 1;
+      if (t.ingestionLatencyMs && t.ingestionLatencyMs >= 1) {
+        totalLatency += t.ingestionLatencyMs;
+        latencyCount += 1;
+      }
     });
-    const avgLatencyMs = latencyCount > 0 ? Number((totalLatency / latencyCount).toFixed(3)) : 0.05;
+    const avgLatencyMs = latencyCount > 0 ? Math.round(totalLatency / latencyCount) : 0;
 
     return {
       status: this.isIngesting ? 'ACTIVE_INGESTING' : 'STANDBY',

@@ -12,6 +12,7 @@ import {
   OrderBookLiquidityWallSnapshot 
 } from '../types';
 import { PIP_VALUES } from '../marketData';
+import { liveMarketAnchorConstraintEngine } from '../liveMarketAnchorConstraintEngine';
 import { JournalStorageManager } from '../journalStorage';
 import { riskRatioController } from '../riskRatioController';
 import { eventDrivenMacroTelemetryEngine, RiskGovernancePipedTelemetry } from '../eventDrivenMacroTelemetryEngine';
@@ -33,7 +34,7 @@ export const DEFAULT_RISK_CONFIG: RiskManagerConfig = {
   maxRiskPerTradePercent: 1.5,
   maxDailyDrawdownPercent: 3.0,
   currentDailyDrawdownPercent: 0.8,
-  minRiskRewardRatio: 1.5,
+  minRiskRewardRatio: 3.0,
   maxLeverage: 30,
 };
 
@@ -355,6 +356,18 @@ export class RiskManagerAgent extends BaseAgent {
       calculatedTakeProfit2 = Number((currentPrice + targetDistance * 1.4).toFixed(decimals));
     }
 
+    // Clamp Stop Distance strictly within the instrument's Max Allowed Stop ceiling
+    const specMaxStopAbs = liveMarketAnchorConstraintEngine.getTightVarianceSpec(pair).maxStopLossPips * pipMultiplier;
+    if (stopDistance > specMaxStopAbs) {
+      stopDistance = Number(specMaxStopAbs.toFixed(decimals));
+      calculatedStopLoss = proposedAction === 'SELL'
+        ? Number((currentPrice + stopDistance).toFixed(decimals))
+        : Number((currentPrice - stopDistance).toFixed(decimals));
+      adjustmentsMade.push(
+        `Stop Capped to Max Allowed Stop (${(stopDistance / pipMultiplier).toFixed(1)} pips ceiling for ${pair}).`
+      );
+    }
+
     // Tiered Conviction Gate: block sub-42% noise setups, while 42%-69% route into fractional tiered sizing
     const VERIFIED_CONFIDENCE_THRESHOLD = 42;
     if (overallConfidenceScore < VERIFIED_CONFIDENCE_THRESHOLD && proposedAction !== 'NO_TRADE') {
@@ -363,11 +376,22 @@ export class RiskManagerAgent extends BaseAgent {
       );
     }
 
-    const riskRewardRatio = Number((targetDistance / stopDistance).toFixed(2));
+    const effectiveMinRR = Math.max(3.0, this.config.minRiskRewardRatio || 3.0);
+    let riskRewardRatio = Number((targetDistance / Math.max(1e-8, stopDistance)).toFixed(2));
+    if (riskRewardRatio < effectiveMinRR) {
+      targetDistance = Number((stopDistance * Math.max(3.1, effectiveMinRR)).toFixed(decimals));
+      calculatedTakeProfit1 = proposedAction === 'SELL'
+        ? Number((currentPrice - targetDistance).toFixed(decimals))
+        : Number((currentPrice + targetDistance).toFixed(decimals));
+      calculatedTakeProfit2 = proposedAction === 'SELL'
+        ? Number((currentPrice - targetDistance * 1.4).toFixed(decimals))
+        : Number((currentPrice + targetDistance * 1.4).toFixed(decimals));
+      riskRewardRatio = Number((targetDistance / Math.max(1e-8, stopDistance)).toFixed(2));
+    }
 
-    if (riskRewardRatio < this.config.minRiskRewardRatio) {
+    if (riskRewardRatio < effectiveMinRR) {
       vetoReasons.push(
-        `Risk-to-Reward ratio (${riskRewardRatio}:1) fails minimum policy requirement (${this.config.minRiskRewardRatio}:1). Setup lacks mathematical edge.`
+        `Risk-to-Reward ratio (${riskRewardRatio}:1) fails minimum policy requirement (${effectiveMinRR}:1). Setup lacks mathematical edge.`
       );
     }
 

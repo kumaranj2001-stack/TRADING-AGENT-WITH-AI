@@ -1029,7 +1029,7 @@ export interface ForexAnalysis {
     interpretation: string;
   }[];
   activeTradingSession: {
-    session: 'TOKYO' | 'LONDON' | 'NEW_YORK' | 'LONDON_NY_OVERLAP' | 'NSE_INDIA' | 'OFF_HOURS' | 'WEEKEND_FREEZE';
+    session: 'TOKYO' | 'SYDNEY_TOKYO_OVERLAP' | 'LONDON' | 'NEW_YORK' | 'LONDON_NY_OVERLAP' | 'NSE_INDIA' | 'OFF_HOURS' | 'WEEKEND_FREEZE';
     liquidityRating: 'OPTIMAL' | 'MODERATE' | 'LOW' | 'THIN';
     volatilityExpected: 'HIGH' | 'NORMAL' | 'SUBDUED';
     isMarketClosed?: boolean;
@@ -2070,12 +2070,12 @@ export interface ChiefReviewerAuditResult {
 export interface LatchedTradeState {
   pair: CurrencyPair;
   isLatched: boolean;
-  latchStatus: 'LATCHED_ACTIVE' | 'UNLATCHED_INVALIDATED' | 'UNLATCHED_EXPIRED' | 'UNLATCHED_EXECUTED';
+  latchStatus: 'LATCHED_ACTIVE' | 'UNLATCHED_INVALIDATED' | 'UNLATCHED_EXPIRED' | 'UNLATCHED_EXECUTED' | 'UNLATCHED_HOLD';
   latchedAtEpochMs: number;
   timeWindowExpiryEpochMs: number;
   timeWindowMinutes: number;
   timeRemainingSeconds: number;
-  anchoredDirection: 'BUY' | 'SELL';
+  anchoredDirection: 'BUY' | 'SELL' | 'HOLD';
   anchoredGrade: ConfluenceGrade;
   anchoredEntryPrice: number;
   anchoredStopLoss: number;
@@ -2242,7 +2242,7 @@ export interface RiskGovernanceGatekeeperResult {
 
 export interface MultiAssetNormalizedTick {
   symbol: CurrencyPair;
-  assetClass: 'FOREX' | 'METALS_COMMODITIES' | 'EQUITIES' | 'INDICES';
+  assetClass: 'FOREX' | 'METALS_COMMODITIES' | 'CRYPTO' | 'EQUITIES' | 'INDICES';
   liveBid: number;
   liveAsk: number;
   midPrice: number;

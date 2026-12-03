@@ -457,7 +457,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
               <button
                 onClick={onExecuteTrade}
                 disabled={debateBlocked}
-                title={debateBlocked ? 'DISPATCH blocked: Requires >=48% tiered conviction, >=1:1.5 R:R, active directional consensus, and clear execution guards' : `Dispatch ${isSell ? 'SELL' : 'BUY'} at live market price`}
+                title={debateBlocked ? 'DISPATCH blocked: Requires >=48% tiered conviction, >=1:3.0 R:R, active directional consensus, and clear execution guards' : `Dispatch ${isSell ? 'SELL' : 'BUY'} at live market price`}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all shadow-md disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
                   isSell
                     ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-950/40'
@@ -799,7 +799,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
             <div className="p-2.5 rounded-lg bg-terminal-900 border border-terminal-border flex items-center justify-between gap-2 text-slate-300">
               <div className="flex items-center gap-2 min-w-0">
                 <ShieldCheck className={`w-4 h-4 shrink-0 ${
-                  failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 1.5 || directive === 'STRATEGIC_EXIT'
+                  failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || directive === 'STRATEGIC_EXIT'
                     ? 'text-rose-400'
                     : 'text-emerald-400'
                 }`} />
@@ -808,17 +808,17 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                     Gatekeeper Audit (Marcus Sterling)
                   </div>
                   <div className="text-[10px] text-slate-400 truncate">
-                    2,100+ Strategies • Tiered Risk Firewall (&ge;48% Conv, &ge;1:1.5 R:R)
+                    1,170+ Strategies • Tiered Risk Firewall (&ge;48% Conv, &ge;1:3.0 R:R)
                   </div>
                 </div>
               </div>
 
               <span className={`px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
-                failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 1.5 || directive === 'STRATEGIC_EXIT'
+                failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || directive === 'STRATEGIC_EXIT'
                   ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                   : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
               }`}>
-                {failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 1.5 || directive === 'STRATEGIC_EXIT' ? 'BLOCKED' : 'CLEARED'}
+                {failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || directive === 'STRATEGIC_EXIT' ? 'BLOCKED' : 'CLEARED'}
               </span>
             </div>
           </div>
@@ -1387,7 +1387,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                   {/* Swarm Multi-Desk Sign-Off Quotes */}
                   <div className="p-2.5 rounded-lg bg-terminal-900/80 border border-terminal-border space-y-1.5 text-[11px] mb-3">
                     <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
-                      Autonomous Swarm Multi-Desk Sign-Off (7 Desks):
+                      Autonomous Swarm Multi-Desk Sign-Off (8 Desks):
                     </span>
                     <div className="text-cyan-300">
                       • {node.swarmSignOff.technicalAnalyst}
@@ -1404,6 +1404,11 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                     {node.swarmSignOff.orderFlowAnalyst && (
                       <div className="text-orange-300">
                         • {node.swarmSignOff.orderFlowAnalyst}
+                      </div>
+                    )}
+                    {node.swarmSignOff.candlestickPatternAnalyst && (
+                      <div className="text-rose-300">
+                        • {node.swarmSignOff.candlestickPatternAnalyst}
                       </div>
                     )}
                     <div className="text-emerald-300 font-bold">

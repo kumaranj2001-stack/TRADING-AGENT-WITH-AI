@@ -232,46 +232,88 @@ export class ResearchEngineOrchestrator {
       gradeDescription = 'Severe fundamental/technical deterioration or extreme tail-risk exposure. Avoid new long exposure.';
     }
 
-    // Align with published CanonicalSignalObject when terminal consensus has run for this symbol/timeframe
+    // Align directional signal & trade plan cleanly with live terminal CanonicalSignalObject
+    // while strictly preserving subagent weighted-sum integrity on compositeScore!
     const canonSig = canonicalMarketStore.getSignal(
       resolvedSym as CurrencyPair,
       (chartContext?.timeframe || timeframe || '1h') as TimeFrame
     );
     if (canonSig && canonSig.symbol === resolvedSym) {
       if (canonSig.haltedByCircuitBreaker) {
-        compositeScore = Math.min(compositeScore, 20);
-        grade = 'F';
         signal = 'AVOID';
         gradeDescription = `CIRCUIT BREAKER HALT: ${canonSig.invalidationReason || 'Feed staleness/drift detected.'}`;
       } else if (canonSig.direction === 'HOLD') {
-        compositeScore = Math.min(compositeScore, Math.round(canonSig.probability));
-        grade = canonSig.grade === 'F' ? 'F' : canonSig.grade === 'D' ? 'D' : 'C';
         signal = 'NEUTRAL_CAUTION';
         gradeDescription = canonSig.invalidationReason || gradeDescription;
       } else {
-        compositeScore = Math.min(100, Math.max(0, Math.round(canonSig.probability)));
-        grade = canonSig.grade === 'E' ? 'D' : (canonSig.grade as DefinitiveGrade);
         signal =
           canonSig.direction === 'BUY'
-            ? (canonSig.probability >= 85 ? 'STRONG_BUY' : 'BUY')
-            : (canonSig.probability >= 75 ? 'AVOID' : 'CAUTION');
+            ? (compositeScore >= 85 ? 'STRONG_BUY' : 'BUY')
+            : (compositeScore < 55 ? 'AVOID' : 'CAUTION');
         if (techRes.status === 'SUCCESS' && techRes.tradePlan && canonSig.entry > 0) {
-          techRes.tradePlan.entryZone = {
-            ...techRes.tradePlan.entryZone,
-            min: canonSig.entry,
-            max: canonSig.entry,
-          };
-          techRes.tradePlan.stopLoss = {
-            ...techRes.tradePlan.stopLoss,
-            price: canonSig.stopLoss,
-          };
-          techRes.tradePlan.target1 = {
-            ...techRes.tradePlan.target1,
-            price: canonSig.takeProfit,
-            riskRewardRatio: canonSig.rrRatio,
-          };
+          const isSellDir = canonSig.direction === 'SELL';
+          const rawEntry = canonSig.entry;
+          const rawSl = canonSig.stopLoss;
+          const rawTp = canonSig.takeProfit;
+          const validOrder = isSellDir
+            ? rawSl > rawEntry && rawTp > 0 && rawTp < rawEntry
+            : rawSl > 0 && rawSl < rawEntry && rawTp > rawEntry;
+          if (validOrder) {
+            techRes.tradePlan.entryZone = {
+              ...techRes.tradePlan.entryZone,
+              min: rawEntry,
+              max: rawEntry,
+            };
+            techRes.tradePlan.stopLoss = {
+              ...techRes.tradePlan.stopLoss,
+              price: rawSl,
+            };
+            techRes.tradePlan.target1 = {
+              ...techRes.tradePlan.target1,
+              price: rawTp,
+              riskRewardRatio: canonSig.rrRatio,
+            };
+          }
         }
       }
+    }
+
+    // Strict Mathematical Directional Invariant Guard on Research Trade Plan (prevents SELL with TP > SL)
+    if (techRes.status === 'SUCCESS' && techRes.tradePlan && brief.pricing.currentPrice > 0) {
+      const tp = techRes.tradePlan;
+      const entryRef = ((tp.entryZone.min + tp.entryZone.max) / 2) || brief.pricing.currentPrice;
+      const atrSafe = Math.max(brief.volatility.atr14 || entryRef * 0.012, entryRef * 0.002);
+      const dec = brief.assetClass === 'FOREX' && !resolvedSym.includes('JPY') ? 5 : resolvedSym.includes('JPY') || resolvedSym.includes('XAG') ? 3 : 2;
+      const rP = (v: number) => Number(v.toFixed(dec));
+      const finalIsSell = signal === 'CAUTION' || signal === 'AVOID' || (canonSig?.direction === 'SELL');
+      if (finalIsSell) {
+        if (tp.stopLoss.price <= entryRef) {
+          const riskD = Math.max(atrSafe * 0.9, Math.abs(entryRef - tp.stopLoss.price) || atrSafe * 1.3);
+          tp.stopLoss.price = rP(entryRef + riskD);
+        }
+        const riskD = Math.max(atrSafe * 0.5, tp.stopLoss.price - entryRef);
+        if (tp.target1.price >= entryRef) {
+          tp.target1.price = rP(entryRef - riskD * 1.85);
+        }
+        if (tp.target2.price >= tp.target1.price) {
+          tp.target2.price = rP(entryRef - riskD * 2.9);
+        }
+      } else {
+        if (tp.stopLoss.price >= entryRef || tp.stopLoss.price <= 0) {
+          const riskD = Math.max(atrSafe * 0.9, Math.abs(entryRef - tp.stopLoss.price) || atrSafe * 1.3);
+          tp.stopLoss.price = rP(Math.max(entryRef * 0.5, entryRef - riskD));
+        }
+        const riskD = Math.max(atrSafe * 0.5, entryRef - tp.stopLoss.price);
+        if (tp.target1.price <= entryRef) {
+          tp.target1.price = rP(entryRef + riskD * 1.85);
+        }
+        if (tp.target2.price <= tp.target1.price) {
+          tp.target2.price = rP(entryRef + riskD * 2.9);
+        }
+      }
+      const slDist = Math.abs(entryRef - tp.stopLoss.price);
+      const tp1Dist = Math.abs(tp.target1.price - entryRef);
+      tp.target1.riskRewardRatio = Number((tp1Dist / Math.max(slDist, 1e-6)).toFixed(2));
     }
 
     // -------------------------------------------------------------

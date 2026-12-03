@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
         riskConfig.maxDailyDrawdownPercent = Math.max(0.5, Math.min(rawRiskConfig.maxDailyDrawdownPercent, 20));
       }
       if (typeof rawRiskConfig.minRiskRewardRatio === 'number' && Number.isFinite(rawRiskConfig.minRiskRewardRatio)) {
-        riskConfig.minRiskRewardRatio = Math.max(1.0, Math.min(rawRiskConfig.minRiskRewardRatio, 10));
+        riskConfig.minRiskRewardRatio = Math.max(3.0, Math.min(rawRiskConfig.minRiskRewardRatio, 10));
       }
       if (typeof rawRiskConfig.maxLeverage === 'number' && Number.isFinite(rawRiskConfig.maxLeverage)) {
         riskConfig.maxLeverage = Math.max(1, Math.min(rawRiskConfig.maxLeverage, 500));

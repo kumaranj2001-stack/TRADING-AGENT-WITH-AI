@@ -39,8 +39,18 @@ export class FundamentalAnalystAgent extends BaseAgent {
       INR: { stance: 'NEUTRAL', rate: 6.50, inflation: 4.8, sentiment: 'RBI balancing strong 7.2% GDP growth with food inflation vigilance via liquidity management.' },
     };
 
-    const baseOutlook = centralBanks[base] || (isIndian ? centralBanks['INR'] : { stance: 'NEUTRAL', rate: 3.0, inflation: 2.5, sentiment: 'Stable macro baseline.' });
-    const quoteOutlook = centralBanks[quote] || { stance: 'NEUTRAL', rate: 3.0, inflation: 2.5, sentiment: 'Stable macro baseline.' };
+    const isCryptoOrEquity = segment === 'CRYPTO_EQUITIES';
+    const nonCentralBankSentiment = isGold
+      ? 'Safe-haven sovereign reserve & real-yield inverse driver.'
+      : isOil
+      ? 'OPEC+ supply quota & global energy inventory driver.'
+      : isCommodity
+      ? 'Physical metals supply-demand & USD liquidity driver.'
+      : isCryptoOrEquity
+      ? 'Institutional ETF inflows, real-yield liquidity & risk appetite driver.'
+      : 'Market benchmark baseline.';
+    const baseOutlook = centralBanks[base] || (isIndian ? centralBanks['INR'] : { stance: 'NEUTRAL' as const, rate: 0, inflation: 2.5, sentiment: nonCentralBankSentiment });
+    const quoteOutlook = centralBanks[quote] || { stance: 'NEUTRAL' as const, rate: isIndian ? 6.5 : 4.5, inflation: 2.5, sentiment: 'Benchmark quote reference.' };
 
     const nominalDiff = baseOutlook.rate - quoteOutlook.rate;
     const baseRealRate = baseOutlook.rate - baseOutlook.inflation;
@@ -119,7 +129,9 @@ export class FundamentalAnalystAgent extends BaseAgent {
       : MACRO_ECONOMIC_CALENDAR.filter(e => e.region === base || e.region === quote || (isIndian && e.region === 'INR'));
 
     const thesis = isIndian
-      ? `Indian Macro Regime: ${macroRegime}. FII net cash inflow at +₹${INDIAN_MARKET_TELEMETRY.fiiNetFlowCr} Cr, counterbalanced by domestic SIP inflow of +₹${INDIAN_MARKET_TELEMETRY.diiNetFlowCr} Cr. India VIX at ${INDIAN_MARKET_TELEMETRY.indiaVix} indicates stable market breadth. RBI repo rate steady at 6.50%. Matched ${knowledgeMatch.matchedCount} fundamental rules from the 500+ Fundamental Knowledge Base. Conviction: ${bias.replace('_', ' ')}.`
+      ? `Indian Macro Regime: ${macroRegime}. FII net cash inflow at +₹${INDIAN_MARKET_TELEMETRY.fiiNetFlowCr} Cr, counterbalanced by domestic SIP inflow of +₹${INDIAN_MARKET_TELEMETRY.diiNetFlowCr} Cr. India VIX at ${INDIAN_MARKET_TELEMETRY.indiaVix} indicates stable market breadth. RBI repo rate steady at 6.50%. Matched ${knowledgeMatch.matchedCount} fundamental rules from the 525-Model Fundamental Knowledge Base. Conviction: ${bias.replace('_', ' ')}.`
+      : isCryptoOrEquity
+      ? `Digital Asset & Equity Macro Regime: ${macroRegime}. Driven by real Treasury yield sensitivity (USD ${quoteOutlook.rate}%), institutional ETF & liquidity flows, and risk-on breadth (${base} vs ${quote}). Matched ${knowledgeMatch.matchedCount} fundamental rules. Primary driver: "${knowledgeMatch.topRules[0]?.ruleName || 'Global Liquidity Cycle'}".`
       : isCommodity
       ? `Commodity Macro Regime: ${macroRegime}. Physical supply/demand dynamics: LME warehouse inventories, global energy transition off-take, and dollar-liquidity sensitivity driving institutional accumulation. Matched ${knowledgeMatch.matchedCount} fundamental rules. Primary driver: "${knowledgeMatch.topRules[0]?.ruleName || 'Physical Market Balance'}".`
       : `Macroeconomic regime: ${macroRegime}. Benchmark spread: ${nominalDiff > 0 ? '+' : ''}${nominalDiff.toFixed(2)}%, Real rate spread: ${realRateSpread > 0 ? '+' : ''}${realRateSpread}%. Matched ${knowledgeMatch.matchedCount} fundamental rules. Primary trigger: "${knowledgeMatch.topRules[0]?.ruleName || 'Policy Spread Advantage'}".`;

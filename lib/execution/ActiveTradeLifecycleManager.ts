@@ -207,7 +207,7 @@ export class ActiveTradeLifecycleManager {
         side: pos.side === 'BUY' ? 'SELL' : 'BUY',
         orderType: 'MARKET',
         quantityUnits: pos.currentUnits,
-        protocol: 'FIX_4_4',
+        protocol: 'FIX_5_0_SP2',
         timeInForce: 'IOC',
       });
       this.activeTrades.delete(tradeId);
@@ -233,7 +233,7 @@ export class ActiveTradeLifecycleManager {
           side: pos.side === 'BUY' ? 'SELL' : 'BUY',
           orderType: 'MARKET',
           quantityUnits: unitsToClose,
-          protocol: 'FIX_4_4',
+          protocol: 'FIX_5_0_SP2',
           timeInForce: 'IOC',
         });
 
@@ -259,7 +259,7 @@ export class ActiveTradeLifecycleManager {
           side: pos.side === 'BUY' ? 'SELL' : 'BUY',
           orderType: 'MARKET',
           quantityUnits: unitsToClose,
-          protocol: 'FIX_4_4',
+          protocol: 'FIX_5_0_SP2',
           timeInForce: 'IOC',
         });
 

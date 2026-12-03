@@ -151,7 +151,16 @@ export class TechnicalAnalystAgent extends BaseAgent {
       ? Number((currentPrice + 3.0 * atr).toFixed(decimals))
       : Number((currentPrice - 3.0 * atr).toFixed(decimals));
 
-    const thesis = `Technical matrix validates ${bias.replace('_', ' ')} posture with algorithmic score ${score > 0 ? '+' : ''}${score}/100. Matched ${knowledgeMatch.matchedCount} institutional rules from 500+ Technical Knowledge Base. SMC Structure: ${smc.marketStructure} with ${smc.liquiditySweep.detected ? `${smc.liquiditySweep.type} sweep confirmed` : 'clean flow'}. Primary support: ${indicators.supportLevels[0]}, Resistance: ${indicators.resistanceLevels[0]}. Top rule: "${knowledgeMatch.topRules[0]?.ruleName || 'Standard Momentum'}".`;
+    const patternAlignedWithBias =
+      (bias.includes('BUY') && pattern.includes('Bullish')) ||
+      (bias.includes('SELL') && pattern.includes('Bearish')) ||
+      pattern === 'Standard Consolidation' ||
+      pattern === 'Indecision Doji';
+    const calibratedPatternLabel = patternAlignedWithBias
+      ? pattern
+      : `${pattern} (counter-trend noise inside ${bias.replace('_', ' ')})`;
+
+    const thesis = `Technical matrix validates ${bias.replace('_', ' ')} posture with algorithmic score ${score > 0 ? '+' : ''}${score}/100. Matched ${knowledgeMatch.matchedCount} institutional rules from 500+ Technical Knowledge Base. SMC Structure: ${smc.marketStructure} with ${smc.liquiditySweep.detected ? `${smc.liquiditySweep.type} sweep confirmed` : 'clean flow'}. Primary support: ${indicators.supportLevels[0]}, Resistance: ${indicators.resistanceLevels[0]}. Candle structure: ${calibratedPatternLabel}. Top rule: "${knowledgeMatch.topRules[0]?.ruleName || 'Standard Momentum'}".`;
 
     return {
       role: 'technical_analyst',
@@ -161,7 +170,7 @@ export class TechnicalAnalystAgent extends BaseAgent {
       keySupport: indicators.supportLevels[0],
       keyResistance: indicators.resistanceLevels[0],
       trend,
-      candlestickPattern: pattern,
+      candlestickPattern: calibratedPatternLabel,
       indicatorSummary: {
         rsiStatus,
         maTrend,

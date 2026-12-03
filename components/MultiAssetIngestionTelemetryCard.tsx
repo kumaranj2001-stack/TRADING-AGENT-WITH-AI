@@ -40,7 +40,7 @@ export const MultiAssetIngestionTelemetryCard: React.FC<MultiAssetIngestionTelem
   const [telemetry, setTelemetry] = useState<IngestionEngineTelemetry>(() => 
     multiAssetIngestionEngine.getTelemetry()
   );
-  const [activeAssetTab, setActiveAssetTab] = useState<'ALL' | 'FOREX' | 'METALS_COMMODITIES' | 'EQUITIES' | 'INDICES'>('ALL');
+  const [activeAssetTab, setActiveAssetTab] = useState<'ALL' | 'FOREX' | 'METALS_COMMODITIES' | 'CRYPTO' | 'EQUITIES' | 'INDICES'>('ALL');
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
 
   useEffect(() => {
@@ -101,7 +101,7 @@ export const MultiAssetIngestionTelemetryCard: React.FC<MultiAssetIngestionTelem
             theme === 'light' ? 'bg-slate-100 border-slate-300 text-slate-700' : 'bg-terminal-900 border-terminal-border text-slate-300'
           }`}>
             <Clock className="w-3 h-3 text-cyan-400" />
-            <span>Avg Latency: <strong>{telemetry.averageIngestionLatencyMs}ms</strong></span>
+            <span>Sync Latency: <strong>{telemetry.averageIngestionLatencyMs >= 1 ? `${Math.round(telemetry.averageIngestionLatencyMs)}ms RTT` : 'IN-PROC SYNC'}</strong></span>
           </span>
           <span className={`px-2 py-1 rounded border flex items-center gap-1 ${
             theme === 'light' ? 'bg-slate-100 border-slate-300 text-slate-700' : 'bg-terminal-900 border-terminal-border text-slate-300'
@@ -172,7 +172,7 @@ export const MultiAssetIngestionTelemetryCard: React.FC<MultiAssetIngestionTelem
       {/* Asset Class Filter Tabs */}
       <div className="flex items-center justify-between pb-2 mb-2 flex-wrap gap-2">
         <div className="flex items-center gap-1 text-[10px]">
-          {(['ALL', 'FOREX', 'METALS_COMMODITIES', 'EQUITIES', 'INDICES'] as const).map(tab => (
+          {(['ALL', 'FOREX', 'METALS_COMMODITIES', 'CRYPTO', 'EQUITIES', 'INDICES'] as const).map(tab => (
             <button
               key={tab}
               onClick={() => setActiveAssetTab(tab)}
@@ -237,7 +237,7 @@ export const MultiAssetIngestionTelemetryCard: React.FC<MultiAssetIngestionTelem
                   <td className="py-2 px-2.5 font-bold">{inst.spreadPips} pips</td>
                   <td className="py-2 px-2.5 text-[10px] opacity-70">{inst.decimals} Dec</td>
                   <td className="py-2 px-2.5 text-[10px] opacity-70">{inst.pipMultiplier}</td>
-                  <td className="py-2 px-2.5 text-[10px] text-cyan-400">{inst.lastLatencyMs}ms</td>
+                  <td className="py-2 px-2.5 text-[10px] text-cyan-400">{inst.lastLatencyMs >= 1 ? `${inst.lastLatencyMs}ms` : 'SYNCED'}</td>
                   <td className="py-2 px-3 text-right">
                     <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                       FILTER ACTIVE

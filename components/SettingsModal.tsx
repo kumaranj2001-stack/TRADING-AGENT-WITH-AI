@@ -128,13 +128,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <input
                 type="number"
                 step="0.1"
-                min="1.0"
-                max="5.0"
+                min="1.5"
+                max="6.0"
                 value={formState.minRiskRewardRatio}
-                onChange={(e) => setFormState({ ...formState, minRiskRewardRatio: parseFloat(e.target.value) || 1.8 })}
+                onChange={(e) => setFormState({ ...formState, minRiskRewardRatio: parseFloat(e.target.value) || 3.0 })}
                 className="w-full bg-terminal-950 border border-terminal-border rounded-lg p-2.5 text-white focus:outline-none focus:border-cyan-500 font-bold"
               />
-              <span className="text-[10px] text-slate-400 block mt-1">Minimum 1:1.8 recommended</span>
+              <span className="text-[10px] text-slate-400 block mt-1">Minimum 1:3.0 institutional R:R policy</span>
             </div>
 
             <div>

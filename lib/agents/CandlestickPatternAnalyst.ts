@@ -47,12 +47,13 @@ export class CandlestickPatternAnalystAgent extends BaseAgent {
     const c2 = recent[recent.length - 2] || c1;
     const c3 = recent[recent.length - 3] || c2;
 
-    // 1. Compute 20-period SMA Volume
+    // 1. Compute 20-period SMA Volume cleanly from observed candle volume (never hallucinate non-zero volume on 0-volume feeds)
     const volCandles = candles.slice(-20);
-    const sumVol = volCandles.reduce((acc, c) => acc + (c.volume || 1000), 0);
-    const sma20Volume = volCandles.length > 0 ? Math.round(sumVol / volCandles.length) : 1000;
-    const currentVolume = c1.volume || 1100;
-    const volumeMultiplier = Number((currentVolume / Math.max(sma20Volume, 1)).toFixed(2));
+    const nonZeroVolCandles = volCandles.filter(c => typeof c.volume === 'number' && c.volume > 0);
+    const sumVol = nonZeroVolCandles.reduce((acc, c) => acc + c.volume, 0);
+    const sma20Volume = nonZeroVolCandles.length > 0 ? Math.round(sumVol / nonZeroVolCandles.length) : 0;
+    const currentVolume = typeof c1.volume === 'number' && Number.isFinite(c1.volume) && c1.volume > 0 ? Math.round(c1.volume) : 0;
+    const volumeMultiplier = sma20Volume > 0 && currentVolume > 0 ? Number((currentVolume / sma20Volume).toFixed(2)) : 0;
     const volumeConfirmed = volumeMultiplier >= 1.25;
 
     // 2. Measure Single & Multi-Bar Geometry
@@ -196,15 +197,22 @@ export class CandlestickPatternAnalystAgent extends BaseAgent {
       }
     }
 
-    // 4. Structural Noise Filter: Reject false breakouts & malformed shapes
+    // 4. Structural Noise Filter: Reject false breakouts, malformed shapes, & zero-volume signals
     const isTinyRange = c1Range < pipMultiplier * 4.0;
+    const isZeroVolume = currentVolume <= 0 || volumeMultiplier <= 0;
     const isAnomalousDivergence = volumeMultiplier < 0.65;
-    if (isTinyRange && detectedPattern === 'CONSOLIDATION_DOJI') {
+    if (isZeroVolume && detectedPattern !== 'CONSOLIDATION_DOJI') {
+      isRejectedNoise = true;
+      rejectionReason = `REJECTED ZERO VOLUME (0x SMA): Insufficient volume telemetry to validate ${detectedPattern.replace(/_/g, ' ')}.`;
+      bias = 'NEUTRAL';
+      confidenceScore = 45;
+    } else if (isTinyRange && detectedPattern === 'CONSOLIDATION_DOJI') {
       isRejectedNoise = true;
       rejectionReason = `REJECTED NOISE: Candle range (${(c1Range / pipMultiplier).toFixed(1)}p) below minimal 4.0-pip threshold. False breakout filter triggered.`;
     } else if (isAnomalousDivergence && (detectedPattern.includes('ENGULFING') || detectedPattern.includes('MARUBOZU'))) {
       isRejectedNoise = true;
       rejectionReason = `REJECTED ANOMALY: Low volume (${volumeMultiplier}x) fails to corroborate expansion formation.`;
+      bias = 'NEUTRAL';
     }
 
     // 5. Compute Defining Candle Boundaries (Exact Dynamic SL Invalidation Anchor)

@@ -1,5 +1,5 @@
 import { Candle, CurrencyPair, EntryProximityFilterResult, LatchedTradeState, MarketSegment, Position, SwarmConsensusResult, TimeFrame } from './types';
-import { BASE_PRICES, PIP_VALUES, getMarketSegmentForSymbol, generateCandles, getSymbolDecimals } from './marketData';
+import { BASE_PRICES, PIP_VALUES, computeInstrumentPnlUsd, getDefaultSpreadPips, getMarketSegmentForSymbol, generateCandles, getSymbolDecimals } from './marketData';
 import { MarketSessionManager } from './marketSessionManager';
 import { stateLatchingEngine, RECALIBRATION_INTERVAL_SECONDS } from './stateLatchingEngine';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
@@ -163,7 +163,7 @@ export class LiveMarketFeedManager {
     const minTick = Math.pow(10, -decimals);
 
     // Target institutional spread in integer tick increments so IEEE-754 rounding never wobbles bid/ask separation
-    const targetSpreadPips = isCrypto ? 2.5 : isGold ? 1.8 : isSilver ? 2.5 : isJpy ? 1.1 : isIndian ? 2.0 : 0.9;
+    const targetSpreadPips = getDefaultSpreadPips(pair);
     const rawSpreadTicks = Math.max(2, Math.round((targetSpreadPips * pipMultiplier) / minTick));
     const lowTicks = Math.floor(rawSpreadTicks / 2);
     const highTicks = rawSpreadTicks - lowTicks;
@@ -171,8 +171,8 @@ export class LiveMarketFeedManager {
     const midSnapped = Number(mid.toFixed(decimals));
     const bid = Number((midSnapped - lowTicks * minTick).toFixed(decimals));
     const ask = Number((midSnapped + highTicks * minTick).toFixed(decimals));
-    const spread = Math.max(0, Number((ask - bid).toFixed(decimals)));
-    const spreadPips = spread > 0 ? Number((spread / pipMultiplier).toFixed(2)) : 0;
+    const spread = Math.max(Number((minTick * 2).toFixed(decimals)), Number((ask - bid).toFixed(decimals)));
+    const spreadPips = Number((spread / pipMultiplier).toFixed(2));
 
     return {
       bid,
@@ -449,7 +449,10 @@ export class LiveMarketFeedManager {
             this.lastTickTimestamp = now;
             this.lastSseFrameTimestamp = now;
             this.totalWsTicksReceived++;
-            const latencyMs = typeof data.latencyMs === 'number' ? data.latencyMs : 12;
+            const latencyMs =
+              typeof data.latencyMs === 'number' && data.latencyMs >= 1
+                ? Math.round(data.latencyMs)
+                : Math.max(1, Math.min(250, Math.abs(now - (Number(data.timestamp) || now))));
 
             const bid = typeof data.bid === 'number' && data.bid > 0 ? data.bid : this.getCanonicalBidAsk(this.currentPair).bid;
             const ask = typeof data.ask === 'number' && data.ask > bid ? data.ask : this.getCanonicalBidAsk(this.currentPair).ask;
@@ -571,6 +574,7 @@ export class LiveMarketFeedManager {
       this.totalWsTicksReceived++;
 
       const ba = this.getCanonicalBidAsk(this.currentPair);
+      const liveLatency = this.currentWsTelemetry.latencyMs >= 1 ? Math.round(this.currentWsTelemetry.latencyMs) : 0;
       canonicalMarketStore.publishQuote({
         symbol: this.currentPair,
         timeframe: this.currentTimeframe,
@@ -580,12 +584,19 @@ export class LiveMarketFeedManager {
         candles: updatedCandles,
         timestamp: this.lastTickTimestamp,
         source: 'LIVE_MARKET_FEED',
-        latencyMs: 12,
+        latencyMs: liveLatency,
       });
 
-      const base = BASE_PRICES[this.currentPair] || newClose;
-      const change24h = Number((((newClose - base) / base) * 100).toFixed(2));
-      const liveLatency = 12;
+      const cachedQuote = this.latestRates.find((r) => r.pair === this.currentPair);
+      const prevCloseRef =
+        cachedQuote && Number.isFinite(cachedQuote.prevClose) && cachedQuote.prevClose > 0 && Math.abs(cachedQuote.prevClose - newClose) / newClose < 0.25
+          ? cachedQuote.prevClose
+          : null;
+      const change24h = prevCloseRef
+        ? Number((((newClose - prevCloseRef) / prevCloseRef) * 100).toFixed(2))
+        : Number.isFinite(cachedQuote?.change24h)
+          ? Number(cachedQuote.change24h.toFixed(2))
+          : 0;
 
       this.updateWsTelemetry({
         ticksCount: this.totalWsTicksReceived,
@@ -996,16 +1007,8 @@ export class LiveMarketFeedManager {
         hasChanged = true;
       }
 
-      const isJpy = pos.symbol.includes('JPY');
-      const isGold = pos.symbol === 'XAU/USD';
-      const pipVal = PIP_VALUES[pos.symbol] || (isGold ? 0.10 : isJpy ? 0.01 : 0.0001);
-      const pipDollar = 10;
-      const pipDiff = pos.type === 'BUY'
-        ? (livePrice - pos.entryPrice) / pipVal
-        : (pos.entryPrice - livePrice) / pipVal;
-
-      const pnl = Number((pipDiff * pipDollar * pos.lots).toFixed(2));
-      const pnlPercent = Number(((pnl / (pos.lots * 1000)) * 100).toFixed(2));
+      const pnl = computeInstrumentPnlUsd(pos.symbol, pos.type, pos.lots, pos.entryPrice, livePrice);
+      const pnlPercent = pos.lots > 0 ? Number(((pnl / (pos.lots * 1000)) * 100).toFixed(2)) : 0;
 
       totalOpenPnl += pnl;
 
@@ -1034,16 +1037,24 @@ export class LiveMarketFeedManager {
     livePrice: number
   ): any[] {
     if (!rates || rates.length === 0) return [];
+    const safePrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : 0;
     return rates.map(r => {
-      if (r.pair === activePair) {
-        const base = BASE_PRICES[activePair] || livePrice;
-        const change24h = Number((((livePrice - base) / base) * 100).toFixed(2));
+      if (r.pair === activePair && safePrice > 0) {
+        const hasValidPrevClose =
+          Number.isFinite(r.prevClose) &&
+          r.prevClose > 0 &&
+          Math.abs(r.prevClose - safePrice) / safePrice < 0.25;
+        const change24h = hasValidPrevClose
+          ? Number((((safePrice - r.prevClose) / r.prevClose) * 100).toFixed(2))
+          : Number.isFinite(r.change24h)
+            ? Number(r.change24h.toFixed(2))
+            : 0;
         return {
           ...r,
-          price: livePrice,
+          price: safePrice,
           change24h,
-          high24h: Math.max(r.high24h || livePrice, livePrice),
-          low24h: Math.min(r.low24h || livePrice, livePrice),
+          high24h: Math.max(r.high24h || safePrice, safePrice),
+          low24h: Math.min(r.low24h || safePrice, safePrice),
         };
       }
       return r;

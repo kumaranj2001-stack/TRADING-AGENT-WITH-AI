@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     // 4. Ingest real-time live OHLCV bar data from Unified SSOT Market Stream
     const { candles, livePrice, ssotVerified, dataSource } = await RealMarketDataService.fetchRealLiveCandles(pair, timeframe, count);
     LiveMarketFeedManager.setCanonicalFeed(pair, timeframe, candles);
-    const session = getActiveTradingSession();
+    const session = getActiveTradingSession(new Date(), pair);
     const sessionInfo = MarketSessionManager.getMarketSessionInfo(pair);
 
     // ❄️ Global State Freeze: If market is closed, lock canonical close price

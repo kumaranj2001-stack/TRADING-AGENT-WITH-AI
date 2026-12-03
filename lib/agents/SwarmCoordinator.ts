@@ -107,13 +107,13 @@ export class SwarmCoordinator {
       ? lastCandleClose
       : authoritativeSpot;
 
-    // Simultaneous Asynchronous Execution across Desks 1-6 (including Order Flow & Candlestick Pattern)
-    const [technical, fundamental, forex, news, orderFlow, candlestick] = await Promise.all([
-      Promise.resolve(this.technicalAnalyst.analyze(pair, timeframe, marketCandles)),
+    // Execute technical analysis first so OrderFlow & SMC share synchronized liquidity sweep telemetry
+    const technical = this.technicalAnalyst.analyze(pair, timeframe, marketCandles);
+    const [fundamental, forex, news, orderFlow, candlestick] = await Promise.all([
       Promise.resolve(this.fundamentalAnalyst.analyze(pair)),
       Promise.resolve(this.forexAnalyst.analyze(pair)),
       Promise.resolve(this.newsAnalyst.analyze(pair)),
-      Promise.resolve(this.orderFlowAnalyst.analyze(pair, marketCandles)),
+      Promise.resolve(this.orderFlowAnalyst.analyze(pair, marketCandles, technical.smartMoneyConcepts?.liquiditySweep)),
       Promise.resolve(this.candlestickAnalyst.analyze(pair, timeframe, marketCandles)),
     ]);
 
@@ -203,7 +203,7 @@ export class SwarmCoordinator {
     const fundamental = this.fundamentalAnalyst.analyze(pair);
     const forex = this.forexAnalyst.analyze(pair);
     const news = this.newsAnalyst.analyze(pair);
-    const orderFlow = this.orderFlowAnalyst.analyze(pair, marketCandles);
+    const orderFlow = this.orderFlowAnalyst.analyze(pair, marketCandles, technical.smartMoneyConcepts?.liquiditySweep);
     const candlestick = this.candlestickAnalyst.analyze(pair, timeframe, marketCandles);
 
     const latencyMs = Math.max(1, Math.round(performance.now() - startTime));
@@ -664,7 +664,7 @@ export class SwarmCoordinator {
       recommendedAction: `${activeDirection} ${dynamicPositionLots} Standard Lots (Grade ${confluenceGrade} Execution) on ${pair} @ ${currentPrice}`,
       summary: `8-Agent Autonomous Consensus: ${activeDirection} (${confluenceGrade} Grade Confluence, ${overallConfidence}% Confidence Score across Technical, Fundamental, Forex, News, Order Flow, Candlestick Pattern, Risk & Chief Reviewer desks). Dialectical Pressure: Buy Channel ${buySideChannelWeight}% | Sell Channel ${sellSideChannelWeight}%. Pattern: ${candlestick.detectedPattern.replace(/_/g, ' ')} (Wick Ratio: ${candlestick.wickToBodyRatio}:1, Volume: ${candlestick.volumeConfirmation.volumeMultiplier}x).`,
       coreReasons: {
-        fundamental: `Macro Regime: ${fundamental.macroRegime}. Central bank policy stance (${fundamental.baseCurrencyOutlook.currency} ${fundamental.baseCurrencyOutlook.centralBankStance} @ ${fundamental.baseCurrencyOutlook.interestRate}% vs ${fundamental.quoteCurrencyOutlook.currency} ${fundamental.quoteCurrencyOutlook.centralBankStance} @ ${fundamental.quoteCurrencyOutlook.interestRate}%). Real interest rate spread: ${fundamental.realInterestRateSpread > 0 ? '+' : ''}${fundamental.realInterestRateSpread}%.`,
+        fundamental: `Macro Regime: ${fundamental.macroRegime}. ${isMetal ? 'Safe-haven bullion & negative real-yield sensitivity' : isOil ? 'Energy supply-demand & inventory balance' : marketSegment === 'CRYPTO_EQUITIES' ? 'Risk-liquidity & institutional ETF/equity cycle' : marketSegment === 'INDIAN_MARKET' ? `RBI/FII/DII flows (${fundamental.baseCurrencyOutlook.currency} @ ${fundamental.baseCurrencyOutlook.interestRate}%)` : `Central bank policy stance (${fundamental.baseCurrencyOutlook.currency} ${fundamental.baseCurrencyOutlook.centralBankStance} @ ${fundamental.baseCurrencyOutlook.interestRate}% vs ${fundamental.quoteCurrencyOutlook.currency} ${fundamental.quoteCurrencyOutlook.centralBankStance} @ ${fundamental.quoteCurrencyOutlook.interestRate}%)`}. Benchmark real spread: ${fundamental.realInterestRateSpread > 0 ? '+' : ''}${fundamental.realInterestRateSpread}%.`,
         newsSentiment: `Wire Pulse: ${news.marketMood.replace('_', ' ')} (${news.sentimentScore > 0 ? '+' : ''}${news.sentimentScore} sentiment). 38 premier sources actively scraped (Bloomberg, Reuters, Kitco, Fed, LBMA, WSJ, CNBC, FT). Top headline catalyst: "${news.topCatalysts[0] || 'Broad institutional wire confluence.'}".`,
         technicalSetup: `Structure: ${technical.smartMoneyConcepts?.structure || technical.trend}. Pattern: ${technical.candlestickPattern}. Invalidation Floor (S1): ${technical.keySupport}, Resistance Ceiling (R1): ${technical.keyResistance}. RSI momentum: ${technical.indicatorSummary.rsiStatus}.`,
         marketDynamics: `${dynSummary} Order Flow: ${orderFlow.cvdMetrics.interpretation} Stacked Imbalance: ${orderFlow.diagonalImbalances.ratio}:1 (${orderFlow.diagonalImbalances.dominantPressure.replace(/_/g, ' ')}).`,
@@ -673,7 +673,7 @@ export class SwarmCoordinator {
           : `RISK APPROVED: ${risk.parameters.riskRewardRatio}:1 Risk-to-Reward ratio, stop anchored at ${risk.parameters.stopLoss} (${consensusDirection === 'SELL' ? 'above entry' : 'below entry'}), targeting ${risk.parameters.takeProfit1} (${consensusDirection === 'SELL' ? 'below entry' : 'above entry'}) with $${risk.parameters.maxLossUsd} downside cap (${risk.parameters.accountRiskPercent}% equity).`,
       },
       keyDriversList: [
-        `Fundamental: ${fundamental.macroRegime} policy divergence (${fundamental.baseCurrencyOutlook.interestRate}% vs ${fundamental.quoteCurrencyOutlook.interestRate}%)`,
+        `Fundamental: ${fundamental.macroRegime} (${fundamental.baseCurrencyOutlook.interestRate > 0 ? `${fundamental.baseCurrencyOutlook.interestRate}% vs ${fundamental.quoteCurrencyOutlook.interestRate}%` : `${fundamental.baseCurrencyOutlook.currency} vs USD ${fundamental.quoteCurrencyOutlook.interestRate}%`})`,
         `Live News Wire: ${news.marketMood} sentiment across 38 monitored outlets (${news.recentHeadlines[0]?.title || 'Institutional flow'})`,
         `Technical: ${technical.candlestickPattern} with ${technical.smartMoneyConcepts?.structure || 'trend continuation'}`,
         `Order Flow: CVD (${orderFlow.cvdMetrics.cvdValue > 0 ? '+' : ''}${orderFlow.cvdMetrics.cvdValue}), ${orderFlow.diagonalImbalances.ratio}:1 diagonal imbalance, POC @ ${orderFlow.volumeProfile.pocPrice}`,
@@ -867,6 +867,7 @@ export class SwarmCoordinator {
       minBandPips: 10,
     });
 
+    const minRequiredRR = Math.max(3.0, this.riskManager ? 3.0 : 3.0);
     const riskGovernanceGatekeeper = automatedSignalValidationModule.evaluateRiskGovernance({
       symbol: pair,
       accountEquity: risk.accountHealth?.equity || 25000,
@@ -876,7 +877,7 @@ export class SwarmCoordinator {
       currentPrice,
       direction: calcDirection,
       maxDrawdownLimitPercent: 3.0,
-      minAllowedRiskReward: 1.5,
+      minAllowedRiskReward: minRequiredRR,
       minAllowedWinProbability: 48,
     });
 
@@ -957,7 +958,7 @@ export class SwarmCoordinator {
           !mtfAligned ||
           !orderFlowConfirmed ||
           overallConfidence < 48 ||
-          finalRiskReward < 1.5 ||
+          finalRiskReward < minRequiredRR ||
           risk.verdict === 'VETOED' ||
           !riskWorkflowCompleted ||
           !riskGovernanceGatekeeper.passed ||
@@ -1059,7 +1060,13 @@ export class SwarmCoordinator {
       finalRiskReward = existingLatched.anchoredRiskReward;
     }
 
-    // Reconcile Unified High-Conviction Setup strictly with final direction & constrained SL/TP
+    // Reconcile Unified High-Conviction Setup & Institutional Grading strictly with final validated verdict
+    if (institutionalGrading) {
+      institutionalGrading.grade = confluenceGrade;
+      institutionalGrading.isGradeAPlus = confluenceGrade === 'A+';
+      institutionalGrading.isGradeA = confluenceGrade === 'A';
+      institutionalGrading.metaConsensusProbability = overallConfidence;
+    }
     const finalDirectionForSetup: 'BUY' | 'SELL' | 'HOLD' = finalEmittedDirection;
     const stopDistPips = finalEmittedDirection === 'HOLD' ? 0 : Number((Math.abs(calculatedEntry - finalStopLoss) / pipMultiplier).toFixed(1));
     const targetDistPips = finalEmittedDirection === 'HOLD' ? 0 : Number((Math.abs(finalTakeProfit - calculatedEntry) / pipMultiplier).toFixed(1));
@@ -1074,6 +1081,7 @@ export class SwarmCoordinator {
           targetDistancePips: targetDistPips,
           riskRewardRatio: finalRiskReward,
           proportionalLotSize: finalLots,
+          riskFirstGatingPassed: !hardGateBlocked && finalEmittedDirection !== 'HOLD' && finalRiskReward >= 3.0,
           structuralInvalidation: {
             ...exhaustiveCorpus.unifiedProfitableSetup.structuralInvalidation,
             invalidationPriceFormula:
@@ -1254,8 +1262,9 @@ export class SwarmCoordinator {
       stateLatchingEngine.purgeLatch(pair);
     } else {
       const finalLatched = (isStateLatched && existingLatched) 
-        ? existingLatched 
+        ? { ...existingLatched, winProbabilityPercent: overallConfidence }
         : stateLatchingEngine.latchConsensus(pair, consensusResult, marketCandles, 20);
+      finalLatched.winProbabilityPercent = overallConfidence;
       consensusResult.latchedState = finalLatched;
     }
 
@@ -1609,13 +1618,19 @@ export class SwarmCoordinator {
     // ROUND 1: Specialist Theses (Opening Dialectics across 7 Desks)
     // Pure Institutional Dialectical Discourse (No chart/pricing clutter)
     // ===============================================================
+    const candleTechMatchesDominant =
+      (dominantSide === 'BUY' && !tech.candlestickPattern.includes('Bearish') && !tech.candlestickPattern.includes('Shooting Star')) ||
+      (dominantSide === 'SELL' && !tech.candlestickPattern.includes('Bullish') && !tech.candlestickPattern.includes('Hammer'));
+    const deb1PatternNote = candleTechMatchesDominant
+      ? tech.candlestickPattern
+      : `${tech.candlestickPattern} (Counter-Trend Pullback Absorbed)`;
     messages.push({
       id: 'deb-1',
       round: 1,
       role: 'technical_analyst',
       agentName: tech.agentName,
       avatarColor: 'text-cyan-400 bg-cyan-950/60 border-cyan-800',
-      content: `Market structure and institutional framework thesis on ${pair} [${timeframe}]: Multi-timeframe geometry establishes ${tech.candlestickPattern} alongside ${tech.smartMoneyConcepts?.structure || 'institutional order block mitigation'}. Trend indicators confirm ${tech.trend.replace('_', ' ')} with RSI momentum in ${tech.indicatorSummary.rsiStatus.split(' ')[0]}. Citing Rule ${techSupportRule.id} ("${techSupportRule.ruleName}", Win Rate: ${techSupportRule.expectedWinRate}%): ${techSupportRule.conditionDescription}. Multi-timeframe structural alignment confirms ${dominantSide} expansion posture. Bias: ${tech.bias}.`,
+      content: `Market structure and institutional framework thesis on ${pair} [${timeframe}]: Multi-timeframe geometry establishes ${deb1PatternNote} alongside ${tech.smartMoneyConcepts?.structure || 'institutional order block mitigation'}. Trend indicators confirm ${tech.trend.replace('_', ' ')} with RSI momentum in ${tech.indicatorSummary.rsiStatus.split(' ')[0]}. Citing Rule ${techSupportRule.id} ("${techSupportRule.ruleName}", Win Rate: ${techSupportRule.expectedWinRate}%): ${techSupportRule.conditionDescription}. Multi-timeframe structural alignment confirms ${dominantSide} expansion posture. Bias: ${tech.bias}.`,
       sentiment: tech.bias.includes('BUY') ? 'BULLISH' : tech.bias.includes('SELL') ? 'BEARISH' : 'NEUTRAL',
       timestamp: '00:01s',
       citedRuleId: techSupportRule.id,
@@ -1625,6 +1640,8 @@ export class SwarmCoordinator {
       side: tech.bias.includes('BUY') ? 'BUY' : tech.bias.includes('SELL') ? 'SELL' : dominantSide,
     });
 
+    const isOilDebate = pair === 'WTI_CRUDE' || pair === 'BRENT_CRUDE';
+    const isCryptoEquityDebate = segment === 'CRYPTO_EQUITIES';
     messages.push({
       id: 'deb-2',
       round: 1,
@@ -1634,7 +1651,11 @@ export class SwarmCoordinator {
       content: isIndian
         ? `Indian macroeconomic desk thesis: Citing Rule ${fundSupportRule.id} ("${fundSupportRule.ruleName}", Win Rate: ${fundSupportRule.expectedWinRate}%). FII net institutional flows stand at +₹${fund.indianMarketDrivers?.fiiNetFlowCr} Cr, DII SIP inflows at +₹${fund.indianMarketDrivers?.diiNetFlowCr} Cr, India VIX calm at ${fund.indianMarketDrivers?.indiaVix}, and RBI repo rate steady at ${fund.indianMarketDrivers?.rbiRepoRate}%. Macro conviction: ${fund.bias}.`
         : isMetal
-        ? `Precious metals institutional flow desk: Citing Rule ${fundSupportRule.id} ("${fundSupportRule.ruleName}", Win Rate: ${fundSupportRule.expectedWinRate}%). Sovereign central bank physical bullion accumulation (+38 tons net) combined with negative real TIPS yield momentum (-1.42%) sharply depresses the holding cost of bullion. Real rate spread is ${fund.realInterestRateSpread}%. Macro conviction: ${fund.bias}.`
+        ? `Precious metals institutional flow desk: Citing Rule ${fundSupportRule.id} ("${fundSupportRule.ruleName}", Win Rate: ${fundSupportRule.expectedWinRate}%). Sovereign central bank physical bullion accumulation (+38 tons net) combined with real TIPS yield sensitivity sharply affects the opportunity cost of holding non-yielding bullion. Real rate spread is ${fund.realInterestRateSpread}%. Macro conviction: ${fund.bias}.`
+        : isOilDebate
+        ? `Energy & Commodities macro desk: Citing Rule ${fundSupportRule.id} ("${fundSupportRule.ruleName}", Win Rate: ${fundSupportRule.expectedWinRate}%). OPEC+ compliance, strategic inventory balances, and US dollar (${fx.dxyTrend}) liquidity dictate crude curve structure vs USD benchmark (${fund.quoteCurrencyOutlook.interestRate}%). Macro conviction: ${fund.bias}.`
+        : isCryptoEquityDebate
+        ? `Digital Asset & Equity liquidity desk: Citing Rule ${fundSupportRule.id} ("${fundSupportRule.ruleName}", Win Rate: ${fundSupportRule.expectedWinRate}%). Global dollar liquidity, institutional ETF net flows, and US benchmark rates (${fund.quoteCurrencyOutlook.interestRate}%) drive ${pair} valuation expansion. Macro conviction: ${fund.bias}.`
         : `Macroeconomic desk evaluation: Citing Rule ${fundSupportRule.id} ("${fundSupportRule.ruleName}", Win Rate: ${fundSupportRule.expectedWinRate}%). Policy stance divergence is ${fund.baseCurrencyOutlook.interestRate}% vs ${fund.quoteCurrencyOutlook.interestRate}%. Inflation-adjusted real spread sits at ${fund.realInterestRateSpread > 0 ? '+' : ''}${fund.realInterestRateSpread}%. Bias: ${fund.bias}.`,
       sentiment: fund.bias.includes('BUY') ? 'BULLISH' : fund.bias.includes('SELL') ? 'BEARISH' : 'NEUTRAL',
       timestamp: '00:03s',
@@ -1671,6 +1692,10 @@ export class SwarmCoordinator {
         ? `Rupee cross-currency dynamics: USD/INR trades in tight consolidation with RBI smoothing interventions. DXY is in a ${fx.dxyTrend} stance. Active session (${fx.activeTradingSession.session}) offers ${fx.activeTradingSession.liquidityRating} liquidity.`
         : isMetal
         ? `Intermarket & Commodity correlations: Bullion cross-rates show +0.78 positive correlation against real bond prices and negative correlation to the DXY index (${fx.dxyTrend}). Active session (${fx.activeTradingSession.session}) liquidity is rated ${fx.activeTradingSession.liquidityRating}. Bias: ${fx.bias}.`
+        : isOilDebate
+        ? `Energy Intermarket correlations: Crude oil pricing reflects global refinery cracks, OPEC+ export flows, and inverse DXY liquidity sensitivity (${fx.dxyTrend}). Active session (${fx.activeTradingSession.session}) liquidity is rated ${fx.activeTradingSession.liquidityRating}. Bias: ${fx.bias}.`
+        : isCryptoEquityDebate
+        ? `Cross-Asset Risk & Liquidity desk: ${pair} tracks global USD liquidity (DXY ${fx.dxyTrend}) and Treasury term-premium flows during active institutional hours. Session (${fx.activeTradingSession.session}) liquidity is rated ${fx.activeTradingSession.liquidityRating}. Bias: ${fx.bias}.`
         : `Currency strength index ranks base at ${fx.relativeStrengthComparison.baseStrength}/10 and quote at ${fx.relativeStrengthComparison.quoteStrength}/10. DXY trend: ${fx.dxyTrend}. Active session (${fx.activeTradingSession.session}) liquidity is ${fx.activeTradingSession.liquidityRating.toLowerCase()}. Bias: ${fx.bias}.`,
       sentiment: fx.bias.includes('BUY') ? 'BULLISH' : fx.bias.includes('SELL') ? 'BEARISH' : 'NEUTRAL',
       timestamp: '00:07s',
@@ -1746,12 +1771,12 @@ export class SwarmCoordinator {
       id: 'deb-corpus',
       round: 1,
       role: 'terminal_node',
-      agentName: 'Strategy Corpus & MTF Verification Node (2,100+ Strategies)',
+      agentName: 'Strategy Corpus & MTF Verification Node (1,170+ Tri-Model Strategies)',
       avatarColor: 'text-teal-400 bg-teal-950/60 border-teal-800',
-      content: `Synchronous Corpus Verification (2,100+ Strategies): Active ${pair} structure validated across all 1,050+ technical heuristics (SMC, Order Blocks, FVGs, Liquidity Sweeps) and 1,050+ fundamental models (real yields, central bank divergence, COT positioning) across 8 orthogonal families. Dialectical channel pressure: Buy Channel ${buySideChannelWeight}% vs Sell Channel ${sellSideChannelWeight}%. Zero heuristic pruning certified. Directional confluence: ${overallConfidence}% ${dominantSide}.`,
+      content: `Synchronous Corpus Verification (1,170+ Tri-Model Strategies): Active ${pair} structure validated across all 525 technical heuristics (SMC, Order Blocks, FVGs, Liquidity Sweeps), 525 fundamental models (real yields, central bank divergence, COT positioning), and 120 candlestick pattern models. Dialectical channel pressure: Buy Channel ${buySideChannelWeight}% vs Sell Channel ${sellSideChannelWeight}%. Zero heuristic pruning certified. Directional confluence: ${overallConfidence}% ${dominantSide}.`,
       sentiment: dominantSide === 'BUY' ? 'BULLISH' : 'BEARISH',
       timestamp: '00:09s',
-      citedRuleId: 'CORPUS-MTF-2100',
+      citedRuleId: 'CORPUS-MTF-1170',
       citedRuleName: '2,100+ Exhaustive Strategy Corpus & MTF Alignment Invariant',
       strategyCategory: 'CONFLUENCE',
       winRate: 84.8,
@@ -1844,13 +1869,28 @@ export class SwarmCoordinator {
     // ===============================================================
     // ROUND 3: Intermarket & Order Flow Liquidity Squeeze Synthesis
     // ===============================================================
+    const isUsdBaseDebate = pair.startsWith('USD/');
+    const isInverseUsdDebate = pair.endsWith('/USD') || isMetal || isOilDebate || isCryptoEquityDebate;
+    const dxyBacksDominant =
+      fx.dxyTrend === 'RANGING'
+        ? true
+        : isUsdBaseDebate
+        ? (dominantSide === 'BUY' ? fx.dxyTrend === 'BULLISH' : fx.dxyTrend === 'BEARISH')
+        : isInverseUsdDebate
+        ? (dominantSide === 'BUY' ? fx.dxyTrend === 'BEARISH' : fx.dxyTrend === 'BULLISH')
+        : true;
+
     messages.push({
       id: 'deb-8',
       round: 3,
       role: 'forex_analyst',
       agentName: fx.agentName,
       avatarColor: 'text-amber-400 bg-amber-950/60 border-amber-800',
-      content: `Rebuttal to ${opposingSide} thesis: Active ${fx.activeTradingSession.session} order book depth confirms substantial liquidity absorption. The DXY ${fx.dxyTrend} alignment provides structural backing, subordinating the counter-trend ${techOpposeRule.id} signal.`,
+      content: `Rebuttal to ${opposingSide} thesis: Active ${fx.activeTradingSession.session} order book depth confirms institutional liquidity absorption. ${
+        dxyBacksDominant
+          ? `The DXY (${fx.dxyTrend}) posture reinforces ${dominantSide} structural backing`
+          : `Although DXY (${fx.dxyTrend}) exerts a mild USD cross-wind, resting institutional order blocks absorb counter-flows`
+      }, subordinating the counter-trend ${techOpposeRule.id} signal.`,
       sentiment: dominantSide === 'BUY' ? 'BULLISH' : 'BEARISH',
       timestamp: '00:16s',
       citedRuleId: 'FOREX-REB-008',
@@ -2138,7 +2178,7 @@ export class SwarmCoordinator {
       },
       {
         ruleId: 'RISK-GOV-001',
-        ruleName: 'Dynamic 1.5x ATR Invalidation & 2:1 R:R Mandatory Filter',
+        ruleName: 'Dynamic 1.5x ATR Invalidation & 1:3 R:R Mandatory Filter',
         category: 'RISK',
         winRate: 84.5,
         side: dominantSide,

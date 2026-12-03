@@ -50,7 +50,7 @@ import { JournalModal } from '@/components/JournalModal';
 import { HistoricalJournalDesk } from '@/components/HistoricalJournalDesk';
 import { SevenStagePipelineVisualizer } from '@/components/SevenStagePipelineVisualizer';
 import { JournalStorageManager } from '@/lib/journalStorage';
-import { BASE_PRICES, getMarketSegmentForSymbol, PIP_VALUES, generateCandles } from '@/lib/marketData';
+import { BASE_PRICES, getActiveTradingSession, getMarketSegmentForSymbol, PIP_VALUES, generateCandles } from '@/lib/marketData';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { MarketSessionInfo, TradeHistoryItem } from '@/lib/types';
@@ -84,7 +84,7 @@ export default function Home() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [rates, setRates] = useState<any[]>([]);
   const [calendar, setCalendar] = useState<MacroIndicator[]>([]);
-  const [activeSession, setActiveSession] = useState<string>('LONDON_NY_OVERLAP');
+  const [activeSession, setActiveSession] = useState<string>(() => getActiveTradingSession(new Date(), 'XAU/USD').session);
 
   // Swarm State (5 Specialized Roles)
   const [consensus, setConsensus] = useState<SwarmConsensusResult | null>(null);
@@ -776,8 +776,8 @@ export default function Home() {
     setSessionInfo(nextSession);
     setIsMarketFrozen(nextSession.isFrozen);
 
-    // 5. Update tradingStore Single Source of Truth
-    tradingStore.setActivePair(newPair);
+    // 5. Update tradingStore Single Source of Truth (non-blocking: handleSelectPair owns network + swarm fetch)
+    tradingStore.setActivePair(newPair, false);
 
     // 6. Notify Autonomous Swarm and Live Feed of instrument switch
     AutonomousSwarmEngine.updateScope(newPair, timeframe);

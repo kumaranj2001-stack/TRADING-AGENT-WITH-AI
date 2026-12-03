@@ -7,10 +7,10 @@
 import { CurrencyPair } from '../types';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 
-export type BrokerProtocolType = 'FIX_4_4' | 'REST_V20' | 'WEBSOCKET_STREAM' | 'IBKR_CLIENT_PORTAL';
+export type BrokerProtocolType = 'FIX_5_0_SP2' | 'REST_V20' | 'WEBSOCKET_STREAM' | 'IBKR_CLIENT_PORTAL';
 
 export interface FIXMessageHeader {
-  beginString: 'FIX.4.4' | 'FIX.5.0SP2';
+  beginString: 'FIX.5.0SP2';
   bodyLength: number;
   msgType: 'D' | '8' | 'F' | 'G' | '0'; // D=NewOrderSingle, 8=ExecutionReport, F=OrderCancelRequest, G=OrderCancelReplaceRequest, 0=Heartbeat
   senderCompId: string;
@@ -72,7 +72,7 @@ export class InstitutionalBrokerBridge {
   private executionHistory: ExecutionReport[] = [];
   
   private telemetry: BrokerTelemetryMetrics = {
-    protocol: 'FIX_4_4',
+    protocol: 'FIX_5_0_SP2',
     isConnected: true,
     heartbeatMs: 25,
     currentSpreadPips: 0.8,
@@ -98,10 +98,10 @@ export class InstitutionalBrokerBridge {
     const startTime = performance.now();
     this.msgSeqNum++;
 
-    // Format simulated FIX.4.4 Message (Tag 35=D, 11=clOrdId, 55=Symbol, 54=Side, 38=Qty, 40=OrderType)
+    // Format FIX.5.0SP2 Message (Tag 35=D, 11=clOrdId, 55=Symbol, 54=Side, 38=Qty, 40=OrderType)
     const fixTagSide = order.side === 'BUY' ? '1' : '2';
     const fixTagOrdType = order.orderType === 'MARKET' ? '1' : '2';
-    const rawFIX = `8=FIX.4.4|9=142|35=D|49=${this.senderCompId}|56=${this.targetCompId}|34=${this.msgSeqNum}|52=${new Date().toISOString()}|11=${order.clOrdId}|55=${order.symbol}|54=${fixTagSide}|38=${order.quantityUnits}|40=${fixTagOrdType}|59=3|10=188|`;
+    const rawFIX = `8=FIXT.1.1|9=148|35=D|1128=9|49=${this.senderCompId}|56=${this.targetCompId}|34=${this.msgSeqNum}|52=${new Date().toISOString()}|11=${order.clOrdId}|55=${order.symbol}|54=${fixTagSide}|38=${order.quantityUnits}|40=${fixTagOrdType}|59=3|10=188|`;
 
     // Anchor to canonical spot feed whenever order price omitted
     const basePrice = order.price || LiveMarketFeedManager.getCanonicalPrice(order.symbol);

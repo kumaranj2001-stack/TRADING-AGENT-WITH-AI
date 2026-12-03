@@ -68,7 +68,7 @@ export class QuantBacktestEngine {
           symbol: ctx.symbol,
           price: execPrice,
           lots: params.lots ?? 0.5,
-          bridge: 'MT5_PRESERVED_FIX_4_4',
+          bridge: 'MT5_PRESERVED_FIX_5_0_SP2',
           orderId: order.id,
         },
         null,
@@ -193,7 +193,7 @@ export class QuantBacktestEngine {
             symbol: ctx.symbol,
             price: spot,
             lots: 0.5,
-            bridge: 'MT5_PRESERVED_FIX_4_4',
+            bridge: 'MT5_PRESERVED_FIX_5_0_SP2',
           },
           null,
           2

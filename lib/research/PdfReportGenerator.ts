@@ -810,7 +810,7 @@ export class PdfReportGenerator {
     <p>DARWIN-Normalised Strategy Score: <strong>${params.darwinScore}/100</strong> • SHA-256 Audit Ledger Head: <code>${params.auditHash}</code></p>
   </div>
   <div class="foot">
-    <span>MT5 & FIX 4.4 EXECUTION BRIDGE SYNCHRONIZED</span>
+    <span>MT5 & FIX 5.0 SP2 EXECUTION BRIDGE SYNCHRONIZED</span>
     <span>AUDIT VERIFIED • QRI INSTITUTIONAL SUITE</span>
   </div>
 </body>

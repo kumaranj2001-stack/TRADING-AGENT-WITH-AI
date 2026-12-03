@@ -120,10 +120,10 @@ export class TimezoneDstEngine {
         dateObj = new Date(Date.UTC(year, month - 1, day, hours || 0, minutes || 0, seconds || 0));
       } else {
         const parsed = new Date(input);
-        dateObj = !isNaN(parsed.getTime()) ? parsed : new Date('2026-11-16T13:30:00Z');
+        dateObj = !isNaN(parsed.getTime()) ? parsed : new Date();
       }
     } else {
-      dateObj = new Date('2026-11-16T13:30:00Z');
+      dateObj = new Date();
     }
 
     const epochMs = dateObj.getTime();

@@ -417,8 +417,8 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
 
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1">
               <span className="text-xs font-mono text-slate-400">Execution Bridge</span>
-              <div className="text-lg font-bold text-white">FIX.4.4 / Low-Latency</div>
-              <span className="text-[11px] font-mono text-teal-400">{telemetry?.layer3Execution?.brokerTelemetry?.averageExecutionLatencyMs || 14.2}ms avg latency</span>
+              <div className="text-lg font-bold text-white">FIX 5.0 SP2 / Real-Time</div>
+              <span className="text-[11px] font-mono text-teal-400">{telemetry?.layer3Execution?.brokerTelemetry?.averageExecutionLatencyMs || 18}ms avg RTT</span>
             </div>
 
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1">
@@ -680,7 +680,7 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1 font-mono text-xs">
               <span className="text-slate-400">Institutional Protocol</span>
-              <div className="text-base font-bold text-teal-400">FIX.4.4 / IOC Routing</div>
+              <div className="text-base font-bold text-teal-400">FIX.5.0SP2 / IOC Routing</div>
               <span className="text-[11px] text-slate-300">Tag 35=D NewOrderSingle</span>
             </div>
 

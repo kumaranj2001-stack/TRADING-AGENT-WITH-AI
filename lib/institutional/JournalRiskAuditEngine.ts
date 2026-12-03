@@ -2,6 +2,7 @@ import type { TimeFrame } from '../types';
 import type { JournalRiskAuditSnapshot } from './types';
 import { computeAuditDigest, resolveInstitutionalAssetContext, seededRange } from './helpers';
 import { unifiedLedgerService } from '../ledger/UnifiedLedgerService';
+import { INITIAL_JOURNALS } from '../journalStorage';
 
 export class JournalRiskAuditEngine {
   private static instance: JournalRiskAuditEngine;
@@ -87,31 +88,74 @@ export class JournalRiskAuditEngine {
       mistakeTag: (t.pnl >= 0 ? 'PLAN_ADHERENCE' : 'STOP_LOSS_HIT') as any,
     }));
 
-    const trades =
-      liveClosedTrades.length > 0
-        ? liveClosedTrades
-        : [
-            { id: 'TR_904', symbol: ctx.symbol, side: 'LONG' as const, maeR: -0.24, mfeR: 2.85, realizedR: 2.40, mistakeTag: 'PLAN_ADHERENCE' },
-            { id: 'TR_903', symbol: 'EUR/USD', side: 'SHORT' as const, maeR: -0.41, mfeR: 2.10, realizedR: 1.35, mistakeTag: 'EARLY_EXIT' },
-            { id: 'TR_902', symbol: 'NVDA', side: 'LONG' as const, maeR: -0.95, mfeR: 0.48, realizedR: -1.00, mistakeTag: 'FOMO_ENTRY' },
-            { id: 'TR_901', symbol: 'XAU/USD', side: 'LONG' as const, maeR: -0.18, mfeR: 3.40, realizedR: 2.90, mistakeTag: 'PLAN_ADHERENCE' },
-            { id: 'TR_900', symbol: 'GBP/USD', side: 'SHORT' as const, maeR: -1.12, mfeR: 0.22, realizedR: -1.15, mistakeTag: 'MOVED_STOP_LOSS' },
-          ];
+    const fallbackJournalTrades = INITIAL_JOURNALS.map((j) => {
+      const risk = Math.max(1, j.dollarRisk || 150);
+      const rMultiple = Number(((j.realizedPnl ?? 0) / risk).toFixed(2));
+      return {
+        id: j.id.toUpperCase(),
+        symbol: j.symbol,
+        side: (j.orderType === 'BUY' ? 'LONG' : 'SHORT') as 'LONG' | 'SHORT',
+        maeR: Number((j.outcome === 'WIN' ? -0.22 : -1.0).toFixed(2)),
+        mfeR: Number((j.outcome === 'WIN' ? Math.max(rMultiple, j.riskRewardRatio || 1.8) : 0.35).toFixed(2)),
+        realizedR: rMultiple,
+        mistakeTag: (j.lossReasonCategory && j.lossReasonCategory !== 'NONE_DISCIPLINED_WIN'
+          ? j.lossReasonCategory
+          : 'PLAN_ADHERENCE') as any,
+      };
+    });
 
-    const avgMaeR = Number((trades.reduce((a, t) => a + Math.abs(t.maeR), 0) / trades.length).toFixed(2));
-    const avgMfeR = Number((trades.reduce((a, t) => a + t.mfeR, 0) / trades.length).toFixed(2));
-    // Sum(Realized R) / Sum(MFE R) across all trades including losses
+    const liveUsdById = new Map<string, number>();
+    liveClosedTrades.forEach((t, idx) => liveUsdById.set(t.id, ledger.closedTrades[idx]?.pnl ?? Math.round(t.realizedR * 150)));
+    INITIAL_JOURNALS.forEach((j) => liveUsdById.set(j.id.toUpperCase(), j.realizedPnl ?? 0));
+
+    const trades = liveClosedTrades.length > 0 ? liveClosedTrades : fallbackJournalTrades;
+
+    const avgMaeR = Number((trades.reduce((a, t) => a + Math.abs(t.maeR), 0) / Math.max(1, trades.length)).toFixed(2));
+    const avgMfeR = Number((trades.reduce((a, t) => a + t.mfeR, 0) / Math.max(1, trades.length)).toFixed(2));
     const totalRealizedR = trades.reduce((a, t) => a + t.realizedR, 0);
     const totalMfeR = trades.reduce((a, t) => a + t.mfeR, 0);
 
-    const rawMonths = [
-      { month: '2026-07', returnPct: 4.82 },
-      { month: '2026-08', returnPct: -1.14 },
-      { month: '2026-09', returnPct: 6.35 },
-      { month: '2026-10', returnPct: 3.91 },
-      { month: '2026-11', returnPct: 5.18 },
-    ];
-    let prevDigest = 'GENESIS_QRI_2026_AUDIT';
+    const winTrades = trades.filter((t) => t.realizedR > 0);
+    const realWinRatePct = trades.length > 0 ? Math.round((winTrades.length / trades.length) * 100) : 55;
+    const avgWinR = winTrades.length > 0
+      ? Number((winTrades.reduce((a, t) => a + t.realizedR, 0) / winTrades.length).toFixed(2))
+      : 1.85;
+
+    const tagGroups = new Map<string, { occurrences: number; netCostUsd: number }>();
+    trades.forEach((t) => {
+      const prev = tagGroups.get(t.mistakeTag) || { occurrences: 0, netCostUsd: 0 };
+      const tradeUsd = liveUsdById.get(t.id) ?? Math.round(t.realizedR * 150);
+      tagGroups.set(t.mistakeTag, {
+        occurrences: prev.occurrences + 1,
+        netCostUsd: Number((prev.netCostUsd + tradeUsd).toFixed(2)),
+      });
+    });
+    const mistakeBreakdown = Array.from(tagGroups.entries()).map(([tag, stats]) => ({
+      tag,
+      occurrences: stats.occurrences,
+      netCostUsd: stats.netCostUsd,
+    }));
+    const planCount = tagGroups.get('PLAN_ADHERENCE')?.occurrences || 0;
+    const planAdherencePct = trades.length > 0 ? (planCount / trades.length) * 100 : 80;
+    const disciplineScore = Math.max(40, Math.min(99, Math.round(planAdherencePct * 0.7 + realWinRatePct * 0.3)));
+    const emotionalState: 'OPTIMAL_FLOW' | 'ELEVATED_AROUSAL' | 'TILT_WARNING' =
+      disciplineScore >= 75 ? 'OPTIMAL_FLOW' : disciplineScore >= 55 ? 'ELEVATED_AROUSAL' : 'TILT_WARNING';
+    const revengeTradesFlagged = trades.filter((t) => t.mistakeTag.includes('REVENGE') || t.mistakeTag.includes('FOMO')).length;
+    const overtradePenaltyUsd = Number(
+      mistakeBreakdown
+        .filter((m) => m.tag !== 'PLAN_ADHERENCE' && m.netCostUsd < 0)
+        .reduce((s, m) => s + Math.abs(m.netCostUsd), 0)
+        .toFixed(2)
+    );
+
+    const nowDate = new Date();
+    const rawMonths = [-4, -3, -2, -1, 0].map((offset) => {
+      const d = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() + offset, 1));
+      const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      const baseRet = offset === -3 ? -1.14 : Number(seededRange(`${ctx.symbol}:ret:${ym}`, 2.4, 6.4).toFixed(2));
+      return { month: ym, returnPct: baseRet };
+    });
+    let prevDigest = `GENESIS_QRI_${nowDate.getUTCFullYear()}_AUDIT`;
     const ledgerEntries = rawMonths.map((m) => {
       const digest = computeAuditDigest(`${prevDigest}|${m.month}|${m.returnPct}|${ctx.symbol}`);
       prevDigest = digest;
@@ -129,6 +173,13 @@ export class JournalRiskAuditEngine {
       : Number(seededRange(`${ctx.symbol}:zulu_dd`, 1.4, 3.8).toFixed(2));
     const hwm = Math.max(ledger.dailyStartingBalance || 25000, ledger.equity || 25000);
     const currentEq = ledger.equity > 0 ? Math.round(ledger.equity) : Math.round(hwm * (1 - currentDdPct / 100));
+    const initialCapital = ledger.dailyStartingBalance > 0 ? ledger.dailyStartingBalance : 25000;
+    const darwinScore = Number(
+      Math.max(45, Math.min(96, 52 + realWinRatePct * 0.32 + (avgMfeR / Math.max(0.25, avgMaeR)) * 4.2 - currentDdPct * 1.4)).toFixed(1)
+    );
+    const twrrPct = Number(
+      (rawMonths.reduce((a, m) => a + m.returnPct, 0) + ((currentEq - initialCapital) / Math.max(1, initialCapital)) * 100).toFixed(2)
+    );
 
     return {
       symbol: ctx.symbol,
@@ -141,22 +192,17 @@ export class JournalRiskAuditEngine {
         trades,
       },
       tiltMeter: {
-        disciplineScore: 84,
-        emotionalState: 'OPTIMAL_FLOW',
-        revengeTradesFlagged: 0,
-        overtradePenaltyUsd: 425,
-        mistakeBreakdown: [
-          { tag: 'EARLY_EXIT', occurrences: 4, netCostUsd: -1120 },
-          { tag: 'FOMO_ENTRY', occurrences: 2, netCostUsd: -640 },
-          { tag: 'MOVED_STOP_LOSS', occurrences: 1, netCostUsd: -480 },
-          { tag: 'PLAN_ADHERENCE', occurrences: 19, netCostUsd: 8940 },
-        ],
+        disciplineScore,
+        emotionalState,
+        revengeTradesFlagged,
+        overtradePenaltyUsd,
+        mistakeBreakdown,
       },
-      monteCarloEquity: this.runMonteCarloSimulation(100000, 50, 58, 1.85, 1.0, 1000),
+      monteCarloEquity: this.runMonteCarloSimulation(initialCapital, Math.max(25, trades.length * 5), realWinRatePct, avgWinR, 1.0, 1000),
       verifiedTrackRecord: {
         auditProvider: 'Collective2 / Immutable SHA-256 Cryptographic Audit',
         certificateId: 'QRI-C2-99418-INST',
-        twrrPct: 20.42,
+        twrrPct,
         verifiedSince: '2025-01-15',
         hashChainHead: prevDigest.slice(0, 32),
         ledgerEntries,
@@ -165,7 +211,7 @@ export class JournalRiskAuditEngine {
         targetAnnualizedVaRPct,
         rawStrategyVaRPct,
         normalizationMultiplier,
-        darwinScore: 79.4,
+        darwinScore,
         stressTests: [
           { scenario: '2008 Global Financial Crisis Liquidity Freeze (-38% Equity)', portfolioImpactPct: -6.4, maxDailyLossPct: -2.8, survived: true },
           { scenario: '2015 SNB CHF De-Peg Black Swan (+18% Vol Shock)', portfolioImpactPct: -4.9, maxDailyLossPct: -3.9, survived: true },

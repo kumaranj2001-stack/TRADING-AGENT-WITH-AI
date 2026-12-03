@@ -176,7 +176,14 @@ export const ChartView: React.FC<ChartViewProps> = ({
 
       {/* View 1: Real OANDA / TradingView Live Advanced Chart */}
       {chartMode === 'OANDA_LIVE' && (
-        <OandaTradingViewChart symbol={pair} timeframe={timeframe} height={460} containerIdPrefix="terminal" theme={theme} />
+        <OandaTradingViewChart
+          symbol={pair}
+          timeframe={timeframe}
+          candles={safeCandles}
+          height={460}
+          containerIdPrefix="terminal"
+          theme={theme}
+        />
       )}
 
       {/* View 2: Apex Swarm Algorithmic SVG Candlestick Chart */}

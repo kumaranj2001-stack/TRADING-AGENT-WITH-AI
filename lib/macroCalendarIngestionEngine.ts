@@ -7,7 +7,7 @@ import { tradingEconomicsIngestionEngine } from './tradingEconomicsIngestionEngi
 import { bloombergReutersWireEngine } from './bloombergReutersWireEngine';
 import { timezoneDstEngine } from './timezoneDstEngine';
 import { macroHistoricalArchive } from './macroHistoricalArchive';
-import { getRelativeDateIso } from './dateHelpers';
+import { getRelativeDateIso, resolveDynamicMacroDate } from './dateHelpers';
 
 // ============================================================================
 // 🌐 MULTI-PORTAL INSTITUTIONAL MACROECONOMIC DATA AGGREGATION ENGINE
@@ -223,8 +223,11 @@ export class MacroCalendarIngestionEngine {
     event: MacroIndicator & { utcTime?: string },
     defaultSource: string = 'PRIMARY_MACRO_FEED'
   ): MacroIndicator {
+    const resolvedDateInput = typeof event.date === 'string'
+      ? resolveDynamicMacroDate(event.date)
+      : event.date;
     const tz = timezoneDstEngine.parseAndConvert(
-      event.timestamp || event.date,
+      resolvedDateInput || (typeof event.timestamp === 'string' ? resolveDynamicMacroDate(event.timestamp) : event.timestamp) || new Date(),
       event.utcTime || event.timeUTC
     );
 
@@ -441,7 +444,10 @@ export class MacroCalendarIngestionEngine {
       }),
     ]);
 
-    const hasLiveFf = ffEvents.some((e) => (e.timestampEpochMs || 0) >= Date.parse('2026-11-20T00:00:00Z'));
+    const todayMidnightMs = Date.parse(`${getRelativeDateIso(0)}T00:00:00Z`);
+    const hasLiveFf = ffEvents.some(
+      (e) => e.source === 'FOREX_FACTORY' && (e.timestampEpochMs || 0) >= todayMidnightMs
+    );
 
     const mergedMap = new Map<string, MacroIndicator>();
 
@@ -772,7 +778,7 @@ export class MacroCalendarIngestionEngine {
     ];
 
     const crossValidated = this.mergedCache.filter(e => (e.verifiedSourcesCount || 1) >= 2).length;
-    const now = new Date('2026-11-16T13:30:00Z');
+    const now = new Date();
     const usDst = timezoneDstEngine.isUsDst(now);
     const euDst = timezoneDstEngine.isEuDst(now);
 

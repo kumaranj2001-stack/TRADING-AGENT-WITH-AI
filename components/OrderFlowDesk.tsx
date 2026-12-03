@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { CurrencyPair, OrderFlowAnalysisReport, FootprintPriceLevel } from '@/lib/types';
-import { BASE_PRICES, formatInstrumentPrice } from '@/lib/marketData';
+import { BASE_PRICES, PIP_VALUES, formatInstrumentPrice, getDefaultSpreadPips, getSymbolDecimals } from '@/lib/marketData';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
@@ -281,7 +281,14 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
             <span className="text-sm font-semibold text-slate-300">{formatInstrumentPrice(symbol, liveAsk)}</span>
           </div>
           <span className="text-[9px] text-slate-500 block">
-            Spread: {Math.max(0, liveAsk - liveBid).toFixed(symbol.includes('JPY') || symbol.includes('XAG') ? 3 : symbol.includes('XAU') || symbol.includes('NIFTY') || symbol.includes('BTC') ? 2 : 5)}
+            {(() => {
+              const dec = getSymbolDecimals(symbol);
+              const pipSize = PIP_VALUES[symbol] || 0.0001;
+              const rawSpread = Math.max(0, liveAsk - liveBid);
+              const minDisplaySpread = Number((getDefaultSpreadPips(symbol) * pipSize).toFixed(dec));
+              const effectiveSpread = rawSpread > 0 ? rawSpread : minDisplaySpread;
+              return `Spread: ${effectiveSpread.toFixed(dec)} (${(effectiveSpread / pipSize).toFixed(1)} pips)`;
+            })()}
           </span>
         </div>
 

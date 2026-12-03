@@ -633,8 +633,8 @@ export class ExhaustiveStrategyCorpusEngine {
       }
       liquidityWallDistancePips = Number(((currentPrice - bidWallPrice) / pipMultiplier).toFixed(1));
       const stopDistance = Math.abs(currentPrice - anchoredStopLossLevel);
-      // Recalibrated realistic take profit aligned with immediate analytical zone (1.8 R:R)
-      anchoredTakeProfitLevel = Number((currentPrice + stopDistance * 1.8).toFixed(decimals));
+      // Enforce minimum >=1:3.0 Risk-to-Reward alignment for Capital Preservation targets
+      anchoredTakeProfitLevel = Number((currentPrice + stopDistance * 3.0).toFixed(decimals));
     } else {
       // Anchored strictly at structural ceiling (Ask Wall / Key Resistance)
       const structuralCeiling = Math.max(askWallPrice, technical.keyResistance || askWallPrice);
@@ -644,8 +644,8 @@ export class ExhaustiveStrategyCorpusEngine {
       }
       liquidityWallDistancePips = Number(((askWallPrice - currentPrice) / pipMultiplier).toFixed(1));
       const stopDistance = Math.abs(anchoredStopLossLevel - currentPrice);
-      // Recalibrated realistic take profit aligned with immediate analytical zone (1.8 R:R)
-      anchoredTakeProfitLevel = Number((currentPrice - stopDistance * 1.8).toFixed(decimals));
+      // Enforce minimum >=1:3.0 Risk-to-Reward alignment for Capital Preservation targets
+      anchoredTakeProfitLevel = Number((currentPrice - stopDistance * 3.0).toFixed(decimals));
     }
 
     // 4. Evaluate Mandatory Gating Checklist (Absolute Capital Preservation & Strict Institutional Tiers)

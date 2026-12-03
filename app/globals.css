@@ -693,6 +693,7 @@ body {
 .light button[class~="bg-indigo-600"] *,
 .light button[class~="bg-indigo-700"] *,
 .light button[class~="bg-purple-600"] *,
+.light button[class~="bg-violet-600"] *,
 .light button[class~="bg-orange-600"] *,
 .light button[class~="bg-gradient-to-r"]:not([class*="/10"]):not([class*="/15"]):not([class*="/20"]) *,
 .light button[class~="bg-gradient-to-tr"]:not([class*="/10"]):not([class*="/15"]):not([class*="/20"]) *,
