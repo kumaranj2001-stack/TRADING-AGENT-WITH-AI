@@ -305,6 +305,20 @@ export const Header: React.FC<HeaderProps> = ({
                 <span>Institutional Suite</span>
               </button>
             )}
+            {setActiveTab && (
+              <button
+                onClick={() => setActiveTab('mt5-autopilot')}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm shrink-0 ${
+                  activeTab === 'mt5-autopilot'
+                    ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 border-transparent font-extrabold shadow-md'
+                    : 'bg-terminal-800 hover:bg-terminal-700 text-emerald-300 border-emerald-500/40 hover:text-white'
+                }`}
+                title="Open Module 25: Direct MetaTrader 5 Bridge, WhatsApp Alerts & 24/7 Full Autopilot"
+              >
+                <Zap className="w-3.5 h-3.5 text-emerald-400" />
+                <span>MT5 Autopilot</span>
+              </button>
+            )}
           </div>
 
           {/* Right: Swarm Synchronizer, Risk Settings, and Dark/Light Mode */}

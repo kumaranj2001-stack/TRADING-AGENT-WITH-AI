@@ -36,6 +36,7 @@ import { ChiefReviewerAgent } from './ChiefReviewer';
 import { automatedSignalValidationModule } from '../automatedSignalValidationModule';
 import { multiAssetIngestionEngine } from '../multiAssetIngestionEngine';
 import { macroTelemetryBridge } from '../macroTelemetryBridge';
+import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import { sevenStagePipelineEngine } from '../sevenStagePipelineEngine';
 import { directedStateGraphOrchestrator } from '../reasoning/DirectedStateGraphOrchestrator';
 import { deterministicRiskFirewall } from '../governance/DeterministicRiskFirewall';
@@ -573,28 +574,22 @@ export class SwarmCoordinator {
     const breakerState = canonicalMarketStore.getCircuitBreakerState(pair);
     const failSafePauseActive = streamLatencyMs > 1500 || breakerState.tripped || !preTradeGuards.executionAllowed;
 
-    // Mandate Multi-Timeframe Momentum Alignment & Institutional Order Flow Confirmation
-    // prior to validating any directional signal.
+    // Mandate Unified Multi-Timeframe Validation Gatekeeper (1m..1d) & Institutional Order Flow Confirmation
+    // Eliminates contrasting 1h vs 1m / multi-period alerts system-wide.
+    const unifiedMtfValidation = unifiedMtfValidationEngine.evaluateAndGate(pair, timeframe, marketCandles);
     const mtfCheck = macroTelemetryBridge.evaluateMultiTimeframeMomentum(pair, marketCandles);
-    const mtfFrames = [
-      { label: '1m', dir: mtfCheck.m1 },
-      { label: '5m', dir: mtfCheck.m5 },
-      { label: '15m', dir: mtfCheck.m15 },
-      { label: '1h', dir: mtfCheck.h1 },
-    ];
     const expectedMtf = activeDirection === 'SELL' ? 'BEARISH' : 'BULLISH';
     const mtfAlignedFrames =
       activeDirection === 'HOLD'
         ? []
-        : mtfFrames.filter((f) => f.dir === expectedMtf).map((f) => f.label);
-    const opposingMtfCount =
-      activeDirection === 'HOLD'
-        ? 0
-        : mtfFrames.filter((f) => f.dir !== expectedMtf && f.dir !== 'NEUTRAL').length;
+        : unifiedMtfValidation.perTimeframe
+            .filter((f) => f.bias === expectedMtf)
+            .map((f) => f.timeframe);
     const mtfAligned =
       activeDirection !== 'HOLD' &&
-      (mtfAlignedFrames.length >= 2 || (mtfCheck.h1 === expectedMtf && mtfCheck.m15 === expectedMtf)) &&
-      opposingMtfCount <= 2;
+      unifiedMtfValidation.authorized &&
+      !unifiedMtfValidation.conflictDetected &&
+      unifiedMtfValidation.unifiedDirection === activeDirection;
 
     const hasSweep = Boolean(orderFlow.trappedParticipants?.detected);
     const hasCvdSignal =
@@ -635,7 +630,10 @@ export class SwarmCoordinator {
     } else if (activeDirection !== 'HOLD' && (!mtfAligned || !orderFlowConfirmed)) {
       const reasons: string[] = [];
       if (!mtfAligned) {
-        reasons.push(`MTF momentum alignment < 2 frames (${mtfAlignedFrames.join(',') || 'NONE'})`);
+        reasons.push(
+          unifiedMtfValidation.conflictReason ||
+            `Unified MTF Gatekeeper unresolved (${mtfAlignedFrames.join(',') || 'NONE'})`
+        );
       }
       if (!orderFlowConfirmed) {
         reasons.push('Institutional Order Flow confirmation (sweep / CVD / imbalance) absent');
@@ -955,6 +953,8 @@ export class SwarmCoordinator {
           failSafePauseActive ||
           !preTradeGuards.executionAllowed ||
           activeDirection === 'HOLD' ||
+          unifiedMtfValidation.conflictDetected ||
+          !unifiedMtfValidation.authorized ||
           !mtfAligned ||
           !orderFlowConfirmed ||
           overallConfidence < 48 ||
@@ -1150,6 +1150,7 @@ export class SwarmCoordinator {
       unifiedProfitableSetup: alignedUnifiedSetup,
       preTradeValidationGate: exhaustiveCorpus.preTradeValidationGate,
       canonicalSignal: publishedCanonicalSignal,
+      unifiedMtfValidation,
       tieredWeighting: {
         rawWeightedScore,
         boundedPenaltyPoints,
@@ -1292,17 +1293,18 @@ export class SwarmCoordinator {
       const fx = result.agents.forex;
       const risk = result.agents.risk;
       const sig = result.canonicalSignal;
+      const mtfGate = result.unifiedMtfValidation;
       const weighting = result.tieredWeighting;
       const guards = result.executionGuards ?? executionPreTradeGuards.evaluateAllGuards(pair);
 
-      const mtfAligned = weighting?.mtfAligned ?? false;
+      const mtfAligned = Boolean(weighting?.mtfAligned && mtfGate?.authorized !== false);
       const orderFlowConfirmed = weighting?.orderFlowConfirmed ?? false;
       const tierPenaltyPoints = weighting?.boundedPenaltyPoints ?? 0;
       const spreadPips = guards.spreadGuard.spreadPips;
       const spreadStatus = guards.spreadGuard.status;
       const newsPaused = guards.newsGuard.paused;
 
-      const execAuthorized = result.executionSignal.authorized && guards.executionAllowed;
+      const execAuthorized = result.executionSignal.authorized && guards.executionAllowed && mtfAligned;
       const netBase = weighting?.netActionableConviction ?? result.overallConfidence;
       const confirmationBonus = (mtfAligned ? 3 : -6) + (orderFlowConfirmed ? 3 : -6);
       const guardAdjustment = !guards.executionAllowed ? -25 : guards.spreadGuard.status === 'ELEVATED' ? -4 : 0;

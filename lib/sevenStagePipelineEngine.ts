@@ -53,6 +53,7 @@ import { FundamentalAnalystAgent } from './agents/FundamentalAnalyst';
 import { ForexMarketAnalystAgent } from './agents/ForexMarketAnalyst';
 import { NewsAnalystAgent } from './agents/NewsAnalyst';
 import { stateLatchingEngine } from './stateLatchingEngine';
+import { unifiedMtfValidationEngine } from './unifiedMtfValidationEngine';
 import { automatedSignalValidationModule } from './automatedSignalValidationModule';
 
 export class SevenStagePipelineEngine {
@@ -354,14 +355,20 @@ export class SevenStagePipelineEngine {
     const buyPressure = ofReport.volumeProfile.buyingPressurePercent;
     const sellPressure = ofReport.volumeProfile.sellingPressurePercent;
 
-    // 2. Multi-Timeframe Alignment Check (HTF, MTF, LTF)
+    // 2. Multi-Timeframe Alignment Check (Authoritative Unified MTF Gatekeeper 1m..1d)
     const rawBias = inputStage1.rawDirectionalScores.rawBias;
-    const htfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = rawBias === 'BUY' ? 'BULLISH' : rawBias === 'SELL' ? 'BEARISH' : 'NEUTRAL';
-    const mtfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = buyPressure > 54 ? 'BULLISH' : sellPressure > 54 ? 'BEARISH' : 'NEUTRAL';
-    const ltfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = cvd > 0 ? 'BULLISH' : cvd < 0 ? 'BEARISH' : 'NEUTRAL';
+    const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(symbol, '1h', candles);
+    const getTfBias = (tf: TimeFrame): 'BULLISH' | 'BEARISH' | 'NEUTRAL' =>
+      mtfGate.perTimeframe.find((r) => r.timeframe === tf)?.bias ?? 'NEUTRAL';
+    const htfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = getTfBias('4h');
+    const mtfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = getTfBias('1h');
+    const ltfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = getTfBias('15m');
 
-    const isAligned = (htfBias === mtfBias && (mtfBias === ltfBias || ltfBias === 'NEUTRAL')) && htfBias !== 'NEUTRAL';
-    const alignmentScore = isAligned ? 94.5 : 68.0;
+    const isAligned =
+      mtfGate.authorized &&
+      !mtfGate.conflictDetected &&
+      (rawBias === 'NEUTRAL' || mtfGate.unifiedDirection === rawBias);
+    const alignmentScore = mtfGate.agreementRatio;
 
     // 3. Liquidity Sweep Validation
     const sweepDetected = inputStage1.patternDetections.smartMoneyConcepts.liquiditySweep.includes('SWEEP') ||

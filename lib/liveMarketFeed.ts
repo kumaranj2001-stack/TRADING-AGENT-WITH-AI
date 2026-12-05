@@ -104,6 +104,16 @@ export class LiveMarketFeedManager {
   }
 
   /**
+   * Returns true if canonical candles already exist in the buffer for (pair, timeframe)
+   * without synthesizing a new fallback series.
+   */
+  public static hasCanonicalFeed(pair: CurrencyPair, timeframe: TimeFrame): boolean {
+    const key = `${pair}_${timeframe}`;
+    const existing = this.canonicalCandles.get(key);
+    return Boolean(existing && existing.length > 0);
+  }
+
+  /**
    * Retrieve the canonical candles for a symbol & timeframe.
    */
   public static getCanonicalCandles(pair: CurrencyPair = this.currentPair, timeframe: TimeFrame = this.currentTimeframe): Candle[] {
@@ -748,7 +758,7 @@ export class LiveMarketFeedManager {
           ? liveBa.bid
           : livePrice;
 
-    if (isEntryLocked) {
+    if (isEntryLocked || (latched.isLatched && latched.anchoredDirection !== 'HOLD' && latched.anchoredEntryPrice > 0 && !isHardVetoed)) {
       liveEntryPrice = latched.anchoredEntryPrice;
       dynamicStopLoss = latched.anchoredStopLoss;
       dynamicTakeProfit = latched.anchoredTakeProfit;

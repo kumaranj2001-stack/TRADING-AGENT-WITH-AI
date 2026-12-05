@@ -103,16 +103,14 @@ export class InstitutionalBrokerBridge {
     const fixTagOrdType = order.orderType === 'MARKET' ? '1' : '2';
     const rawFIX = `8=FIXT.1.1|9=148|35=D|1128=9|49=${this.senderCompId}|56=${this.targetCompId}|34=${this.msgSeqNum}|52=${new Date().toISOString()}|11=${order.clOrdId}|55=${order.symbol}|54=${fixTagSide}|38=${order.quantityUnits}|40=${fixTagOrdType}|59=3|10=188|`;
 
-    // Anchor to canonical spot feed whenever order price omitted
-    const basePrice = order.price || LiveMarketFeedManager.getCanonicalPrice(order.symbol);
-    // Deterministic depth-impact slippage model scaled cleanly by order notional units (max 0.35 pips)
-    const sizeLots = Math.max(0.01, order.quantityUnits / 100000);
-    const deterministicImpact = Math.min(0.35, Number((0.04 + sizeLots * 0.03).toFixed(3)));
-    const slippagePips = deterministicImpact * (order.side === 'BUY' ? 1 : -1);
-    const pipScale = order.symbol.includes('JPY') || order.symbol.includes('INR') ? 0.01 : order.symbol.includes('XAU') ? 0.1 : 0.0001;
-    const fillPrice = Number((basePrice + slippagePips * pipScale).toFixed(order.symbol.includes('JPY') ? 3 : order.symbol.includes('XAU') ? 2 : 5));
-    
-    const latencyMs = Math.max(4, Math.round(performance.now() - startTime + 9));
+    // Lock execution fill directly to the validated signal entry price when supplied (0 synthetic slippage/drift)
+    const hasLockedPrice = typeof order.price === 'number' && Number.isFinite(order.price) && order.price > 0;
+    const basePrice = hasLockedPrice ? order.price! : LiveMarketFeedManager.getCanonicalPrice(order.symbol);
+    const slippagePips = 0;
+    const decimals = order.symbol.includes('JPY') ? 3 : order.symbol.includes('XAU') || order.symbol.includes('NIFTY') || order.symbol.includes('BTC') || order.symbol.includes('ETH') || order.symbol === 'NVDA' ? 2 : 5;
+    const fillPrice = Number(basePrice.toFixed(decimals));
+
+    const latencyMs = Math.max(0, Math.round(performance.now() - startTime));
 
     const report: ExecutionReport = {
       clOrdId: order.clOrdId,

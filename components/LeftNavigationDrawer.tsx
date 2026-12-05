@@ -622,6 +622,23 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
+    {
+      id: 'mt5-autopilot',
+      number: '25',
+      label: 'MT5 Bridge & Autopilot',
+      description: 'Direct MT5 Mirror, WhatsApp Alerts (8940712139) & 24/7 Autopilot',
+      icon: Zap,
+      color: 'text-emerald-400',
+      activeBg: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-semibold',
+      isActive: activeTab === 'mt5-autopilot',
+      badge: 'MT5 + WA',
+      badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+      action: () => {
+        setActiveTab('mt5-autopilot');
+        closeDrawerCleanly();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+    },
   ];
 
   return (

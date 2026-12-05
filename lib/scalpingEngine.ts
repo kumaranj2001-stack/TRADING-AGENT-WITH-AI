@@ -14,6 +14,7 @@ import { LiveMarketFeedManager } from './liveMarketFeed';
 import { canonicalMarketStore, validateDirectionalInvariants } from './canonicalMarketStore';
 import { ssotPriceSyncEngine } from './ssotPriceSyncEngine';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
+import { unifiedMtfValidationEngine } from './unifiedMtfValidationEngine';
 
 export interface ScalpingEngineFilterParams {
   minGrade?: 'A+' | 'A' | 'B';
@@ -273,11 +274,15 @@ export class ScalpingEngine {
       const maxPermissibleSpread = isGold ? 2.5 : isJpy ? 1.8 : isIndian ? 3.0 : pair.includes('BTC') || pair.includes('ETH') ? 4.0 : 1.5;
       const spreadPassed = spread > 0 ? spread <= maxPermissibleSpread : true;
 
-      // Align with authoritative CanonicalSignalObject when published, preserving BUY/SELL directional invariants
+      // Enforce Unified Multi-Timeframe Validation Gatekeeper across 1m..1d
+      // so 1m scalp signals cannot contradict 1h or multi-period direction.
+      const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(pair, '1m');
       const canonSig = canonicalMarketStore.getSignal(pair, '1h');
       const hasActionableCanon = Boolean(canonSig && canonSig.symbol === pair && canonSig.direction !== 'HOLD');
 
-      let direction: 'BUY' | 'SELL' = hasActionableCanon && canonSig
+      let direction: 'BUY' | 'SELL' = mtfGate.authorized && mtfGate.unifiedDirection !== 'HOLD'
+        ? mtfGate.unifiedDirection
+        : hasActionableCanon && canonSig
         ? (canonSig.direction as 'BUY' | 'SELL')
         : (params?.activePair === pair && params?.consensusDirection)
         ? params.consensusDirection
@@ -328,14 +333,17 @@ export class ScalpingEngine {
       const askDominancePercent = 100 - bidDominancePercent;
       const netDeltaImbalanceRatio = direction === 'BUY' ? 2.6 : 2.9;
 
-      // Circuit breaker & News filter gate
+      // Circuit breaker, Unified MTF conflict & News filter gate
       const isHaltedByBreaker = Boolean(canonSig?.haltedByCircuitBreaker);
-      const newsFilterBlocked = index === 4 || isHaltedByBreaker;
+      const isMtfBlocked = mtfGate.conflictDetected || !mtfGate.authorized;
+      const newsFilterBlocked = index === 4 || isHaltedByBreaker || isMtfBlocked;
       const newsFilterReason = isHaltedByBreaker
         ? `CIRCUIT BREAKER HALT: ${canonSig?.invalidationReason || 'Feed staleness/drift detected'}`
+        : isMtfBlocked
+        ? `MTF GATEKEEPER HOLD: ${mtfGate.conflictReason || mtfGate.rationale}`
         : index === 4
         ? 'BLOCKED: US Initial Jobless Claims release in 14 mins'
-        : 'CLEARED: 0 High-Impact News Events in 30m window';
+        : 'CLEARED: Unified MTF aligned & 0 High-Impact News Events in 30m window';
 
       const linkedRuleId = isGold ? 'RULE-SMC-MSS-01' : index % 2 === 0 ? 'RULE-AMT-POC-02' : 'RULE-VOL-HARMONIC-04';
       const gatekeeperSignature = isGold ? 'CR-GATEKEEPER-AUDIT-XAUUSD-MWLOH00B' : `CR-GATEKEEPER-AUDIT-${pair.replace('/', '')}-SSOT-VERIFIED`;

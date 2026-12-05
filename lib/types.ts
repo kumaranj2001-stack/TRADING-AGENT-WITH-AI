@@ -72,7 +72,8 @@ export type NavigationTab =
   | 'institutional-crypto'         // 23. Crypto SOPR, Smart Money, Funding Arb & Dune SQL
   | 'institutional-alt-data'       // 24. ESG/Geo NLP, Satellite Parking & RavenPack Taxonomy
   | 'institutional-quant-bots'     // 25. Tick Backtest, AFL, Symphonies, Webhook & Grid Bots
-  | 'institutional-risk-audit';    // 26. MAE/MFE, Tilt Meter, DARWIN VaR & ZuluGuard
+  | 'institutional-risk-audit'     // 26. MAE/MFE, Tilt Meter, DARWIN VaR & ZuluGuard
+  | 'mt5-autopilot';             // 25. MetaTrader 5 Bridge, WhatsApp Alerts & 24/7 Full Autopilot
 
 export type TimeFrame = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 
@@ -1615,6 +1616,7 @@ export interface SwarmConsensusResult {
   unifiedProfitableSetup?: UnifiedProfitableSetup;
   preTradeValidationGate?: PreTradeValidationGateResult;
   canonicalSignal?: CanonicalSignalObject;
+  unifiedMtfValidation?: UnifiedMtfValidationResult;
   tieredWeighting?: {
     rawWeightedScore: number;
     boundedPenaltyPoints: number;
@@ -3368,4 +3370,130 @@ export interface ScalpCopyTraderProfile {
   isMirroring: boolean;
   allocatedEquityUsd: number;
 }
+
+// ==========================================
+// 🧭 UNIFIED MULTI-TIMEFRAME GATEKEEPER & MODULE 25 (MT5 + WHATSAPP AUTOPILOT)
+// ==========================================
+
+export type MtfBiasDirection = 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+
+export interface MtfTimeframeReading {
+  timeframe: TimeFrame;
+  bias: MtfBiasDirection;
+  rsi14: number;
+  emaFast: number;
+  emaSlow: number;
+  macdHistogram: number;
+  structure: 'BOS_BULLISH' | 'BOS_BEARISH' | 'RANGE';
+  candleCount: number;
+  source: 'CANONICAL_FEED' | 'DERIVED_HORIZON';
+}
+
+export interface UnifiedMtfValidationResult {
+  symbol: CurrencyPair;
+  primaryTimeframe: TimeFrame;
+  evaluatedAt: number;
+  authorized: boolean;
+  status: 'UNIFIED_BUY' | 'UNIFIED_SELL' | 'CONFLICT_HOLD';
+  unifiedDirection: 'BUY' | 'SELL' | 'HOLD';
+  agreementRatio: number; // 0..100
+  alignedCount: number;
+  totalTimeframes: number;
+  bullishFrames: TimeFrame[];
+  bearishFrames: TimeFrame[];
+  neutralFrames: TimeFrame[];
+  conflictDetected: boolean;
+  conflictReason?: string;
+  perTimeframe: MtfTimeframeReading[];
+  lockedSpotPrice: number;
+  lockedBid: number;
+  lockedAsk: number;
+  lockedEntryPrice: number;
+  lockedStopLoss: number;
+  lockedTakeProfit: number;
+  riskRewardRatio: number;
+  rationale: string;
+}
+
+export type AutopilotGradeFilter = 'A+' | 'A' | 'A+_AND_A' | 'A+_A_AND_B';
+export type AutopilotOperationMode = 'NOTIFICATION_ONLY' | 'NOTIFICATION_AND_EXECUTION';
+export type MT5TransportMode = 'METAAPI_CLOUD' | 'LOCAL_EA_REST';
+
+export interface MT5BridgeCredentialsConfig {
+  accountLogin: string;
+  brokerServer: string;
+  terminalAccountMode: 'HEDGING' | 'NETTING';
+  transport: MT5TransportMode;
+  metaApiAccountId?: string;
+  metaApiRegion?: string;
+  bridgeUrl?: string;
+  hasPasswordStored: boolean;
+  hasMetaApiTokenStored: boolean;
+  hasBridgeSecretStored: boolean;
+  maxSlippagePoints: number;
+  priceLockedExecution: boolean;
+  replicateManualTrades: boolean;
+  replicateAutopilotTrades: boolean;
+  lastTestedAt?: number;
+  connectionState: 'CONNECTED' | 'AWAITING_ENDPOINT' | 'CREDENTIALS_MISSING' | 'ERROR';
+  connectionMessage?: string;
+}
+
+export interface WhatsAppNotificationConfig {
+  enabled: boolean;
+  recipientPhone: string;
+  provider: 'AUTO' | 'META_CLOUD_API' | 'TWILIO_WHATSAPP' | 'CUSTOM_WEBHOOK';
+  webhookUrl?: string;
+  notifyOnNotificationOnly: boolean;
+  notifyOnExecutedTrades: boolean;
+}
+
+export interface FullAutopilotModule25Config {
+  enabled247: boolean;
+  gradeFilter: AutopilotGradeFilter;
+  operationMode: AutopilotOperationMode;
+  enforceUnanimousMtf: boolean;
+  scanIntervalSeconds: number;
+  maxConcurrentPositions: number;
+  whatsapp: WhatsAppNotificationConfig;
+  mt5: MT5BridgeCredentialsConfig;
+  updatedAt: number;
+}
+
+export interface MT5ReplicatedOrderRecord {
+  id: string;
+  qriPositionId?: string;
+  symbol: CurrencyPair;
+  mt5Symbol: string;
+  side: 'BUY' | 'SELL';
+  lots: number;
+  lockedEntryPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  slippagePips: number;
+  grade: ConfluenceGrade;
+  transport: MT5TransportMode;
+  status: 'MIRRORED_LIVE' | 'QUEUED_FOR_EA_RELAY' | 'CREDENTIALS_REQUIRED' | 'FAILED';
+  mt5TicketId?: string;
+  latencyMs: number;
+  message: string;
+  timestamp: number;
+}
+
+export interface WhatsAppAlertLogRecord {
+  id: string;
+  signalKey: string;
+  recipientPhone: string;
+  symbol: CurrencyPair;
+  direction: 'BUY' | 'SELL';
+  grade: ConfluenceGrade;
+  operationMode: AutopilotOperationMode;
+  deliveryStatus: 'SENT_LIVE' | 'QUEUED_NO_PROVIDER_CONFIGURED' | 'FAILED';
+  providerUsed: string;
+  messagePreview: string;
+  waMeDeepLink: string;
+  timestamp: number;
+  error?: string;
+}
+
 

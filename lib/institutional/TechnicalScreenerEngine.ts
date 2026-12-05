@@ -1,6 +1,7 @@
 import { getMarketSegmentForSymbol } from '../marketData';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { unifiedMarketAuthority } from '../unifiedMarketAuthority';
+import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import type { Candle, CurrencyPair, TimeFrame } from '../types';
 import type { TechnicalScreenerSnapshot } from './types';
 import { classifyInstitutionalAsset, resolveInstitutionalAssetContext, seededRange } from './helpers';
@@ -277,21 +278,35 @@ export class TechnicalScreenerEngine {
 
     const assetClass = classifyInstitutionalAsset(ctx.symbol);
 
-    const mtfTrendlines: TechnicalScreenerSnapshot['mtfTrendlines'] = (['15m', '1h', '4h', '1d'] as const).map((tf, k) => {
-      const isSupport = k % 2 === 0;
-      const dist = isSupport
-        ? Number((-seededRange(`${ctx.symbol}:tl:${tf}:sup`, 0.14, 0.85)).toFixed(2))
-        : Number(seededRange(`${ctx.symbol}:tl:${tf}:res`, 0.14, 0.85).toFixed(2));
-      return {
-        timeframe: tf,
-        type: isSupport ? 'ASCENDING_SUPPORT' : 'DESCENDING_RESISTANCE',
-        slopePerBar: Number((ctx.tickStep * (isSupport ? 0.6 : -0.7)).toFixed(ctx.decimals)),
-        touchCount: 3 + (k % 3),
-        currentLinePrice: Number((ctx.spotPrice * (1 + dist / 100)).toFixed(ctx.decimals)),
-        distancePct: dist,
-        breakoutStatus: Math.abs(dist) < 0.25 ? 'TESTING' : Math.abs(dist) > 0.65 ? 'BROKEN' : 'HOLDING',
-      };
-    });
+    const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(
+      ctx.symbol as CurrencyPair,
+      ctx.timeframe,
+      candles
+    );
+    const mtfTrendlines: TechnicalScreenerSnapshot['mtfTrendlines'] = mtfGate.perTimeframe
+      .filter((r) => r.timeframe === '15m' || r.timeframe === '1h' || r.timeframe === '4h' || r.timeframe === '1d')
+      .map((r, k) => {
+        const isBull = r.bias === 'BULLISH' || (r.bias === 'NEUTRAL' && r.emaFast >= r.emaSlow);
+        const linePrice = r.emaSlow > 0 ? r.emaSlow : ctx.spotPrice;
+        const distPct = ctx.spotPrice > 0
+          ? Number((((ctx.spotPrice - linePrice) / ctx.spotPrice) * 100).toFixed(2))
+          : 0;
+        return {
+          timeframe: r.timeframe,
+          type: isBull ? 'ASCENDING_SUPPORT' : 'DESCENDING_RESISTANCE',
+          slopePerBar: Number(((r.emaFast - r.emaSlow) * 0.15).toFixed(ctx.decimals)),
+          touchCount: Math.max(2, Math.min(6, Math.round(r.candleCount / 12) + 2 + (k % 2))),
+          currentLinePrice: Number(linePrice.toFixed(ctx.decimals)),
+          distancePct: distPct,
+          breakoutStatus: mtfGate.conflictDetected
+            ? 'TESTING'
+            : Math.abs(distPct) < 0.25
+            ? 'TESTING'
+            : (isBull && ctx.spotPrice < linePrice) || (!isBull && ctx.spotPrice > linePrice)
+            ? 'BROKEN'
+            : 'HOLDING',
+        };
+      });
 
     const raindropCandles = candles.slice(-8).map((c) => {
       const mid = (c.open + c.close) / 2;

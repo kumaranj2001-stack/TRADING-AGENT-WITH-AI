@@ -67,6 +67,9 @@ import { AutonomousEcosystemDashboard } from '@/components/AutonomousEcosystemDa
 import { TradingResearchEngineDashboard } from '@/components/TradingResearchEngineDashboard';
 import { InstitutionalWorkspace } from '@/components/institutional/InstitutionalWorkspace';
 import type { InstitutionalSuiteSection } from '@/lib/institutional/types';
+import { MT5BridgeAutopilotDesk } from '@/components/MT5BridgeAutopilotDesk';
+import { evaluateFullAutopilotDecision } from '@/lib/autopilot/FullAutopilotController';
+import type { FullAutopilotModule25Config } from '@/lib/types';
 
 const executionTelemetryEngine = ExecutionTelemetryEngine.getInstance();
 
@@ -113,6 +116,10 @@ export default function Home() {
 
   const executionModeRef = useRef(executionMode);
   executionModeRef.current = executionMode;
+  const [module25Config, setModule25Config] = useState<FullAutopilotModule25Config | null>(null);
+  const module25ConfigRef = useRef<FullAutopilotModule25Config | null>(null);
+  module25ConfigRef.current = module25Config;
+  const notifiedSignalKeysRef = useRef<Set<string>>(new Set());
 
   const lastWebSocketHeartbeatRef = useRef<number>(Date.now());
   const previousPriceRef = useRef<number>(0);
@@ -175,6 +182,19 @@ export default function Home() {
     const unsubscribe = BrowserStorageManager.subscribeToPortfolio((updatedPortfolio) => {
       setPortfolio(updatedPortfolio);
     });
+
+    // Hydrate Module 25 (MT5 Direct Bridge, WhatsApp Alerts & 24/7 Full Autopilot)
+    fetch('/api/mt5-bridge', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (json?.config) {
+          setModule25Config(json.config);
+          if (json.config.enabled247) {
+            setExecutionMode('FULL_AUTOPILOT');
+          }
+        }
+      })
+      .catch(() => {});
 
     return () => {
       if (unsubscribe) unsubscribe();
@@ -292,9 +312,11 @@ export default function Home() {
     }
   }, []);
 
-  // Autopilot Execution Check (Zero Human Latency)
+  // Autopilot Execution & WhatsApp Alert Check (Zero Drift Locked Entry + Grade Filter)
   const executeAutopilotOrder = useCallback((calibratedResult: SwarmConsensusResult) => {
-    if (executionModeRef.current !== 'FULL_AUTOPILOT') return;
+    const cfg = module25ConfigRef.current;
+    const effectiveEnabled = Boolean(executionModeRef.current === 'FULL_AUTOPILOT' || cfg?.enabled247);
+    if (!effectiveEnabled) return;
     if (!calibratedResult.executionSignal.authorized) return;
     if (MarketSessionManager.isMarketFrozen(calibratedResult.pair)) return;
 
@@ -312,7 +334,82 @@ export default function Home() {
 
     const currentPositions = portfolioRef.current.positions;
     const alreadyOpen = currentPositions.some(p => p.symbol === calibratedResult.pair);
-    if (alreadyOpen) return;
+    const effectiveConfig: FullAutopilotModule25Config = cfg || {
+      enabled247: true,
+      gradeFilter: 'A+_AND_A',
+      operationMode: 'NOTIFICATION_AND_EXECUTION',
+      enforceUnanimousMtf: true,
+      scanIntervalSeconds: 5,
+      maxConcurrentPositions: 5,
+      whatsapp: {
+        enabled: true,
+        recipientPhone: '8940712139',
+        provider: 'AUTO',
+        notifyOnNotificationOnly: true,
+        notifyOnExecutedTrades: true,
+      },
+      mt5: {
+        accountLogin: '',
+        brokerServer: '',
+        terminalAccountMode: 'HEDGING',
+        transport: 'LOCAL_EA_REST',
+        hasPasswordStored: false,
+        hasMetaApiTokenStored: false,
+        hasBridgeSecretStored: false,
+        maxSlippagePoints: 0,
+        priceLockedExecution: true,
+        replicateManualTrades: true,
+        replicateAutopilotTrades: true,
+        connectionState: 'CREDENTIALS_MISSING',
+      },
+      updatedAt: Date.now(),
+    };
+
+    const autopilotDecision = evaluateFullAutopilotDecision({
+      consensus: calibratedResult,
+      mtfValidation: calibratedResult.unifiedMtfValidation,
+      config: { ...effectiveConfig, enabled247: effectiveEnabled },
+      openPositionCount: currentPositions.length,
+      hasOpenPositionForSymbol: alreadyOpen,
+      isMarketFrozen: MarketSessionManager.isMarketFrozen(calibratedResult.pair),
+    });
+
+    if (!autopilotDecision.eligible) {
+      return;
+    }
+
+    // Notification Only Mode -> Send WhatsApp alert without order dispatch
+    if (!autopilotDecision.shouldExecuteOrder) {
+      if (
+        autopilotDecision.shouldNotifyWhatsApp &&
+        effectiveConfig.operationMode === 'NOTIFICATION_ONLY' &&
+        !notifiedSignalKeysRef.current.has(autopilotDecision.signalKey)
+      ) {
+        notifiedSignalKeysRef.current.add(autopilotDecision.signalKey);
+        fetch('/api/whatsapp/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            signalKey: autopilotDecision.signalKey,
+            symbol: calibratedResult.pair,
+            direction: autopilotDecision.direction,
+            grade: autopilotDecision.grade,
+            operationMode: 'NOTIFICATION_ONLY',
+            recipientPhone: effectiveConfig.whatsapp.recipientPhone,
+            webhookUrl: effectiveConfig.whatsapp.webhookUrl,
+            provider: effectiveConfig.whatsapp.provider,
+            entryPrice: autopilotDecision.lockedEntryPrice,
+            stopLoss: autopilotDecision.stopLoss,
+            takeProfit: autopilotDecision.takeProfit,
+            riskReward: autopilotDecision.riskReward,
+            lots: calibratedResult.executionSignal.lots,
+            mtfValidation: calibratedResult.unifiedMtfValidation,
+          }),
+        }).catch(() => {});
+        showNotification(`🔔 WHATSAPP ALERT QUEUED (${autopilotDecision.grade}): ${calibratedResult.pair} ${autopilotDecision.direction} @ ${autopilotDecision.lockedEntryPrice} -> ${effectiveConfig.whatsapp.recipientPhone}`);
+      }
+      return;
+    }
 
     const signal = calibratedResult.executionSignal;
 
@@ -323,16 +420,14 @@ export default function Home() {
       return;
     }
 
-    // 2. 🛡️ Mandatory Atomic Pre-Execution Verification Gate (Identical Tick)
-    // Decouples signal generation from order dispatch: validates risk workflow completeness,
-    // enforces execution exclusively at real-time market Bid/Ask, and evaluates contradictory
-    // signals and price deviations atomically on the identical tick.
+    // 2. 🛡️ Mandatory Price-Locked Atomic Verification Gate (0-Drift Execution)
     const verification = preExecutionVerificationEngine.verifyAtomicTickExecution({
       consensus: calibratedResult,
       accountBalance: portfolioRef.current.balance,
       freeMargin: portfolioRef.current.freeMargin,
       proposedLots: signal.lots,
       maxAllowedDeviationPercent: 0.05,
+      priceLockedZeroSlippage: true,
     });
 
     if (verification.action !== 'DISPATCH_ORDER') {
@@ -433,7 +528,55 @@ export default function Home() {
       grade: calibratedResult.confluenceGrade,
       winProbabilityPercent: calibratedResult.latchedState?.winProbabilityPercent,
     });
-    showNotification(`⚡ AUTOPILOT EXECUTED & ENTRY LOCKED: ${autoPos.type} ${autoPos.lots} Lots on ${signal.symbol} @ ${liveFillPrice} (${autoTradeType === 'BUY' ? 'Ask' : 'Bid'} Fill) [Confluence: ${calibratedResult.confluenceGrade}]`);
+    showNotification(`⚡ AUTOPILOT EXECUTED & ENTRY LOCKED: ${autoPos.type} ${autoPos.lots} Lots on ${signal.symbol} @ ${liveFillPrice} (0-Drift Lock) [Confluence: ${calibratedResult.confluenceGrade}]`);
+
+    // Mirror executed setup to MetaTrader 5 Bridge & notify WhatsApp if configured
+    if (effectiveConfig.mt5.replicateAutopilotTrades !== false) {
+      fetch('/api/mt5-bridge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REPLICATE_ORDER',
+          order: {
+            qriPositionId: autoPos.id,
+            symbol: autoPos.symbol,
+            side: autoPos.type,
+            lots: autoPos.lots,
+            lockedEntryPrice: autoPos.entryPrice,
+            stopLoss: autoPos.stopLoss,
+            takeProfit: autoPos.takeProfit,
+            grade: calibratedResult.confluenceGrade,
+          },
+        }),
+      }).catch(() => {});
+    }
+    if (
+      autopilotDecision.shouldNotifyWhatsApp &&
+      !notifiedSignalKeysRef.current.has(autopilotDecision.signalKey)
+    ) {
+      notifiedSignalKeysRef.current.add(autopilotDecision.signalKey);
+      fetch('/api/whatsapp/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          signalKey: autopilotDecision.signalKey,
+          symbol: autoPos.symbol,
+          direction: autoPos.type,
+          grade: calibratedResult.confluenceGrade,
+          operationMode: 'NOTIFICATION_AND_EXECUTION',
+          recipientPhone: effectiveConfig.whatsapp.recipientPhone,
+          webhookUrl: effectiveConfig.whatsapp.webhookUrl,
+          provider: effectiveConfig.whatsapp.provider,
+          entryPrice: autoPos.entryPrice,
+          stopLoss: autoPos.stopLoss,
+          takeProfit: autoPos.takeProfit,
+          riskReward: autoPos.riskReward,
+          lots: autoPos.lots,
+          mtfValidation: calibratedResult.unifiedMtfValidation,
+          mt5StatusText: effectiveConfig.mt5.connectionState,
+        }),
+      }).catch(() => {});
+    }
   }, []);
 
   // 4. Trigger 5-Agent Swarm (calibrating strictly against Canonical Chart Feed)
@@ -818,6 +961,19 @@ export default function Home() {
       if (prev === 'MANUAL') next = 'SEMI_AUTONOMOUS';
       else if (prev === 'SEMI_AUTONOMOUS') next = 'FULL_AUTOPILOT';
       BrowserStorageManager.saveExecutionMode(next);
+      fetch('/api/mt5-bridge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SAVE_CONFIG',
+          config: { enabled247: next === 'FULL_AUTOPILOT' },
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (json?.config) setModule25Config(json.config);
+        })
+        .catch(() => {});
       return next;
     });
   };
@@ -1005,6 +1161,7 @@ export default function Home() {
       freeMargin: portfolio.freeMargin,
       proposedLots: signal.lots,
       maxAllowedDeviationPercent: 0.05,
+      priceLockedZeroSlippage: true,
     });
 
     if (verification.action !== 'DISPATCH_ORDER') {
@@ -1156,7 +1313,28 @@ export default function Home() {
       confirmTimestamp: Date.now(),
     });
 
-    showNotification(`ORDER EXECUTED: ${newPosition.type} ${executionLots} Lots on ${signal.symbol} @ ${liveFillPrice} (${tradeType === 'BUY' ? 'Ask' : 'Bid'} Fill)`);
+    showNotification(`ORDER EXECUTED: ${newPosition.type} ${executionLots} Lots on ${signal.symbol} @ ${liveFillPrice} (0-Drift Validated Lock)`);
+
+    // Mirror manual execution immediately to Module 25 MT5 Bridge when enabled
+    if (module25ConfigRef.current?.mt5?.replicateManualTrades !== false) {
+      fetch('/api/mt5-bridge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REPLICATE_ORDER',
+          order: {
+            qriPositionId: newPosition.id,
+            symbol: newPosition.symbol,
+            side: newPosition.type,
+            lots: newPosition.lots,
+            lockedEntryPrice: newPosition.entryPrice,
+            stopLoss: newPosition.stopLoss,
+            takeProfit: newPosition.takeProfit,
+            grade: consensus.confluenceGrade,
+          },
+        }),
+      }).catch(() => {});
+    }
   };
 
   // Close Position & Save to Local Browser Storage (calibrated against live chart feed & atomic against double-close)
@@ -1753,6 +1931,23 @@ export default function Home() {
               };
               setActiveTab(mapSectionToTab[nextSection] || 'institutional-suite');
             }}
+          />
+        )}
+
+        {/* Tab 25: MetaTrader 5 Direct Bridge, WhatsApp Live Alerts & 24/7 Full Autopilot */}
+        {activeTab === 'mt5-autopilot' && (
+          <MT5BridgeAutopilotDesk
+            selectedPair={selectedPair}
+            timeframe={timeframe}
+            consensus={consensus}
+            executionMode={executionMode}
+            theme={theme}
+            onConfigSynced={(cfg) => setModule25Config(cfg)}
+            onSyncExecutionMode={(nextMode) => {
+              setExecutionMode(nextMode);
+              BrowserStorageManager.saveExecutionMode(nextMode);
+            }}
+            onBackToTerminal={() => setActiveTab('terminal')}
           />
         )}
       </main>

@@ -20,6 +20,7 @@ import {
   ConfluenceGrade,
 } from './types';
 import { canonicalMarketStore, validateDirectionalInvariants } from './canonicalMarketStore';
+import { unifiedMtfValidationEngine } from './unifiedMtfValidationEngine';
 import { BASE_PRICES } from './marketData';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
@@ -123,8 +124,20 @@ export class VisionAtlasLabEngine {
     const resistance1 = Number((lookbackHigh - atr * 0.5).toFixed(symbol.includes('JPY') ? 3 : 5));
     const resistance2 = Number((lookbackHigh + atr * 0.3).toFixed(symbol.includes('JPY') ? 3 : 5));
 
-    // 6. Multi-Timeframe Alignment Matrix (7 Timeframes)
-    const multiTimeframeMatrix = this.computeMultiTimeframeMatrix(symbol, livePrice, directionalBias);
+    // 6. Multi-Timeframe Validation Gatekeeper across 1m..1d
+    const unifiedMtf = unifiedMtfValidationEngine.evaluateAndGate(symbol, timeframe, safeCandles);
+    if (unifiedMtf.conflictDetected) {
+      directionalBias = 'NEUTRAL';
+      smcStructure = 'RANGE_CONSOLIDATION';
+      trendStrengthPercent = Math.min(55, unifiedMtf.agreementRatio);
+    } else if (unifiedMtf.unifiedDirection === 'BUY') {
+      directionalBias = 'BULLISH';
+      trendStrengthPercent = Math.max(trendStrengthPercent, unifiedMtf.agreementRatio);
+    } else if (unifiedMtf.unifiedDirection === 'SELL') {
+      directionalBias = 'BEARISH';
+      trendStrengthPercent = Math.max(trendStrengthPercent, unifiedMtf.agreementRatio);
+    }
+    const multiTimeframeMatrix = this.computeMultiTimeframeMatrix(symbol, livePrice, directionalBias, unifiedMtf);
 
     // 7. Six-Point Confidence Score Breakdown
     const confidenceBreakdown = this.computeSixPointConfidence(
@@ -376,30 +389,39 @@ export class VisionAtlasLabEngine {
   private computeMultiTimeframeMatrix(
     symbol: CurrencyPair,
     livePrice: number,
-    primaryBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
+    primaryBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+    unifiedMtf?: ReturnType<typeof unifiedMtfValidationEngine.evaluateAndGate>
   ): VisionAtlasTimeframeTrend[] {
+    const gate = unifiedMtf || unifiedMtfValidationEngine.evaluateAndGate(symbol, '1h');
+    const byTf = new Map(gate.perTimeframe.map((r) => [r.timeframe, r]));
     const timeframes: VisionAtlasTimeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
 
     return timeframes.map((tf, index) => {
-      // Calibrate realistic trend distribution aligned with primary bias
-      let trend: 'BULLISH' | 'BEARISH' | 'RANGING' = primaryBias === 'NEUTRAL' ? 'RANGING' : primaryBias;
-      if (tf === '1m') {
-        trend = primaryBias === 'BULLISH' ? 'BULLISH' : 'RANGING';
-      } else if (tf === '1w') {
-        trend = 'BULLISH';
-      } else if (tf === '5m' && primaryBias === 'BEARISH') {
-        trend = 'BEARISH';
-      }
+      const reading = byTf.get(tf === '1w' ? '1d' : (tf as TimeFrame));
+      const rawBias = reading?.bias;
+      const trend: 'BULLISH' | 'BEARISH' | 'RANGING' =
+        rawBias === 'BULLISH' ? 'BULLISH' : rawBias === 'BEARISH' ? 'BEARISH' : 'RANGING';
 
-      const rsiValue = trend === 'BULLISH' ? 58.4 + index * 1.5 : trend === 'BEARISH' ? 42.1 - index * 1.2 : 50.0;
-      const confidence = trend === primaryBias ? 92 - index * 2 : 75;
+      const rsiValue = reading?.rsi14 ?? 50.0;
+      const confidence = gate.conflictDetected
+        ? Math.min(55, gate.agreementRatio)
+        : trend === primaryBias
+        ? Math.max(76, 92 - index * 2)
+        : 65;
+
+      const structure: VisionAtlasTimeframeTrend['structure'] =
+        trend === 'RANGING'
+          ? 'INTERNAL_CONSOLIDATION'
+          : gate.conflictDetected
+          ? 'CHOCH_REVERSAL'
+          : 'BOS_EXPANSION';
 
       return {
         timeframe: tf,
         trend,
-        emaAlignment: trend === 'BULLISH' ? 'EMA20 > EMA50 > EMA200' : trend === 'BEARISH' ? 'EMA20 < EMA50 < EMA200' : 'EMA Compression',
+        emaAlignment: trend === 'BULLISH' ? 'EMA9 > EMA21 (Aligned)' : trend === 'BEARISH' ? 'EMA9 < EMA21 (Aligned)' : 'EMA Compression',
         rsiValue: Number(rsiValue.toFixed(1)),
-        structure: trend === 'BULLISH' ? 'BOS_EXPANSION' : trend === 'BEARISH' ? 'BOS_EXPANSION' : 'INTERNAL_CONSOLIDATION',
+        structure,
         confidence,
       };
     });

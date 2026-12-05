@@ -1,5 +1,6 @@
-import type { TimeFrame } from '../types';
+import type { CurrencyPair, TimeFrame } from '../types';
 import type { InstitutionalDebateEnrichment, InstitutionalOverviewPayload } from './types';
+import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import { executionBridgeEngine } from './ExecutionBridgeEngine';
 import { microstructureEngine } from './MicrostructureEngine';
 import { fundamentalMacroEngine } from './FundamentalMacroEngine';
@@ -30,6 +31,7 @@ export class InstitutionalHubService {
    */
   public getDebateEnrichment(symbol: string = 'XAU/USD', timeframe: TimeFrame = '1h'): InstitutionalDebateEnrichment {
     const ctx = resolveInstitutionalAssetContext(symbol, timeframe);
+    const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(ctx.symbol as CurrencyPair, timeframe);
     const exec = executionBridgeEngine.getSnapshot({ symbol: ctx.symbol, timeframe });
     const opts = optionsDerivativesEngine.getSnapshot({ symbol: ctx.symbol, timeframe });
     const alt = alternativeDataEngine.getSnapshot({ symbol: ctx.symbol, timeframe });
@@ -40,22 +42,22 @@ export class InstitutionalHubService {
       (opts.spotPrice >= opts.zeroGammaFlipLevel ? 1 : -1) +
       (onchain.soprMetrics.entityAdjustedSopr >= 1.0 ? 1 : -1);
 
-    const institutionalCompositeBias: InstitutionalDebateEnrichment['institutionalCompositeBias'] =
-      scoreSignals >= 3
-        ? 'STRONG_BULLISH'
-        : scoreSignals >= 1
-        ? 'BULLISH'
-        : scoreSignals <= -3
-        ? 'STRONG_BEARISH'
-        : scoreSignals <= -1
-        ? 'BEARISH'
-        : 'NEUTRAL';
+    let institutionalCompositeBias: InstitutionalDebateEnrichment['institutionalCompositeBias'] = 'NEUTRAL';
+    if (!mtfGate.conflictDetected && mtfGate.authorized) {
+      if (mtfGate.unifiedDirection === 'BUY') {
+        institutionalCompositeBias =
+          scoreSignals >= 1 || mtfGate.agreementRatio >= 83 ? 'STRONG_BULLISH' : 'BULLISH';
+      } else if (mtfGate.unifiedDirection === 'SELL') {
+        institutionalCompositeBias =
+          scoreSignals <= -1 || mtfGate.agreementRatio >= 83 ? 'STRONG_BEARISH' : 'BEARISH';
+      }
+    }
 
     return {
       symbol: ctx.symbol,
-      spotPrice: ctx.spotPrice,
+      spotPrice: mtfGate.lockedSpotPrice || ctx.spotPrice,
       institutionalCompositeBias,
-      confidenceBoost: Number((alt.compositeAltAlphaScore * 0.08).toFixed(1)),
+      confidenceBoost: mtfGate.conflictDetected ? 0 : Number((alt.compositeAltAlphaScore * 0.08).toFixed(1)),
       zeroGammaFlipLevel: opts.zeroGammaFlipLevel,
       dealerGammaRegime: opts.gammaRegime,
       slippageBps: exec.slippageEstimate.totalSlippageBps,
@@ -63,6 +65,7 @@ export class InstitutionalHubService {
       newsNoveltyEns: alt.newsNoveltyScores[0]?.ensNoveltyScore ?? 75,
       soprSignal: `aSOPR ${onchain.soprMetrics.entityAdjustedSopr} / MVRV-Z ${onchain.soprMetrics.mvrvZScore}`,
       summaryBulletPoints: [
+        `Unified MTF Gatekeeper (${timeframe}): ${mtfGate.status} (${mtfGate.alignedCount}/${mtfGate.totalTimeframes} aligned @ ${mtfGate.agreementRatio}%)`,
         `FIX 5.0 SP2 / MT5 Bridge: ${exec.slippageEstimate.totalSlippageBps} bps modeled L2 slippage across ${exec.smartRouting.length} venues`,
         `Dealer Gamma Regime: ${opts.gammaRegime} (Zero Gamma Flip @ ${opts.zeroGammaFlipLevel})`,
         `Alt Data & Novelty: Composite Alpha ${alt.compositeAltAlphaScore}/100 (RavenPack ENS ${alt.newsNoveltyScores[0]?.ensNoveltyScore})`,

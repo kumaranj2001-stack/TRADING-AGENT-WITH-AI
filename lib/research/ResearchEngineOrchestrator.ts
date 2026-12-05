@@ -27,6 +27,7 @@ import { sentimentMomentumWorker } from './agents/SentimentMomentumWorker';
 import { riskAssessmentWorker } from './agents/RiskAssessmentWorker';
 import { thesisSynthesisWorker } from './agents/ThesisSynthesisWorker';
 import { canonicalMarketStore } from '../canonicalMarketStore';
+import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import type { CurrencyPair, TimeFrame } from '../types';
 
 export class ResearchEngineOrchestrator {
@@ -233,16 +234,28 @@ export class ResearchEngineOrchestrator {
     }
 
     // Align directional signal & trade plan cleanly with live terminal CanonicalSignalObject
-    // while strictly preserving subagent weighted-sum integrity on compositeScore!
+    // & authoritative Unified Multi-Timeframe Validation Gatekeeper
+    const effectiveTf = (chartContext?.timeframe || timeframe || '1h') as TimeFrame;
+    const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(
+      resolvedSym as CurrencyPair,
+      effectiveTf
+    );
     const canonSig = canonicalMarketStore.getSignal(
       resolvedSym as CurrencyPair,
-      (chartContext?.timeframe || timeframe || '1h') as TimeFrame
+      effectiveTf
     );
-    if (canonSig && canonSig.symbol === resolvedSym) {
-      if (canonSig.haltedByCircuitBreaker) {
-        signal = 'AVOID';
-        gradeDescription = `CIRCUIT BREAKER HALT: ${canonSig.invalidationReason || 'Feed staleness/drift detected.'}`;
-      } else if (canonSig.direction === 'HOLD') {
+    if (canonSig && canonSig.symbol === resolvedSym && canonSig.haltedByCircuitBreaker) {
+      signal = 'AVOID';
+      grade = 'F';
+      gradeDescription = `CIRCUIT BREAKER HALT: ${canonSig.invalidationReason || 'Feed staleness/drift detected.'}`;
+    } else if (mtfGate.conflictDetected || !mtfGate.authorized) {
+      signal = 'NEUTRAL_CAUTION';
+      if (grade === 'A+' || grade === 'A' || grade === 'B') {
+        grade = 'C';
+      }
+      gradeDescription = `UNIFIED MTF GATEKEEPER HOLD: ${mtfGate.conflictReason || mtfGate.rationale}`;
+    } else if (canonSig && canonSig.symbol === resolvedSym) {
+      if (canonSig.direction === 'HOLD') {
         signal = 'NEUTRAL_CAUTION';
         gradeDescription = canonSig.invalidationReason || gradeDescription;
       } else {

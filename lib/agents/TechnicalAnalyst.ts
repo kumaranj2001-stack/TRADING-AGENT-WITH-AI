@@ -3,6 +3,7 @@ import { Candle, CurrencyPair, MarketSegment, MultiTimeframeAnalysis, SignalDire
 import { computeTechnicalIndicators, detectCandlePattern, detectSmartMoneyConcepts } from '../indicators';
 import { knowledgeEngine } from '../knowledge/KnowledgeEngine';
 import { getMarketSegmentForSymbol } from '../marketData';
+import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 
 export class TechnicalAnalystAgent extends BaseAgent {
   constructor() {
@@ -116,14 +117,33 @@ export class TechnicalAnalystAgent extends BaseAgent {
       smc.marketStructure
     );
 
-    // Multi-Timeframe Alignment
+    // Unified Multi-Timeframe Validation Gatekeeper (1m..1d)
+    const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(pair, timeframe, candles);
+    const frameMap = new Map(mtfGate.perTimeframe.map((r) => [r.timeframe, r.bias]));
+    const mapBiasToDir = (b?: 'BULLISH' | 'BEARISH' | 'NEUTRAL'): SignalDirection =>
+      b === 'BULLISH' ? 'BUY' : b === 'BEARISH' ? 'SELL' : 'NEUTRAL';
+
+    // Suppress conflicting single-frame alerts when contrasting 1h vs 1m or multi-frame divergence occurs
+    if (mtfGate.conflictDetected) {
+      bias = 'NEUTRAL';
+    } else if (mtfGate.unifiedDirection === 'BUY' && bias.includes('SELL')) {
+      bias = 'BUY';
+    } else if (mtfGate.unifiedDirection === 'SELL' && bias.includes('BUY')) {
+      bias = 'SELL';
+    }
+
     const multiTimeframe: MultiTimeframeAnalysis = {
-      tf15m: score > 0 ? 'BUY' : 'SELL',
-      tf1h: bias,
-      tf4h: score > 20 ? 'STRONG_BUY' : score < -20 ? 'STRONG_SELL' : 'NEUTRAL',
-      tf1d: currentPrice > indicators.ema200 ? 'BUY' : 'SELL',
-      confluenceScore: Math.round(75 + Math.abs(score) * 0.2),
-      alignment: score > 30 ? 'PERFECT_BULLISH' : score < -30 ? 'PERFECT_BEARISH' : 'MIXED_CHOP',
+      tf15m: mapBiasToDir(frameMap.get('15m')),
+      tf1h: mapBiasToDir(frameMap.get('1h')),
+      tf4h: mapBiasToDir(frameMap.get('4h')),
+      tf1d: mapBiasToDir(frameMap.get('1d')),
+      confluenceScore: mtfGate.agreementRatio,
+      alignment:
+        mtfGate.status === 'UNIFIED_BUY'
+          ? 'PERFECT_BULLISH'
+          : mtfGate.status === 'UNIFIED_SELL'
+          ? 'PERFECT_BEARISH'
+          : 'MIXED_CHOP',
     };
 
     const isJpy = pair.includes('JPY');

@@ -217,7 +217,12 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
   const checkProbOk = gateProbPct >= 48;
   const checkFrictionOk = gateFrictionPct <= 35;
   const checkLiquidityOk = Boolean(institutionalGrading.liquidityWallVerified);
-  const checkHtfOk = consensus.tieredWeighting ? consensus.tieredWeighting.mtfAligned : Boolean(institutionalGrading.htfStructuralAlignment);
+  const mtfGate = consensus.unifiedMtfValidation;
+  const checkHtfOk = mtfGate
+    ? mtfGate.authorized && !mtfGate.conflictDetected
+    : consensus.tieredWeighting
+    ? consensus.tieredWeighting.mtfAligned
+    : Boolean(institutionalGrading.htfStructuralAlignment);
   const checkOrderFlowOk = consensus.tieredWeighting ? consensus.tieredWeighting.orderFlowConfirmed : true;
   const checkNewsOk = consensus.executionGuards ? !consensus.executionGuards.newsGuard.paused : !institutionalGrading.hasConflictingNewsCatalyst;
   const checkSpreadOk = consensus.executionGuards ? consensus.executionGuards.spreadGuard.executionAllowed : true;
@@ -601,12 +606,16 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
           </div>
 
           <div className="p-2 rounded-lg bg-black/20 border border-terminal-border/60">
-            <span className="text-[10px] text-slate-400 block">MTF &amp; ORDER FLOW MANDATE</span>
-            <strong className={checkHtfOk && checkOrderFlowOk ? 'text-emerald-400' : 'text-amber-400'}>
-              MTF: {consensus.tieredWeighting?.mtfAlignedFrames?.join('/') || (checkHtfOk ? 'ALIGNED' : 'PENDING')} • OF: {checkOrderFlowOk ? 'CONFIRMED' : 'WAIT'}
+            <span className="text-[10px] text-slate-400 block">UNIFIED MTF GATEKEEPER &amp; ORDER FLOW</span>
+            <strong className={checkHtfOk && checkOrderFlowOk ? 'text-emerald-400' : mtfGate?.conflictDetected ? 'text-rose-400' : 'text-amber-400'}>
+              MTF: {mtfGate ? `${mtfGate.alignedCount}/${mtfGate.totalTimeframes} (${mtfGate.status})` : consensus.tieredWeighting?.mtfAlignedFrames?.join('/') || (checkHtfOk ? 'ALIGNED' : 'PENDING')} • OF: {checkOrderFlowOk ? 'CONFIRMED' : 'WAIT'}
             </strong>
-            <span className="text-[10px] text-slate-400 block truncate">
-              {consensus.tieredWeighting?.orderFlowConfirmationNote || 'Sweeps / CVD / Imbalance monitored'}
+            <span className="text-[10px] text-slate-400 block truncate" title={mtfGate?.conflictReason || mtfGate?.rationale}>
+              {mtfGate?.conflictDetected
+                ? mtfGate.conflictReason
+                : mtfGate?.lockedEntryPrice
+                ? `0-Drift Locked Entry: ${mtfGate.lockedEntryPrice} • ${consensus.tieredWeighting?.orderFlowConfirmationNote || 'Order flow synced'}`
+                : consensus.tieredWeighting?.orderFlowConfirmationNote || 'Sweeps / CVD / Imbalance monitored'}
             </span>
           </div>
 

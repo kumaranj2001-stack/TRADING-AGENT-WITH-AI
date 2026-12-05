@@ -7,6 +7,7 @@ import {
   MultiTimeframeMomentumVector 
 } from './types';
 import { BASE_PRICES, PIP_VALUES } from './marketData';
+import { unifiedMtfValidationEngine } from './unifiedMtfValidationEngine';
 
 export type TelemetryBridgeListener = (state: MacroTelemetryBridgeState) => void;
 
@@ -41,53 +42,47 @@ export class MacroTelemetryBridge {
 
   /**
    * Calculate Multi-Timeframe Chart Momentum Vector (1m, 5m, 15m, 1h, 4h)
+   * Backed by the system-wide UnifiedMtfValidationEngine so every module shares identical readings.
    */
   public evaluateMultiTimeframeMomentum(
     symbol: CurrencyPair,
     candles: Candle[] = []
   ): MultiTimeframeMomentumVector {
-    const livePrice = candles.length > 0 ? candles[candles.length - 1].close : (BASE_PRICES[symbol] || 1.0850);
-    
-    let rsi14 = 50.0;
-    let emaTrend: MultiTimeframeMomentumVector['emaTrend'] = 'CONSOLIDATION';
-    let smcStructure: MultiTimeframeMomentumVector['smcStructure'] = 'RANGE_BOUND';
+    const unified = unifiedMtfValidationEngine.evaluateAndGate(symbol, '1h', candles);
+    const findBias = (tf: '1m' | '5m' | '15m' | '1h' | '4h') =>
+      unified.perTimeframe.find((r) => r.timeframe === tf)?.bias ?? 'NEUTRAL';
 
-    if (candles.length >= 14) {
-      const recent = candles.slice(-14);
-      let gains = 0;
-      let losses = 0;
-      for (let i = 1; i < recent.length; i++) {
-        const diff = recent[i].close - recent[i - 1].close;
-        if (diff >= 0) gains += diff;
-        else losses += Math.abs(diff);
-      }
-      const rs = losses === 0 ? 100 : gains / losses;
-      rsi14 = Number((100 - (100 / (1 + rs))).toFixed(1));
+    const h1Reading = unified.perTimeframe.find((r) => r.timeframe === '1h');
+    const rsi14 = h1Reading?.rsi14 ?? 50.0;
+    const isBull = unified.unifiedDirection === 'BUY';
+    const isBear = unified.unifiedDirection === 'SELL';
 
-      const firstClose = recent[0].close;
-      const lastClose = recent[recent.length - 1].close;
-      if (lastClose > firstClose * 1.002) {
-        emaTrend = 'STRONG_UPTREND';
-        smcStructure = 'BOS_EXPANSION';
-      } else if (lastClose < firstClose * 0.998) {
-        emaTrend = 'STRONG_DOWNTREND';
-        smcStructure = 'CHOCH_REVERSAL';
-      } else {
-        emaTrend = 'CONSOLIDATION';
-        smcStructure = 'RANGE_BOUND';
-      }
-    }
+    const emaTrend: MultiTimeframeMomentumVector['emaTrend'] = isBull
+      ? 'STRONG_UPTREND'
+      : isBear
+      ? 'STRONG_DOWNTREND'
+      : 'CONSOLIDATION';
+    const smcStructure: MultiTimeframeMomentumVector['smcStructure'] = isBull
+      ? 'BOS_EXPANSION'
+      : isBear
+      ? 'CHOCH_REVERSAL'
+      : 'RANGE_BOUND';
 
-    const isBull = rsi14 >= 50 && emaTrend !== 'STRONG_DOWNTREND';
-    const isBear = rsi14 < 48 || emaTrend === 'STRONG_DOWNTREND';
+    const alignmentScore = unified.conflictDetected
+      ? Math.min(45, unified.agreementRatio)
+      : isBull
+      ? Math.max(72, unified.agreementRatio)
+      : isBear
+      ? Math.min(28, 100 - unified.agreementRatio)
+      : 50;
 
     return {
-      m1: isBull ? 'BULLISH' : 'BEARISH',
-      m5: isBull ? 'BULLISH' : 'BEARISH',
-      m15: isBull ? 'BULLISH' : isBear ? 'BEARISH' : 'NEUTRAL',
-      h1: isBull ? 'BULLISH' : 'BEARISH',
-      h4: isBull ? 'BULLISH' : 'BEARISH',
-      alignmentScore: isBull ? 88 : isBear ? 24 : 50,
+      m1: findBias('1m'),
+      m5: findBias('5m'),
+      m15: findBias('15m'),
+      h1: findBias('1h'),
+      h4: findBias('4h'),
+      alignmentScore,
       rsi14,
       emaTrend,
       smcStructure,
@@ -133,6 +128,7 @@ export class MacroTelemetryBridge {
     const supportPrice = Number(Math.min(rawSupport, currentPrice - minLevelGap).toFixed(decimals));
     const resistancePrice = Number(Math.max(rawResistance, currentPrice + minLevelGap).toFixed(decimals));
 
+    const mtfValidation = unifiedMtfValidationEngine.evaluateAndGate(symbol, '1h', candles);
     const mtf = this.evaluateMultiTimeframeMomentum(symbol, candles);
 
     // Support / Resistance breach checks
@@ -140,20 +136,24 @@ export class MacroTelemetryBridge {
     const resistanceBreached = currentPrice > resistancePrice;
 
     // Macro sentiment divergence check
-    // e.g. macroSignal was BUY but current macro sentiment turned heavily negative (<-0.25)
-    // or price is in a violent free-fall (RSI < 35, ChOCH breakdown)
-    const macroSentimentDivergenceDetected = 
+    const macroSentimentDivergenceDetected =
+      mtfValidation.conflictDetected ||
       (macroSignal === 'BUY' && (macroSentimentScore < -0.25 || mtf.alignmentScore < 30 || mtf.smcStructure === 'CHOCH_REVERSAL')) ||
       (macroSignal === 'SELL' && (macroSentimentScore > 0.25 || mtf.alignmentScore > 70 || mtf.smcStructure === 'BOS_EXPANSION'));
 
-    let passed = true;
-    let status: TrendGateStatus['status'] = 'CONFIRMED_ALIGNED';
-    let effectiveSignal: MacroSignalType = macroSignal;
-    let downgradeOrFlipAction: TrendGateStatus['downgradeOrFlipAction'] = 'MAINTAIN';
-    let rationale = 'Trend Gate Verified: Multi-timeframe momentum and structural support/resistance are strictly aligned with macro bias.';
+    let passed = !mtfValidation.conflictDetected;
+    let status: TrendGateStatus['status'] = mtfValidation.conflictDetected ? 'DOWNGRADED_WARNING' : 'CONFIRMED_ALIGNED';
+    let effectiveSignal: MacroSignalType = mtfValidation.conflictDetected ? 'UNCONFIRMED' : macroSignal;
+    let downgradeOrFlipAction: TrendGateStatus['downgradeOrFlipAction'] = mtfValidation.conflictDetected ? 'DOWNGRADE_CONVICTION' : 'MAINTAIN';
+    let rationale = mtfValidation.conflictDetected
+      ? `UNIFIED MTF GATEKEEPER BLOCK: ${mtfValidation.conflictReason || mtfValidation.rationale}`
+      : 'Trend Gate Verified: Multi-timeframe momentum and structural support/resistance are strictly aligned with macro bias.';
 
-    // Case 1: Static BUY signal but support breached OR severe bearish divergence
-    if (macroSignal === 'BUY' && (supportBreached || macroSentimentDivergenceDetected)) {
+    if (mtfValidation.conflictDetected) {
+      passed = false;
+      effectiveSignal = 'UNCONFIRMED';
+      downgradeOrFlipAction = 'DOWNGRADE_CONVICTION';
+    } else if (macroSignal === 'BUY' && (supportBreached || macroSentimentDivergenceDetected)) {
       passed = false;
       if (supportBreached && mtf.alignmentScore < 30) {
         // Severe breakdown: Flip directly to SELL to capture reversal momentum!
@@ -237,41 +237,34 @@ export class MacroTelemetryBridge {
       };
     }
 
-    // Default aligned baseline
-    const dummyEvaluation: TrendGateStatus = {
-      passed: true,
-      status: 'CONFIRMED_ALIGNED',
-      originalSignal: 'BUY',
-      effectiveSignal: 'BUY',
-      supportPrice: defaultPrice * 0.996,
-      resistancePrice: defaultPrice * 1.004,
-      currentPrice: defaultPrice,
+    // Derive live gate status from authoritative UnifiedMtfValidationEngine rather than a hardcoded baseline
+    const unified = unifiedMtfValidationEngine.evaluateAndGate(symbol, '1h');
+    const mtfVector = this.evaluateMultiTimeframeMomentum(symbol);
+    const liveSpot = unified.lockedSpotPrice || defaultPrice;
+    const evaluation: TrendGateStatus = {
+      passed: unified.authorized,
+      status: unified.authorized ? 'CONFIRMED_ALIGNED' : 'DOWNGRADED_WARNING',
+      originalSignal: unified.unifiedDirection === 'HOLD' ? 'UNCONFIRMED' : unified.unifiedDirection,
+      effectiveSignal: unified.unifiedDirection === 'HOLD' ? 'UNCONFIRMED' : unified.unifiedDirection,
+      supportPrice: Number((liveSpot * 0.996).toFixed(4)),
+      resistancePrice: Number((liveSpot * 1.004).toFixed(4)),
+      currentPrice: liveSpot,
       supportBreached: false,
       resistanceBreached: false,
-      macroSentimentDivergenceDetected: false,
-      multiTimeframeMomentum: {
-        m1: 'BULLISH',
-        m5: 'BULLISH',
-        m15: 'BULLISH',
-        h1: 'BULLISH',
-        h4: 'BULLISH',
-        alignmentScore: 85,
-        rsi14: 55,
-        emaTrend: 'STRONG_UPTREND',
-        smcStructure: 'BOS_EXPANSION',
-      },
-      rationale: 'Telemetry Bridge Connected: Real-time multi-timeframe trend gate armed & monitoring.',
-      downgradeOrFlipAction: 'MAINTAIN',
-      lastEvaluatedAt: Date.now(),
+      macroSentimentDivergenceDetected: unified.conflictDetected,
+      multiTimeframeMomentum: mtfVector,
+      rationale: unified.rationale,
+      downgradeOrFlipAction: unified.conflictDetected ? 'DOWNGRADE_CONVICTION' : 'MAINTAIN',
+      lastEvaluatedAt: unified.evaluatedAt,
     };
 
     return {
       bridgeActive: true,
-      latencyMs: 15,
-      lastSyncTimestamp: Date.now(),
+      latencyMs: 0,
+      lastSyncTimestamp: unified.evaluatedAt,
       activeTerminalSymbol: symbol,
-      trendGate: dummyEvaluation,
-      realTimePrice: defaultPrice,
+      trendGate: evaluation,
+      realTimePrice: liveSpot,
       syncStatus: 'SYNCED_REALTIME',
     };
   }
