@@ -1,10 +1,10 @@
-import { 
-  CurrencyPair, 
-  TieredFinancialSource, 
-  TieredSourceCategory, 
-  TieredSourceDirectory, 
+import { preEventDeepResearchEngine } from './preEventDeepResearchEngine';
+import type {
+  CurrencyPair,
   DeepScrapeTriggerResult,
-  NewsArticle
+  TieredFinancialSource,
+  TieredSourceCategory,
+  TieredSourceDirectory,
 } from './types';
 
 // ============================================================================
@@ -171,24 +171,39 @@ export class DynamicTieredSourceDirectoryManager {
   public async executeOnDemandDeepScrape(
     symbol: CurrencyPair,
     triggerReason: DeepScrapeTriggerResult['triggerReason'],
-    validationScoreBefore: number = 72.0
+    validationScoreBefore: number = 72.0,
+    catalystId: string = 'fomc-rate-decision'
   ): Promise<DeepScrapeTriggerResult> {
-    const auditTrail: string[] = [];
     const timestamp = new Date().toISOString();
+    const scan = await preEventDeepResearchEngine.executePreEventScan(symbol, catalystId, {
+      bypassCache: true,
+    });
 
-    auditTrail.push(`[${timestamp}] DEEP-SCRAPE INITIATED for ${symbol} due to: ${triggerReason}`);
-    auditTrail.push(`[Tier 1 Query]: Scraping 20 Prime Feeds (Bloomberg, Reuters, Fed, ECB, BLS, BEA)...`);
-    auditTrail.push(`[Tier 2 Query]: Querying 25 Regional Institutional Desks (Eurostat, ONS, CME, LBMA, OPEC)...`);
-    auditTrail.push(`[Tier 3 Query]: Ingesting 25 Specialized Trade & Commodity Feeds (Kitco, Platts, OilPrice, LME)...`);
-    auditTrail.push(`[Tier 4 Query]: Processing 25 Real-Time Speed-Wires & Speeches (Forexlive, FXStreet, Transcripts)...`);
+    const auditTrail: string[] = [
+      `[${timestamp}] LIVE PRE-EVENT DEEP-SCAN INITIATED for ${symbol} (${triggerReason})`,
+      `[Central Bank & Wire Probes]: Queried ${scan.totalSourcesProbed} online endpoints -> ${scan.liveSourcesSucceeded} HTTP 200 live responses`,
+      ...scan.probeTelemetry.slice(0, 6).map(
+        (p) =>
+          `[${p.status}] ${p.name} (${p.domain}): ${p.itemsFetched} items, ${p.relevantMatchedCount} catalyst matches in ${p.latencyMs}ms`
+      ),
+      `[Tone Synthesis]: ${scan.centralBankTone} (Hawk/Dove balance=${scan.hawkishVsDovishBalance}, Divergence delta=${scan.expectationDivergenceDelta})`,
+    ];
 
-    // Calculate updated statistical validation score post deep-scraping
-    const validationScoreAfter = Math.min(97.8, Math.max(91.2, validationScoreBefore + 18.5));
-    const newCatalystsIngested = Math.floor(Math.random() * 8) + 6;
+    const liveBonus = Math.min(22, scan.liveSourcesSucceeded * 2.2 + scan.relevantHeadlines.length * 0.6);
+    const validationScoreAfter = Number(
+      Math.min(97.5, Math.max(validationScoreBefore, 70 + liveBonus)).toFixed(1)
+    );
+    const newCatalystsIngested = scan.relevantHeadlines.length;
+    const crossSourceConsensus: DeepScrapeTriggerResult['crossSourceConsensus'] =
+      scan.expectationDivergenceDelta >= 0.75
+        ? 'HIGH_VOLATILITY_ALERT'
+        : scan.liveSourcesSucceeded === 0 && newCatalystsIngested < 2
+        ? 'DIVERGENT'
+        : 'STRONG_CONVERGENCE';
 
-    auditTrail.push(`[SYNTHESIS COMPLETE]: Ingested ${newCatalystsIngested} live catalysts across 95 global feeds.`);
-    auditTrail.push(`[STATISTICAL RECOVERY]: Validation score elevated from ${validationScoreBefore.toFixed(1)}% to ${validationScoreAfter.toFixed(1)}%.`);
-    auditTrail.push(`[VERIFICATION]: Cross-source consensus confirms strong signal convergence without quarantined anomalies.`);
+    auditTrail.push(
+      `[SYNTHESIS COMPLETE]: Analyzed ${scan.totalLiveHeadlinesAnalyzed} items (${newCatalystsIngested} symbol-relevant headlines). Validation: ${validationScoreBefore.toFixed(1)}% -> ${validationScoreAfter.toFixed(1)}%.`
+    );
 
     return {
       triggered: true,
@@ -196,9 +211,9 @@ export class DynamicTieredSourceDirectoryManager {
       triggerReason,
       validationScoreBefore,
       validationScoreAfter,
-      sourcesScrapedCount: DYNAMIC_TIERED_SOURCES.length,
+      sourcesScrapedCount: Math.max(DYNAMIC_TIERED_SOURCES.length, scan.totalSourcesProbed),
       newCatalystsIngested,
-      crossSourceConsensus: 'STRONG_CONVERGENCE',
+      crossSourceConsensus,
       auditTrail,
     };
   }

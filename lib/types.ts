@@ -2540,7 +2540,18 @@ export type MacroCatalystCategory =
   | 'GROWTH_GDP' 
   | 'MANUFACTURING_PMI' 
   | 'ENERGY_COMMODITIES' 
-  | 'BULLION_RESERVES';
+  | 'BULLION_RESERVES'
+  | 'HOUSING_SENTIMENT_BONDS'
+  | 'MICRO_CREDIT_GEOPOLITICS';
+
+export type PdfMacroMatrixId =
+  | 'MATRIX_A_CENTRAL_BANKS'
+  | 'MATRIX_B_INFLATION'
+  | 'MATRIX_C_LABOR'
+  | 'MATRIX_D_GROWTH_PMI'
+  | 'MATRIX_E_HOUSING_BONDS'
+  | 'MATRIX_F_COMMODITIES'
+  | 'MATRIX_G_MICRO_LIQUIDITY';
 
 export interface MacroCatalystEvent {
   id: string;
@@ -2550,7 +2561,7 @@ export interface MacroCatalystEvent {
   currency: string;
   date: string;
   timeUtc: string;
-  impact: 'CRITICAL' | 'HIGH' | 'MEDIUM';
+  impact: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
   previous: string;
   previousNumeric: number;
   forecast: string;
@@ -2565,6 +2576,13 @@ export interface MacroCatalystEvent {
   description: string;
   isLiveNow?: boolean;
   secondsUntilRelease?: number;
+  pdfMatrix?: PdfMacroMatrixId;
+  frequency?: string;
+  benchmarkSubLines?: string;
+  buySideTriggerCondition?: string;
+  sellSideTriggerCondition?: string;
+  crossAssetSmcRule?: string;
+  eventMode?: 'PRE_EVENT_PREDICTION' | 'POST_EVENT_AUDIT';
 }
 
 export type MacroSignalType = 'BUY' | 'SELL' | 'UNCONFIRMED';
@@ -2729,6 +2747,17 @@ export interface MacroIntelligenceReport {
   // Deterministic Macro Telemetry & Historical Tick Data Performance
   macroTelemetry?: import('./eventDrivenMacroTelemetryEngine').RiskGovernancePipedTelemetry;
   entityExtraction?: import('./deterministicEntityExtractor').EntityExtractionResult;
+
+  // Hybrid Pre-Event Intelligence, PDF Rule Memory Bank & Structural SL/TP Plan
+  preEventPrediction?: PreEventPredictionSummary;
+  liveDeepResearchScan?: PreEventDeepResearchScan;
+  structuralTradePlan?: StructuralTradePlanLevels;
+  pdfMemoryBankSummary?: {
+    totalCatalogedRules: number;
+    matrixCounts: Record<string, number>;
+    activeMatrixLabel: string;
+    sessionChecklist: string[];
+  };
 
   // Swarm Synthesis & Strategic Rationale
   strategicSummary: string;
@@ -3495,5 +3524,166 @@ export interface WhatsAppAlertLogRecord {
   timestamp: number;
   error?: string;
 }
+
+// ============================================================================
+// 📚 PDF MEMORY BANK & PRE-EVENT PREDICTIVE INTELLIGENCE (MODULE 09 / 11)
+// ============================================================================
+
+export type PdfMacroQuadrantRegime =
+  | 'GOLDILOCKS'
+  | 'REFLATION_OVERHEATING'
+  | 'STAGFLATION'
+  | 'DEFLATIONARY_BUST';
+
+export interface PdfCatalystRuleRecord {
+  id: string;
+  number: number;
+  matrix: PdfMacroMatrixId;
+  category: MacroCatalystCategory;
+  title: string;
+  impact: 'HIGH' | 'MEDIUM' | 'LOW';
+  currency: string;
+  frequency: string;
+  releaseTimeEst: string;
+  benchmarkSubLines: string;
+  buySideTriggerCondition: string;
+  sellSideTriggerCondition: string;
+  crossAssetSmcRule: string;
+  correlatedPairs: CurrencyPair[];
+  defaultPrimarySource: string;
+  defaultPrimaryUrl: string;
+  blackoutBeforeMinutes: number;
+  blackoutAfterMinutes: number;
+  positiveSurpriseBullishForCurrency: boolean;
+}
+
+export interface LiveOnlineProbeResult {
+  id: string;
+  name: string;
+  domain: string;
+  url: string;
+  category: 'CENTRAL_BANK' | 'INSTITUTIONAL_CALENDAR' | 'FINANCIAL_WIRE';
+  status: 'HTTP_200_LIVE' | 'TIMEOUT' | 'HTTP_ERROR' | 'UNREACHABLE';
+  httpStatus?: number;
+  latencyMs: number;
+  itemsFetched: number;
+  relevantMatchedCount: number;
+  topHeadline?: string;
+}
+
+export interface PreEventDeepResearchScan {
+  scannedAt: number;
+  scannedAtIso: string;
+  symbol: CurrencyPair;
+  catalystId: string;
+  catalystTitle: string;
+  totalSourcesProbed: number;
+  liveSourcesSucceeded: number;
+  totalLiveHeadlinesAnalyzed: number;
+  relevantHeadlines: Array<{
+    title: string;
+    source: string;
+    domain: string;
+    url: string;
+    publishedAt: string;
+    sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    sentimentScore: number;
+    hawkishScore: number;
+    dovishScore: number;
+  }>;
+  probeTelemetry: LiveOnlineProbeResult[];
+  aggregatedWireSentiment: number; // -1.0 to +1.0
+  hawkishVsDovishBalance: number; // positive = hawkish, negative = dovish
+  centralBankTone: 'HAWKISH' | 'DOVISH' | 'NEUTRAL' | 'AGGRESSIVELY_HAWKISH' | 'DEEPLY_DOVISH';
+  expectationDivergenceDelta: number; // Difference between wire tone and price/orderflow impulse
+  crossAssetParityAlerts: string[];
+  calendarMatchFound: boolean;
+  calendarEventStatus?: {
+    title: string;
+    date: string;
+    forecast?: string;
+    previous?: string;
+    actual?: string;
+    secondsUntilRelease?: number;
+  };
+}
+
+export interface StructuralTradePlanLevels {
+  symbol: CurrencyPair;
+  direction: 'BUY' | 'SELL' | 'HOLD';
+  timeframe: TimeFrame;
+  entryType: 'LIMIT_OTE_RETRACE' | 'BREAKOUT_FVG_RETEST' | 'STANDBY_CONFLICT_HOLD';
+  recommendedEntry: number;
+  entryZoneMin: number;
+  entryZoneMax: number;
+  hardStopLoss: number;
+  slInvalidationCriterion: string;
+  slDefiningStructure: {
+    anchorType: 'SWING_LOW_DEMAND_OB' | 'SWING_HIGH_SUPPLY_OB' | 'VAL_LIQUIDITY_BOUNDARY' | 'VAH_LIQUIDITY_BOUNDARY';
+    structuralLevel: number;
+    bufferApplied: number;
+    candleTimeframe: string;
+  };
+  takeProfit1: {
+    price: number;
+    riskMultiple: number;
+    scaleOutPct: number;
+    targetCriterion: string;
+    armBreakevenRatchet: boolean;
+  };
+  takeProfit2: {
+    price: number;
+    riskMultiple: number;
+    scaleOutPct: number;
+    targetCriterion: string;
+  };
+  takeProfit3: {
+    price: number;
+    riskMultiple: number;
+    scaleOutPct: number;
+    targetCriterion: string;
+  };
+  achievedRiskReward: number;
+  setupGrade: 'A+' | 'A' | 'B' | 'C';
+  orderFlowConfluence: {
+    cvdTrend: string;
+    buyingPressurePct: number;
+    imbalanceRatio: number;
+    pocPrice: number;
+    vahPrice: number;
+    valPrice: number;
+    nearestBsl: number;
+    nearestSsl: number;
+  };
+  zeroArbitraryPipsConfirmed: true;
+}
+
+export interface PreEventPredictionSummary {
+  mode: 'PRE_EVENT_PREDICTIVE' | 'POST_EVENT_VERIFIED';
+  predictedOutcome: 'PREDICTED_HAWKISH_BEAT' | 'PREDICTED_DOVISH_MISS' | 'IN_LINE_RANGE_TRAP';
+  predictedSurpriseZScore: number;
+  macroRegime: PdfMacroQuadrantRegime;
+  macroRegimeDescription: string;
+  pdfRuleMatchedId: string;
+  pdfRuleNumber: number;
+  pdfRuleMatrixLabel: string;
+  blackoutWindowRule: string;
+  blackoutActiveNow: boolean;
+  appliedSixPointAudits: Array<{
+    pointNumber: number;
+    name: string;
+    status: 'CONFIRMED' | 'WARNING' | 'MONITORING';
+    finding: string;
+  }>;
+  crossAssetTransmissionChains: string[];
+  conditionalPlaybook: {
+    ifBeatCondition: string;
+    ifMissCondition: string;
+    smcExecutionSequence: string;
+  };
+  predictiveThesis: string;
+}
+
+
 
 

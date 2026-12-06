@@ -4,8 +4,10 @@ import {
   HighImpactEventRiskProtocols, 
   MacroCatalystEvent 
 } from './types';
-import { PIP_VALUES, BASE_PRICES } from './marketData';
+import { PIP_VALUES } from './marketData';
 import { macroCalendarIngestionEngine } from './macroCalendarIngestionEngine';
+import { computeStructuralTradePlan } from './structuralLevelsEngine';
+import { LiveMarketFeedManager } from './liveMarketFeed';
 
 export class EventDrivenRiskProtocolsManager {
   private static instance: EventDrivenRiskProtocolsManager;
@@ -110,41 +112,35 @@ export class EventDrivenRiskProtocolsManager {
     const standardLots = Number((constantDollarRiskUsd / (baselineAtr14Pips * pipDollarValue)).toFixed(2));
     const adaptedLots = Number((Math.max(0.01, standardLots / atrExpansionRatio)).toFixed(2));
 
-    // 4. Limit-Bound Entry Generation (Replacing raw market orders with slippage-capped execution)
-    const maxSlippagePips = symbol === 'XAU/USD' ? 2.5 : 1.8;
-    const slippageDistance = maxSlippagePips * pipMultiplier;
-    const boundLimitPrice = direction === 'BUY'
-      ? Number((currentPrice + slippageDistance).toFixed(symbol.includes('JPY') ? 3 : 5))
-      : Number((currentPrice - slippageDistance).toFixed(symbol.includes('JPY') ? 3 : 5));
+    // 4 & 5 & 6. Structural Invalidation Hard Stop-Loss & Multi-Tier Targets
+    // Anchored directly to OHLCV swing/Order-Block structure instead of arbitrary pip heuristics.
+    const series =
+      candles.length >= 20 ? candles : LiveMarketFeedManager.getCanonicalCandles(symbol, '1h');
+    const structural = computeStructuralTradePlan({
+      symbol,
+      direction,
+      timeframe: '1h',
+      candles: series,
+      currentPrice,
+    });
 
-    // 5. Anti-Liquidity Sweep Hard Stop Widening (2.5x Release-Day ATR Multiples with Proportional Scale-Down)
-    const releaseDayAtrMultiple = 2.8;
-    const widenedStopPips = Number((currentAtrPips * releaseDayAtrMultiple).toFixed(1));
-    const widenedStopDistance = widenedStopPips * pipMultiplier;
+    const boundLimitPrice = structural.recommendedEntry;
+    const maxSlippagePips = Number((structural.slDefiningStructure.bufferApplied / pipMultiplier).toFixed(2));
+    const releaseDayAtrMultiple = Number(Math.max(1.5, atrExpansionRatio * 1.4).toFixed(2));
+    const widenedStopLossPrice = structural.hardStopLoss;
+    const stopDistanceAbs = Math.max(pipMultiplier, Math.abs(boundLimitPrice - widenedStopLossPrice));
+    const widenedStopPips = Number((stopDistanceAbs / pipMultiplier).toFixed(1));
+    const proportionalLotScaleDownFactor = Number(
+      Math.min(1.0, Math.max(0.25, baselineAtr14Pips / Math.max(1, widenedStopPips))).toFixed(2)
+    );
+    const sweepAbsorptionCapacity = `${structural.slInvalidationCriterion} (Capped risk <= $${constantDollarRiskUsd}).`;
 
-    const widenedStopLossPrice = direction === 'BUY'
-      ? Number((currentPrice - widenedStopDistance).toFixed(symbol.includes('JPY') ? 3 : 5))
-      : Number((currentPrice + widenedStopDistance).toFixed(symbol.includes('JPY') ? 3 : 5));
-
-    const proportionalLotScaleDownFactor = Number((baselineAtr14Pips / widenedStopPips).toFixed(2));
-    const sweepAbsorptionCapacity = `Absorbs institutional stop runs up to ${widenedStopPips} pips while strictly locking max loss at $${constantDollarRiskUsd}.`;
-
-    // 6. Multi-Tiered Take-Profit Scaling & Breakeven Protection
-    const tp1Pips = Number((widenedStopPips * 1.5).toFixed(1));
-    const tp2Pips = Number((widenedStopPips * 3.0).toFixed(1));
-    const tp3Pips = Number((widenedStopPips * 5.0).toFixed(1));
-
-    const tp1Price = direction === 'BUY'
-      ? Number((currentPrice + tp1Pips * pipMultiplier).toFixed(symbol.includes('JPY') ? 3 : 5))
-      : Number((currentPrice - tp1Pips * pipMultiplier).toFixed(symbol.includes('JPY') ? 3 : 5));
-
-    const tp2Price = direction === 'BUY'
-      ? Number((currentPrice + tp2Pips * pipMultiplier).toFixed(symbol.includes('JPY') ? 3 : 5))
-      : Number((currentPrice - tp2Pips * pipMultiplier).toFixed(symbol.includes('JPY') ? 3 : 5));
-
-    const tp3Price = direction === 'BUY'
-      ? Number((currentPrice + tp3Pips * pipMultiplier).toFixed(symbol.includes('JPY') ? 3 : 5))
-      : Number((currentPrice - tp3Pips * pipMultiplier).toFixed(symbol.includes('JPY') ? 3 : 5));
+    const tp1Price = structural.takeProfit1.price;
+    const tp2Price = structural.takeProfit2.price;
+    const tp3Price = structural.takeProfit3.price;
+    const tp1Pips = Number((Math.abs(tp1Price - boundLimitPrice) / pipMultiplier).toFixed(1));
+    const tp2Pips = Number((Math.abs(tp2Price - boundLimitPrice) / pipMultiplier).toFixed(1));
+    const tp3Pips = Number((Math.abs(tp3Price - boundLimitPrice) / pipMultiplier).toFixed(1));
 
     // 7. Dynamic Expected Reflection Time Tracking across Economic Calendar
     let currentPhase: HighImpactEventRiskProtocols['reflectionTimeTracker']['currentPhase'] = 'PRE_RELEASE_LOCKOUT';

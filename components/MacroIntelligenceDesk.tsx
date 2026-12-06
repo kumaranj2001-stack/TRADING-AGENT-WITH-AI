@@ -75,6 +75,7 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<MacroCatalystCategory | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [catalogCatalysts, setCatalogCatalysts] = useState<MacroCatalystEvent[]>(HIGH_IMPACT_MACRO_CATALYSTS);
   const [selectedEventId, setSelectedEventId] = useState<string>(HIGH_IMPACT_MACRO_CATALYSTS[0].id);
   const [selectedPair, setSelectedPair] = useState<CurrencyPair>(initialPair);
   const [activeReport, setActiveReport] = useState<MacroIntelligenceReport | null>(null);
@@ -91,36 +92,47 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
   const [activeDeskViewTab, setActiveDeskViewTab] = useState<'OVERVIEW' | 'TELEMETRY_PIPELINE' | 'HISTORICAL_TICK_STUDY' | 'ENTITY_DICTIONARY'>('OVERVIEW');
   const [isVolatilityMaskActive, setIsVolatilityMaskActive] = useState<boolean>(true);
 
-  // Trigger On-Demand Deep-Scraping across 90+ tiered sources
+  // Trigger Immediate On-Demand Live Pre-Event Online Research Scan (Central Banks + Forex Factory + Wires)
   const handleTriggerDeepScrape = async () => {
     setIsDeepScraping(true);
-    setDeepScrapeNotice('Querying 90+ Dynamic Tiered Feeds (Prime, Regional, Commodities & Speed-Wires)...');
+    setDeepScrapeNotice(`Polling Central Bank Portals, Forex Factory JSON & Financial Wires for ${selectedPair}...`);
     try {
-      const res = await fetch('/api/macro-intelligence', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'TRIGGER_DEEP_SCRAPE',
-          symbol: selectedPair,
-          triggerReason: 'ON_DEMAND_MANUAL',
-          validationScoreBefore: activeReport?.confidenceScore || 78.5,
+      const [scrapeRes, reportRes] = await Promise.all([
+        fetch('/api/macro-intelligence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'TRIGGER_DEEP_SCRAPE',
+            eventId: selectedEventId,
+            symbol: selectedPair,
+            triggerReason: 'ON_DEMAND_MANUAL',
+            validationScoreBefore: activeReport?.confidenceScore || 78.5,
+          }),
         }),
-      });
-      const json = await res.json();
-      if (json.success && json.data) {
-        setDeepScrapeResult(json.data);
-        setDeepScrapeNotice(`✅ Deep-Scrape Completed across ${json.data.sourcesScrapedCount} sources. Ingested ${json.data.newCatalystsIngested} live catalysts. Validation: ${json.data.validationScoreAfter.toFixed(1)}%.`);
-        
-        const rep = macroIntelligenceEngine.generateMacroIntelligenceReport(selectedEventId, selectedPair);
-        setActiveReport({
-          ...rep,
-          confidenceScore: json.data.validationScoreAfter,
-          deepScrapeTriggerResult: json.data,
-        });
+        fetch('/api/macro-intelligence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventId: selectedEventId,
+            symbol: selectedPair,
+            forceRefreshScan: true,
+          }),
+        }),
+      ]);
+      const scrapeJson = await scrapeRes.json();
+      const reportJson = await reportRes.json();
+      if (scrapeJson.success && scrapeJson.data) {
+        setDeepScrapeResult(scrapeJson.data);
+        setDeepScrapeNotice(
+          `✅ Online Scan Complete (${scrapeJson.data.sourcesScrapedCount} sources): Ingested ${scrapeJson.data.newCatalystsIngested} live items • Validation: ${scrapeJson.data.validationScoreAfter.toFixed(1)}%.`
+        );
+      }
+      if (reportJson.success && reportJson.data) {
+        setActiveReport(reportJson.data);
       }
     } catch (e) {
       console.error('Deep scrape failed:', e);
-      setDeepScrapeNotice('Deep-scrape completed via autonomous in-memory ring buffers.');
+      setDeepScrapeNotice('Live network scan fell back to local 150-catalyst PDF rule baseline.');
     } finally {
       setIsDeepScraping(false);
       setTimeout(() => setDeepScrapeNotice(''), 7000);
@@ -134,33 +146,53 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
     }
   }, [initialPair]);
 
-  // Load persistent history from Firebase Firestore on mount
+  // Hydrate full 150-catalyst PDF Memory Bank + live calendar figures from server
   useEffect(() => {
+    let active = true;
+    fetch('/api/macro-intelligence?category=ALL', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((json) => {
+        if (active && json?.success && Array.isArray(json.data?.catalysts) && json.data.catalysts.length > 0) {
+          setCatalogCatalysts(json.data.catalysts);
+        }
+      })
+      .catch(() => {});
+
     import('@/lib/firebaseStore')
       .then(({ readFirestoreDoc }) =>
         readFirestoreDoc<{ reports?: MacroIntelligenceReport[] }>('macro_intelligence_history', 'default')
       )
       .then((cloud) => {
-        if (cloud?.reports && Array.isArray(cloud.reports)) {
+        if (active && cloud?.reports && Array.isArray(cloud.reports)) {
           setHistoryReports(cloud.reports.slice(0, 10));
         }
       })
       .catch((e) => {
         console.warn('Failed to load macro history from Firestore:', e);
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Filter catalysts
-  const filteredCatalysts = HIGH_IMPACT_MACRO_CATALYSTS.filter((item) => {
+  // Filter catalysts across all 150 PDF Memory Bank triggers + Search + Critical/All Toggle
+  const filteredCatalysts = catalogCatalysts.filter((item) => {
     const matchesCategory = selectedCategory === 'ALL' || item.category === selectedCategory;
-    const matchesSearch = 
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.country.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.currency.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCategory && matchesSearch;
+    const matchesImpact = !isVolatilityMaskActive || item.impact === 'CRITICAL' || item.impact === 'HIGH';
+    const q = searchQuery.toLowerCase().trim();
+    const matchesSearch =
+      !q ||
+      item.title.toLowerCase().includes(q) ||
+      item.country.toLowerCase().includes(q) ||
+      item.currency.toLowerCase().includes(q) ||
+      (item.benchmarkSubLines || '').toLowerCase().includes(q);
+    return matchesCategory && matchesImpact && matchesSearch;
   });
 
-  const activeCatalyst = HIGH_IMPACT_MACRO_CATALYSTS.find(c => c.id === selectedEventId) || HIGH_IMPACT_MACRO_CATALYSTS[0];
+  const activeCatalyst =
+    catalogCatalysts.find((c) => c.id === selectedEventId) ||
+    HIGH_IMPACT_MACRO_CATALYSTS.find((c) => c.id === selectedEventId) ||
+    catalogCatalysts[0];
 
   // Dynamically populated correlated pairs
   const correlatedPairs: CurrencyPair[] = activeCatalyst ? activeCatalyst.correlatedPairs : ['XAU/USD', 'EUR/USD', 'WTI_CRUDE'];
@@ -168,7 +200,7 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
   // Handle switching catalyst
   const handleSelectCatalyst = (eventId: string) => {
     setSelectedEventId(eventId);
-    const cat = HIGH_IMPACT_MACRO_CATALYSTS.find(c => c.id === eventId);
+    const cat = catalogCatalysts.find((c) => c.id === eventId) || HIGH_IMPACT_MACRO_CATALYSTS.find((c) => c.id === eventId);
     if (cat && cat.correlatedPairs.length > 0) {
       if (!cat.correlatedPairs.includes(selectedPair)) {
         const newPair = cat.correlatedPairs[0];
@@ -178,63 +210,71 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
     }
   };
 
-  // Generate Report Action
+  // Immediate Real-Time Online Research + PDF Rule + Structural SL/TP Generation (Zero Artificial Delays)
   const handleGenerateReport = async (forceUnconfirmed: boolean = false) => {
     setIsGenerating(true);
-    setGenerationStep('Connecting to 38 Primary Financial Feeds & Central Bank Ports...');
+    setGenerationStep(
+      forceUnconfirmed
+        ? 'Executing Fail-Safe Divergence Verification Check...'
+        : `Polling Central Bank Portals & Live Wires for ${selectedPair}...`
+    );
 
-    setTimeout(() => {
-      setGenerationStep('Executing Autonomous Low-Latency Fallback Scraper...');
-    }, 350);
+    try {
+      const res = await fetch('/api/macro-intelligence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId: selectedEventId,
+          symbol: selectedPair,
+          forceUnconfirmed,
+          forceRefreshScan: !forceUnconfirmed,
+        }),
+      });
+      const json = await res.json();
+      if (json.success && json.data) {
+        const rep: MacroIntelligenceReport = json.data;
+        setActiveReport(rep);
 
-    setTimeout(() => {
-      setGenerationStep('Cross-Verifying Actual vs Forecast Figures (95% Confidence Threshold)...');
-    }, 700);
-
-    setTimeout(() => {
-      setGenerationStep('Synthesizing Order Flow Imbalances & Technical Structure...');
-    }, 1050);
-
-    setTimeout(async () => {
-      try {
-        const res = await fetch('/api/macro-intelligence', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            eventId: selectedEventId,
-            symbol: selectedPair,
-            forceUnconfirmed,
-          }),
-        });
-        const json = await res.json();
-        if (json.success && json.data) {
-          const rep: MacroIntelligenceReport = json.data;
-          setActiveReport(rep);
-
-          // Persist to Firebase Firestore history
-          const updated = [rep, ...historyReports.slice(0, 9)];
-          setHistoryReports(updated);
-          import('@/lib/firebaseStore')
-            .then(({ writeFirestoreDoc }) => {
-              void writeFirestoreDoc('macro_intelligence_history', 'default', { reports: updated });
-            })
-            .catch((e) => console.warn('Firestore storage notice:', e));
-        }
-      } catch (err) {
-        console.error('Failed to generate report:', err);
-      } finally {
-        setIsGenerating(false);
-        setGenerationStep('');
+        const updated = [rep, ...historyReports.slice(0, 9)];
+        setHistoryReports(updated);
+        import('@/lib/firebaseStore')
+          .then(({ writeFirestoreDoc }) => {
+            void writeFirestoreDoc('macro_intelligence_history', 'default', { reports: updated });
+          })
+          .catch((e) => console.warn('Firestore storage notice:', e));
       }
-    }, 1400);
+    } catch (err) {
+      console.error('Failed to generate report:', err);
+    } finally {
+      setIsGenerating(false);
+      setGenerationStep('');
+    }
   };
 
-  // Generate report on first load or when active pair / event changes
+  // Instant baseline preview + race-guarded live online pre-event synthesis on selection change
   useEffect(() => {
-    if (!activeReport || activeReport.selectedPair !== selectedPair || activeReport.catalystEvent?.id !== selectedEventId) {
-      const rep = macroIntelligenceEngine.generateMacroIntelligenceReport(selectedEventId, selectedPair);
-      setActiveReport(rep);
-    }
+    const controller = new AbortController();
+    const preview = macroIntelligenceEngine.generateMacroIntelligenceReport(selectedEventId, selectedPair);
+    setActiveReport(preview);
+
+    fetch('/api/macro-intelligence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        eventId: selectedEventId,
+        symbol: selectedPair,
+      }),
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (json?.success && json.data) {
+          setActiveReport(json.data);
+        }
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
   }, [selectedEventId, selectedPair]);
 
   // Export Report as JSON
@@ -275,11 +315,16 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-base sm:text-lg font-bold text-white tracking-wide truncate">
-                11 // QRI TRADER // EVENT-DRIVEN MACRO INTELLIGENCE & EXECUTION ENGINE
+                11 // QRI TRADER // EVENT-DRIVEN MACRO INTELLIGENCE &amp; EXECUTION ENGINE
               </h1>
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                PDF MEMORY BANK ({catalogCatalysts.length} CATALYSTS • 7 MATRICES)
+              </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold flex items-center gap-1">
                 <Radio className="w-2.5 h-2.5 text-cyan-400 animate-ping" />
-                95 DYNAMIC SOURCES SYNCED (4-TIER DIRECTORY)
+                {activeReport?.liveDeepResearchScan
+                  ? `${activeReport.liveDeepResearchScan.liveSourcesSucceeded}/${activeReport.liveDeepResearchScan.totalSourcesProbed} LIVE PORTALS`
+                  : 'PRE-EVENT WIRE SCANNER'}
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold flex items-center gap-1">
                 <Activity className="w-2.5 h-2.5 text-emerald-400" />
@@ -474,16 +519,19 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
               </span>
             </div>
 
-            {/* Category Filter Pills */}
+            {/* Category Filter Pills (All 7 PDF Master Matrices A–G) */}
             <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
               {[
-                { id: 'ALL', label: 'All Catalysts' },
-                { id: 'CENTRAL_BANK', label: 'Central Banks' },
-                { id: 'INFLATION', label: 'Inflation (CPI)' },
-                { id: 'EMPLOYMENT', label: 'Jobs (NFP)' },
-                { id: 'BULLION_RESERVES', label: 'Bullion (XAU)' },
-                { id: 'ENERGY_COMMODITIES', label: 'OPEC+ / Oil' },
-                { id: 'GROWTH_GDP', label: 'GDP Growth' },
+                { id: 'ALL', label: `All (${catalogCatalysts.length})` },
+                { id: 'CENTRAL_BANK', label: 'A: Central Banks' },
+                { id: 'INFLATION', label: 'B: Inflation/CPI' },
+                { id: 'EMPLOYMENT', label: 'C: Labor/NFP' },
+                { id: 'GROWTH_GDP', label: 'D: GDP Growth' },
+                { id: 'MANUFACTURING_PMI', label: 'D: PMIs/ISM' },
+                { id: 'HOUSING_SENTIMENT_BONDS', label: 'E: Bonds/Housing' },
+                { id: 'ENERGY_COMMODITIES', label: 'F: Oil/Ag' },
+                { id: 'BULLION_RESERVES', label: 'F: Gold/Metals' },
+                { id: 'MICRO_CREDIT_GEOPOLITICS', label: 'G: Credit/Liquidity/Geo' },
               ].map(cat => (
                 <button
                   key={cat.id}
@@ -793,12 +841,126 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
 
                 {/* Strategic Swarm Summary */}
                 <div className="mt-3.5 p-3 rounded-lg bg-terminal-950/80 border border-terminal-border/80 text-xs text-slate-200 font-mono leading-relaxed">
-                  <span className="text-cyan-400 font-bold block mb-1">
-                    SWARM QUANTITATIVE-SENTIMENT SYNTHESIS:
-                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <span className="text-cyan-400 font-bold">
+                      PRE-EVENT PREDICTIVE &amp; PDF RULE SYNTHESIS:
+                    </span>
+                    {activeReport.preEventPrediction && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold">
+                          {activeReport.preEventPrediction.mode === 'PRE_EVENT_PREDICTIVE' ? 'PRE-EVENT PREDICTIVE' : 'POST-EVENT VERIFIED'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                          {activeReport.preEventPrediction.macroRegime.replace(/_/g, ' ')}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
+                          Z={activeReport.preEventPrediction.predictedSurpriseZScore >= 0 ? '+' : ''}{activeReport.preEventPrediction.predictedSurpriseZScore}σ
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   {activeReport.strategicSummary}
                 </div>
               </div>
+
+              {/* 📚 Hybrid PDF Memory Bank Rulebook, 6-Point Audit & Live Online Research Probes */}
+              {activeReport.preEventPrediction && (
+                <div className="p-4 rounded-xl bg-terminal-900 border border-amber-500/40 space-y-3.5 shadow-md font-mono text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-terminal-border pb-2.5">
+                    <span className="font-bold text-amber-300 flex items-center gap-2 uppercase">
+                      <FileText className="w-4 h-4 text-amber-400" />
+                      {activeReport.preEventPrediction.pdfRuleMatrixLabel} • PDF BASELINE &amp; LIVE WIRE SYNTHESIS
+                    </span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                      activeReport.preEventPrediction.blackoutActiveNow
+                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse'
+                        : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                    }`}>
+                      {activeReport.preEventPrediction.blackoutActiveNow ? 'BLACKOUT ACTIVE (T-5m..T+3m)' : activeReport.preEventPrediction.blackoutWindowRule}
+                    </span>
+                  </div>
+
+                  {/* Bifurcated Conditional Trigger Playbook */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px]">
+                    <div className="p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-500/30">
+                      <span className="text-[10px] font-bold text-emerald-400 block uppercase mb-0.5">
+                        PDF Trigger A (Hawkish Beat / Tightening)
+                      </span>
+                      <p className="text-slate-200 leading-snug">
+                        {activeReport.preEventPrediction.conditionalPlaybook.ifBeatCondition}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-rose-950/30 border border-rose-500/30">
+                      <span className="text-[10px] font-bold text-rose-400 block uppercase mb-0.5">
+                        PDF Trigger B (Dovish Miss / Cooling)
+                      </span>
+                      <p className="text-slate-200 leading-snug">
+                        {activeReport.preEventPrediction.conditionalPlaybook.ifMissCondition}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 6-Point Granular Micro-Audit Checklist */}
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                      6-Point Granular Micro-Audit &amp; Divergence Protocol
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[10px]">
+                      {activeReport.preEventPrediction.appliedSixPointAudits.map((pt) => (
+                        <div key={pt.pointNumber} className="p-2 rounded bg-terminal-950 border border-terminal-border">
+                          <div className="flex items-center justify-between gap-1 mb-0.5">
+                            <span className="font-bold text-white truncate">
+                              {pt.pointNumber}. {pt.name}
+                            </span>
+                            <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                              pt.status === 'CONFIRMED'
+                                ? 'bg-emerald-500/20 text-emerald-400'
+                                : pt.status === 'WARNING'
+                                ? 'bg-rose-500/20 text-rose-300'
+                                : 'bg-cyan-500/20 text-cyan-300'
+                            }`}>
+                              {pt.status}
+                            </span>
+                          </div>
+                          <p className="text-slate-400 line-clamp-2">{pt.finding}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Live Central Bank & Institutional Portal Probe Telemetry */}
+                  {activeReport.liveDeepResearchScan && activeReport.liveDeepResearchScan.probeTelemetry.length > 0 && (
+                    <div className="space-y-2 pt-1 border-t border-terminal-border/60">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                        <span className="font-bold text-cyan-300 uppercase flex items-center gap-1.5">
+                          <Globe className="w-3.5 h-3.5 text-cyan-400" />
+                          Live Polled Central Banks &amp; Institutional Wires ({activeReport.liveDeepResearchScan.liveSourcesSucceeded}/{activeReport.liveDeepResearchScan.totalSourcesProbed} Online)
+                        </span>
+                        <span className="text-slate-400">
+                          Scanned: {activeReport.liveDeepResearchScan.totalLiveHeadlinesAnalyzed} items • Hawk/Dove Balance: {activeReport.liveDeepResearchScan.hawkishVsDovishBalance >= 0 ? '+' : ''}{activeReport.liveDeepResearchScan.hawkishVsDovishBalance}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
+                        {activeReport.liveDeepResearchScan.probeTelemetry.map((probe) => (
+                          <div key={probe.id} className="px-2.5 py-1.5 rounded bg-terminal-950 border border-terminal-border flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-slate-200 font-semibold truncate block">{probe.name}</span>
+                              <span className="text-[9px] text-slate-500 truncate block">{probe.domain} • {probe.itemsFetched} items ({probe.relevantMatchedCount} matches)</span>
+                            </div>
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                              probe.status === 'HTTP_200_LIVE'
+                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            }`}>
+                              {probe.status} ({probe.latencyMs}ms)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Data Convergence & Fail-Safe Verification Telemetry */}
               <div className="p-4 rounded-xl bg-terminal-900 border border-terminal-border space-y-3 shadow-md font-mono text-xs">
@@ -1141,51 +1303,57 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
 
               {/* Mathematical Execution Parameters Card */}
               <div className="p-4 rounded-xl bg-terminal-900 border border-cyan-500/40 space-y-3.5 shadow-lg">
-                <div className="flex items-center justify-between border-b border-terminal-border pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-terminal-border pb-2.5">
                   <span className="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2 font-mono">
-                    <Activity className="w-4 h-4 text-cyan-400" />
-                    CALCULATED EXECUTION PARAMETERS (RISK-GOVERNED)
+                    <Target className="w-4 h-4 text-cyan-400" />
+                    STRUCTURAL EXECUTION CREDENTIALS (SWING/OB INVALIDATION SL &amp; MULTI-TIER TPS)
                   </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
-                    R:R 1:{activeReport.executionParameters.riskRewardRatio}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {activeReport.structuralTradePlan && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                        GRADE {activeReport.structuralTradePlan.setupGrade} • {activeReport.structuralTradePlan.entryType.replace(/_/g, ' ')}
+                      </span>
+                    )}
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
+                      R:R 1:{activeReport.executionParameters.riskRewardRatio}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono text-xs">
                   {/* Entry Zone */}
                   <div className="p-2.5 rounded-lg bg-terminal-950 border border-terminal-border">
                     <span className="text-[10px] text-slate-400 block uppercase">Recommended Entry</span>
                     <span className="text-base font-bold text-white">
-                      ${activeReport.executionParameters.entryZone.recommendedEntry}
+                      {formatInstrumentPrice(selectedPair, activeReport.executionParameters.entryZone.recommendedEntry)}
                     </span>
-                    <span className="text-[9px] text-slate-500 block truncate">
-                      {activeReport.riskProtocols 
-                        ? `Bound Limit: $${activeReport.riskProtocols.entryExecutionMode.boundLimitPrice}` 
-                        : `Zone: ${activeReport.executionParameters.entryZone.min} - ${activeReport.executionParameters.entryZone.max}`}
+                    <span className="text-[9px] text-cyan-300 block truncate">
+                      OTE Zone: {formatInstrumentPrice(selectedPair, activeReport.executionParameters.entryZone.min)} – {formatInstrumentPrice(selectedPair, activeReport.executionParameters.entryZone.max)}
                     </span>
                   </div>
 
-                  {/* Stop Loss */}
+                  {/* Structural Invalidation Stop Loss */}
                   <div className="p-2.5 rounded-lg bg-terminal-950 border border-rose-500/40">
-                    <span className="text-[10px] text-rose-300 block uppercase font-semibold">Hard Stop-Loss</span>
+                    <span className="text-[10px] text-rose-300 block uppercase font-semibold">Hard Stop-Loss (Structural)</span>
                     <span className="text-base font-bold text-rose-400">
-                      ${activeReport.riskProtocols?.antiLiquiditySweepProtection.widenedStopLossPrice || activeReport.executionParameters.stopLoss}
+                      {formatInstrumentPrice(selectedPair, activeReport.executionParameters.stopLoss)}
                     </span>
-                    <span className="text-[9px] text-rose-400/80 block truncate">
-                      {activeReport.riskProtocols 
-                        ? `Anti-Sweep: +${activeReport.riskProtocols.antiLiquiditySweepProtection.widenedStopPips}p Widened` 
-                        : activeReport.signal === 'BUY' ? 'Below Entry' : 'Above Entry'}
+                    <span
+                      className="text-[9px] text-rose-300/90 block truncate"
+                      title={activeReport.structuralTradePlan?.slInvalidationCriterion || 'Structural invalidation anchor'}
+                    >
+                      {activeReport.structuralTradePlan?.slDefiningStructure.anchorType.replace(/_/g, ' ') || 'STRUCTURAL BOUNDARY'} ({formatInstrumentPrice(selectedPair, activeReport.structuralTradePlan?.slDefiningStructure.structuralLevel || activeReport.executionParameters.stopLoss)})
                     </span>
                   </div>
 
-                  {/* Target 1 */}
+                  {/* Multi-Tier Take Profits (TP1 / TP2 / TP3) */}
                   <div className="p-2.5 rounded-lg bg-terminal-950 border border-emerald-500/40">
-                    <span className="text-[10px] text-emerald-300 block uppercase font-semibold">Take Profit 1</span>
-                    <span className="text-base font-bold text-emerald-400">
-                      ${activeReport.riskProtocols?.multiTierTakeProfitScaling.tp1.price || activeReport.executionParameters.takeProfit1}
+                    <span className="text-[10px] text-emerald-300 block uppercase font-semibold">Multi-Tier Targets</span>
+                    <span className="text-base font-bold text-emerald-400 block">
+                      TP1: {formatInstrumentPrice(selectedPair, activeReport.executionParameters.takeProfit1)}
                     </span>
-                    <span className="text-[9px] text-slate-500 block">
-                      TP2: ${activeReport.riskProtocols?.multiTierTakeProfitScaling.tp2.price || activeReport.executionParameters.takeProfit2}
+                    <span className="text-[9px] text-slate-300 block truncate">
+                      TP2: {formatInstrumentPrice(selectedPair, activeReport.executionParameters.takeProfit2)} ({activeReport.structuralTradePlan?.takeProfit2.riskMultiple ?? 3}R) • TP3: {formatInstrumentPrice(selectedPair, activeReport.executionParameters.takeProfit3)}
                     </span>
                   </div>
 
@@ -1196,12 +1364,26 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
                       {activeReport.riskProtocols?.volatilityAdaptedSizing.adaptedLots || activeReport.executionParameters.recommendedLotSize} Lots
                     </span>
                     <span className="text-[9px] text-slate-400 block">
-                      {activeReport.riskProtocols 
-                        ? `ATR Sized (≤${activeReport.riskProtocols.volatilityAdaptedSizing.maxEquityRiskPercent}%)` 
-                        : `Max Risk: $${activeReport.executionParameters.maxRiskDollars}`}
+                      Max Risk: ${activeReport.executionParameters.maxRiskDollars} (≤2%)
                     </span>
                   </div>
                 </div>
+
+                {activeReport.structuralTradePlan && (
+                  <div className="p-2.5 rounded-lg bg-terminal-950 border border-terminal-border/80 text-[10px] font-mono text-slate-300 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-rose-300 font-bold">
+                        SL STRUCTURAL INVALIDATION RULE:
+                      </span>
+                      <span className="text-emerald-400">
+                        TP1 (50% + 1:1 BE) • TP2 (30% @ 1:{activeReport.structuralTradePlan.takeProfit2.riskMultiple}) • TP3 (20% Runner)
+                      </span>
+                    </div>
+                    <p className="text-slate-300">
+                      {activeReport.structuralTradePlan.slInvalidationCriterion}
+                    </p>
+                  </div>
+                )}
 
                 {/* Execution CTA Buttons */}
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">

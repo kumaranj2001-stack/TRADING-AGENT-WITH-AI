@@ -6,6 +6,8 @@ import { eventDrivenRiskProtocols } from '@/lib/eventDrivenRiskProtocols';
 import { eventDrivenMacroTelemetryEngine } from '@/lib/eventDrivenMacroTelemetryEngine';
 import { historicalTickDataRepository } from '@/lib/historicalTickDataRepository';
 import { deterministicEntityExtractor } from '@/lib/deterministicEntityExtractor';
+import { preEventDeepResearchEngine } from '@/lib/preEventDeepResearchEngine';
+import { PDF_MACRO_CATALYST_RULES, PDF_MANUAL_METADATA } from '@/lib/macroPdfRuleBank';
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair, MacroCatalystCategory } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
@@ -61,9 +63,24 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    if (action === 'PRE_EVENT_SCAN') {
+      const scan = await preEventDeepResearchEngine.executePreEventScan(
+        symbolParam,
+        eventId || 'fomc-rate-decision',
+        { bypassCache: searchParams.get('refresh') === '1' }
+      );
+      return NextResponse.json({
+        success: true,
+        data: scan,
+      });
+    }
+
     if (eventId) {
       const correlatedPairs = macroIntelligenceEngine.getCorrelatedPairs(eventId);
-      const catalyst = HIGH_IMPACT_MACRO_CATALYSTS.find(c => c.id === eventId);
+      const allCatalysts = macroIntelligenceEngine.getCatalysts('ALL');
+      const catalyst =
+        allCatalysts.find((c) => c.id === eventId) ||
+        HIGH_IMPACT_MACRO_CATALYSTS.find((c) => c.id === eventId);
       return NextResponse.json({
         success: true,
         data: {
@@ -80,6 +97,11 @@ export async function GET(req: NextRequest) {
       data: {
         totalCatalysts: catalysts.length,
         catalysts,
+        pdfMemoryBank: {
+          totalCatalogedRules: PDF_MACRO_CATALYST_RULES.length,
+          declaredManualTotals: PDF_MANUAL_METADATA.declaredTotals,
+          matrixCounts: PDF_MANUAL_METADATA.matrixCounts,
+        },
         tieredDirectorySummary: dynamicTieredSourceDirectory.getDirectorySummary(),
         timestamp: new Date().toISOString(),
       },
@@ -103,12 +125,13 @@ export async function POST(req: NextRequest) {
 
     const hydrated = await hydrateServerSymbolFeed(symbol, '1h', 40);
 
-    // Sub-action: Execute on-demand deep-scraping across 90+ tiered sources
+    // Sub-action: Execute real-time pre-event online deep scan across Central Banks, Calendar & Wires
     if (action === 'TRIGGER_DEEP_SCRAPE') {
       const deepScrapeResult = await dynamicTieredSourceDirectory.executeOnDemandDeepScrape(
         symbol,
         triggerReason || 'ON_DEMAND_MANUAL',
-        validationScoreBefore || 72.0
+        validationScoreBefore || 72.0,
+        eventId || 'fomc-rate-decision'
       );
       return NextResponse.json({
         success: true,
@@ -152,8 +175,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Generate full macro intelligence synthesis report
-    let report = macroIntelligenceEngine.generateMacroIntelligenceReport(eventId, symbol);
+    // Generate Hybrid Pre-Event Predictive Report (polls live central banks + wires + PDF memory bank + structural OHLCV geometry)
+    let report = await macroIntelligenceEngine.generatePreEventPredictiveReport(
+      eventId,
+      symbol,
+      { bypassCache: Boolean(body.forceRefreshScan) }
+    );
 
     // Optional override for fail-safe testing
     if (forceUnconfirmed) {
