@@ -126,6 +126,7 @@ const AGENT_24_BLUEPRINT: Array<{
   { agentIndex: 22, id: '22_alt_data_alpha', name: '22 Alt-Data Alpha Signal Aggregator', category: 'INSTITUTIONAL_SUITE' },
   { agentIndex: 23, id: '23_quant_lab', name: '23 Quant Formula & Webhook Lab', category: 'INSTITUTIONAL_SUITE' },
   { agentIndex: 24, id: '24_darwin_audit', name: '24 ZuluGuard MAE/MFE & DARWIN Audit', category: 'INSTITUTIONAL_SUITE' },
+  { agentIndex: 25, id: '25_mt5_autopilot', name: '25 MT5 Bridge, WhatsApp & 24/7 Autopilot', category: 'EXECUTION_RISK' },
 ];
 
 class UnifiedEventBusImpl {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
+import { strategyRegistry } from '@/lib/strategyRegistry';
 
 export const runtime = 'nodejs';
 
@@ -37,11 +38,15 @@ export async function GET(req: NextRequest) {
     }
 
     const stats = knowledgeEngine.getTotalStats();
+    const auditReport = knowledgeEngine.getAuditReport();
+    const registryStats = strategyRegistry.getRegistryStats();
 
     return NextResponse.json({
       success: true,
       data: {
         stats,
+        auditReport,
+        registryStats,
         totalReturned: rules.length,
         rules: rules.slice(0, 100),
       },
@@ -49,6 +54,34 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     return NextResponse.json(
       { success: false, error: 'Knowledge query failed' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const action = body?.action || 'RUN_TRADINGVIEW_BACKTEST_AUDIT';
+
+    if (action === 'RUN_TRADINGVIEW_BACKTEST_AUDIT') {
+      const prunedRegistry = strategyRegistry.pruneUnderperformingStrategies(70.0, 10);
+      const auditReport = await knowledgeEngine.runHistoricalBacktestAudit();
+      return NextResponse.json({
+        success: true,
+        data: {
+          auditReport,
+          prunedRegistry,
+          registryStats: strategyRegistry.getRegistryStats(),
+          stats: knowledgeEngine.getTotalStats(),
+        },
+      });
+    }
+
+    return NextResponse.json({ success: false, error: `Unsupported action: ${action}` }, { status: 400 });
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: 'Historical knowledge backtest audit failed' },
       { status: 500 }
     );
   }

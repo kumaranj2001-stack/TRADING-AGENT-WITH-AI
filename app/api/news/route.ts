@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
           whitelistedSourcesVerified: true,
           zeroMockTicksEnforced: true,
           strictTimestampValidated: true,
-          latencyMs: 12,
+          latencyMs: sources.length > 0 ? Math.round(sources.reduce((s, x) => s + (x.latencyMs || 0), 0) / sources.length) : 0,
         },
         scrapedAt: new Date().toISOString(),
       },

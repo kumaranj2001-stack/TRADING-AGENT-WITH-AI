@@ -1,8 +1,8 @@
 import type { TimeFrame } from '../types';
 import type { JournalRiskAuditSnapshot } from './types';
-import { computeAuditDigest, resolveInstitutionalAssetContext, seededRange } from './helpers';
+import { computeAuditDigest, resolveInstitutionalAssetContext } from './helpers';
 import { unifiedLedgerService } from '../ledger/UnifiedLedgerService';
-import { INITIAL_JOURNALS } from '../journalStorage';
+import { JournalStorageManager } from '../journalStorage';
 
 export class JournalRiskAuditEngine {
   private static instance: JournalRiskAuditEngine;
@@ -78,48 +78,69 @@ export class JournalRiskAuditEngine {
     const drawdownHardLimitPct = this.persistedZuluGuardStopPct || ledger.zuluGuardHardStopPct || 6.0;
     const targetAnnualizedVaRPct = params?.targetVaRPct ?? 10.0;
 
-    const liveClosedTrades = (ledger.closedTrades || []).slice(0, 6).map((t) => ({
-      id: t.id,
-      symbol: t.symbol,
-      side: (t.type === 'BUY' ? 'LONG' : 'SHORT') as 'LONG' | 'SHORT',
-      maeR: Number((t.pnl >= 0 ? -0.25 : -1.0).toFixed(2)),
-      mfeR: Number((t.pnl >= 0 ? 2.15 : 0.35).toFixed(2)),
-      realizedR: Number((t.pnl >= 0 ? Math.max(0.4, Math.min(3.5, t.pnl / 200)) : -1.0).toFixed(2)),
-      mistakeTag: (t.pnl >= 0 ? 'PLAN_ADHERENCE' : 'STOP_LOSS_HIT') as any,
-    }));
+    const initialCapital = ledger.dailyStartingBalance > 0 ? ledger.dailyStartingBalance : 25000;
+    const closedLedgerTrades = ledger.closedTrades || [];
+    const journalEntries = JournalStorageManager.getJournals().filter(
+      (j) => typeof j.realizedPnl === 'number' && !j.id.startsWith('jrn-10')
+    );
 
-    const fallbackJournalTrades = INITIAL_JOURNALS.map((j) => {
+    const liveClosedTrades = closedLedgerTrades.slice(0, 12).map((t) => {
+      const slDist = Math.abs(t.entryPrice - (t.stopLoss || t.entryPrice));
+      const tpDist = Math.abs((t.takeProfit || t.entryPrice) - t.entryPrice);
+      const targetR = slDist > 0 && tpDist > 0 ? Math.max(1.0, Math.min(5.0, tpDist / slDist)) : 3.0;
+      const estimatedRiskUsd = Math.max(25, (t.lots || 0.01) * 1500);
+      const realizedR = Number((t.pnl / estimatedRiskUsd).toFixed(2));
+      return {
+        id: t.id,
+        symbol: t.symbol,
+        side: (t.type === 'BUY' ? 'LONG' : 'SHORT') as 'LONG' | 'SHORT',
+        maeR: Number((t.pnl >= 0 ? -Math.min(0.45, Math.abs(realizedR) * 0.2) : Math.max(-1.2, realizedR)).toFixed(2)),
+        mfeR: Number((t.pnl >= 0 ? Math.max(realizedR, targetR * 0.65) : 0.25).toFixed(2)),
+        realizedR,
+        mistakeTag: (t.pnl >= 0 ? 'PLAN_ADHERENCE' : 'STOP_LOSS_HIT') as any,
+        timestamp: Date.now(),
+        realizedUsd: t.pnl,
+      };
+    });
+
+    const recordedJournalTrades = journalEntries.map((j) => {
       const risk = Math.max(1, j.dollarRisk || 150);
       const rMultiple = Number(((j.realizedPnl ?? 0) / risk).toFixed(2));
       return {
         id: j.id.toUpperCase(),
         symbol: j.symbol,
         side: (j.orderType === 'BUY' ? 'LONG' : 'SHORT') as 'LONG' | 'SHORT',
-        maeR: Number((j.outcome === 'WIN' ? -0.22 : -1.0).toFixed(2)),
-        mfeR: Number((j.outcome === 'WIN' ? Math.max(rMultiple, j.riskRewardRatio || 1.8) : 0.35).toFixed(2)),
+        maeR: Number((j.outcome === 'WIN' ? -0.2 : Math.max(-1.2, rMultiple)).toFixed(2)),
+        mfeR: Number((j.outcome === 'WIN' ? Math.max(rMultiple, j.riskRewardRatio || 3.0) : 0.3).toFixed(2)),
         realizedR: rMultiple,
         mistakeTag: (j.lossReasonCategory && j.lossReasonCategory !== 'NONE_DISCIPLINED_WIN'
           ? j.lossReasonCategory
           : 'PLAN_ADHERENCE') as any,
+        timestamp: j.exitTimestamp || j.entryTimestamp || Date.now(),
+        realizedUsd: j.realizedPnl ?? 0,
       };
     });
 
+    const combinedRawTrades = liveClosedTrades.length > 0 ? liveClosedTrades : recordedJournalTrades;
+    const trades = combinedRawTrades.map(({ timestamp: _ts, realizedUsd: _usd, ...rest }) => rest);
+
     const liveUsdById = new Map<string, number>();
-    liveClosedTrades.forEach((t, idx) => liveUsdById.set(t.id, ledger.closedTrades[idx]?.pnl ?? Math.round(t.realizedR * 150)));
-    INITIAL_JOURNALS.forEach((j) => liveUsdById.set(j.id.toUpperCase(), j.realizedPnl ?? 0));
+    combinedRawTrades.forEach((t) => liveUsdById.set(t.id, t.realizedUsd));
 
-    const trades = liveClosedTrades.length > 0 ? liveClosedTrades : fallbackJournalTrades;
-
-    const avgMaeR = Number((trades.reduce((a, t) => a + Math.abs(t.maeR), 0) / Math.max(1, trades.length)).toFixed(2));
-    const avgMfeR = Number((trades.reduce((a, t) => a + t.mfeR, 0) / Math.max(1, trades.length)).toFixed(2));
+    const avgMaeR = trades.length > 0
+      ? Number((trades.reduce((a, t) => a + Math.abs(t.maeR), 0) / trades.length).toFixed(2))
+      : 0;
+    const avgMfeR = trades.length > 0
+      ? Number((trades.reduce((a, t) => a + t.mfeR, 0) / trades.length).toFixed(2))
+      : 0;
     const totalRealizedR = trades.reduce((a, t) => a + t.realizedR, 0);
     const totalMfeR = trades.reduce((a, t) => a + t.mfeR, 0);
 
     const winTrades = trades.filter((t) => t.realizedR > 0);
-    const realWinRatePct = trades.length > 0 ? Math.round((winTrades.length / trades.length) * 100) : 55;
+    const realWinRatePct = trades.length > 0 ? Math.round((winTrades.length / trades.length) * 100) : 0;
     const avgWinR = winTrades.length > 0
       ? Number((winTrades.reduce((a, t) => a + t.realizedR, 0) / winTrades.length).toFixed(2))
-      : 1.85;
+      : 3.0;
 
     const tagGroups = new Map<string, { occurrences: number; netCostUsd: number }>();
     trades.forEach((t) => {
@@ -136,8 +157,10 @@ export class JournalRiskAuditEngine {
       netCostUsd: stats.netCostUsd,
     }));
     const planCount = tagGroups.get('PLAN_ADHERENCE')?.occurrences || 0;
-    const planAdherencePct = trades.length > 0 ? (planCount / trades.length) * 100 : 80;
-    const disciplineScore = Math.max(40, Math.min(99, Math.round(planAdherencePct * 0.7 + realWinRatePct * 0.3)));
+    const planAdherencePct = trades.length > 0 ? (planCount / trades.length) * 100 : 100;
+    const disciplineScore = trades.length > 0
+      ? Math.max(40, Math.min(99, Math.round(planAdherencePct * 0.7 + realWinRatePct * 0.3)))
+      : 100;
     const emotionalState: 'OPTIMAL_FLOW' | 'ELEVATED_AROUSAL' | 'TILT_WARNING' =
       disciplineScore >= 75 ? 'OPTIMAL_FLOW' : disciplineScore >= 55 ? 'ELEVATED_AROUSAL' : 'TILT_WARNING';
     const revengeTradesFlagged = trades.filter((t) => t.mistakeTag.includes('REVENGE') || t.mistakeTag.includes('FOMO')).length;
@@ -149,10 +172,18 @@ export class JournalRiskAuditEngine {
     );
 
     const nowDate = new Date();
+    const monthlyPnlMap = new Map<string, number>();
+    for (const t of combinedRawTrades) {
+      const td = new Date(t.timestamp || nowDate.getTime());
+      const ym = `${td.getUTCFullYear()}-${String(td.getUTCMonth() + 1).padStart(2, '0')}`;
+      monthlyPnlMap.set(ym, (monthlyPnlMap.get(ym) || 0) + t.realizedUsd);
+    }
+
     const rawMonths = [-4, -3, -2, -1, 0].map((offset) => {
       const d = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() + offset, 1));
       const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-      const baseRet = offset === -3 ? -1.14 : Number(seededRange(`${ctx.symbol}:ret:${ym}`, 2.4, 6.4).toFixed(2));
+      const monthUsd = monthlyPnlMap.get(ym) || 0;
+      const baseRet = Number(((monthUsd / Math.max(1, initialCapital)) * 100).toFixed(2));
       return { month: ym, returnPct: baseRet };
     });
     let prevDigest = `GENESIS_QRI_${nowDate.getUTCFullYear()}_AUDIT`;
@@ -166,20 +197,20 @@ export class JournalRiskAuditEngine {
       };
     });
 
-    const rawStrategyVaRPct = Number(seededRange(`${ctx.symbol}:rawvar`, 6.8, 14.2).toFixed(2));
-    const normalizationMultiplier = Number((targetAnnualizedVaRPct / rawStrategyVaRPct).toFixed(2));
-    const currentDdPct = ledger.closedTrades.length > 0 || ledger.enforcementEvents.length > 0
-      ? ledger.currentDrawdownPercent
-      : Number(seededRange(`${ctx.symbol}:zulu_dd`, 1.4, 3.8).toFixed(2));
-    const hwm = Math.max(ledger.dailyStartingBalance || 25000, ledger.equity || 25000);
-    const currentEq = ledger.equity > 0 ? Math.round(ledger.equity) : Math.round(hwm * (1 - currentDdPct / 100));
-    const initialCapital = ledger.dailyStartingBalance > 0 ? ledger.dailyStartingBalance : 25000;
-    const darwinScore = Number(
-      Math.max(45, Math.min(96, 52 + realWinRatePct * 0.32 + (avgMfeR / Math.max(0.25, avgMaeR)) * 4.2 - currentDdPct * 1.4)).toFixed(1)
-    );
-    const twrrPct = Number(
-      (rawMonths.reduce((a, m) => a + m.returnPct, 0) + ((currentEq - initialCapital) / Math.max(1, initialCapital)) * 100).toFixed(2)
-    );
+    const realizedPcts = combinedRawTrades.map((t) => (t.realizedUsd / Math.max(1, initialCapital)) * 100);
+    const meanPct = realizedPcts.length > 0 ? realizedPcts.reduce((a, b) => a + b, 0) / realizedPcts.length : 0;
+    const stdPct = realizedPcts.length > 1
+      ? Math.sqrt(realizedPcts.reduce((s, r) => s + (r - meanPct) ** 2, 0) / (realizedPcts.length - 1))
+      : 0.65;
+    const rawStrategyVaRPct = Number(Math.max(2.0, Math.min(25.0, stdPct * Math.sqrt(252))).toFixed(2));
+    const normalizationMultiplier = Number((targetAnnualizedVaRPct / Math.max(1, rawStrategyVaRPct)).toFixed(2));
+    const currentDdPct = Number((ledger.currentDrawdownPercent || 0).toFixed(2));
+    const currentEq = ledger.equity > 0 ? Math.round(ledger.equity) : Math.round(initialCapital);
+    const hwm = Math.max(initialCapital, currentEq);
+    const darwinScore = trades.length > 0
+      ? Number(Math.max(45, Math.min(96, 52 + realWinRatePct * 0.32 + (avgMfeR / Math.max(0.25, avgMaeR)) * 4.2 - currentDdPct * 1.4)).toFixed(1))
+      : 72.0;
+    const twrrPct = Number((((currentEq - initialCapital) / Math.max(1, initialCapital)) * 100).toFixed(2));
 
     return {
       symbol: ctx.symbol,

@@ -36,7 +36,7 @@ export const InfinityVisionOhlcBar: React.FC<InfinityVisionOhlcBarProps> = ({
   askPrice,
   spreadPts = 17,
   isLive = true,
-  latencyMs = 12,
+  latencyMs = 0,
   isInterrupted = false,
   provider = 'OANDA_V20_STREAMING',
   theme = 'light',
@@ -117,7 +117,7 @@ export const InfinityVisionOhlcBar: React.FC<InfinityVisionOhlcBarProps> = ({
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
             </span>
-            <span>LIVE ({latencyMs}ms)</span>
+            <span>{latencyMs > 0 ? `LIVE (${Math.round(latencyMs)}ms)` : 'LIVE (SYNC)'}</span>
             <span className="text-[9px] opacity-75 hidden lg:inline">
               • {provider.replace(/_/g, ' ')}
             </span>

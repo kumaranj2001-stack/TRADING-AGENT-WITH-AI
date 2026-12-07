@@ -1,8 +1,16 @@
 import { ExecutionMode, SwarmConsensusResult, TradeHistoryItem } from './types';
 import { PortfolioState, INITIAL_PORTFOLIO } from './store';
 import { DEFAULT_RISK_CONFIG, RiskManagerConfig } from './agents/RiskManager';
-import { db, firebaseConfig } from './firebase';
-import { cleanForFirestore, writeFirestoreDoc, readFirestoreDoc } from './firebaseStore';
+import { db, getRedactedFirebaseMetadata } from './firebase';
+import {
+  cleanForFirestore,
+  writeFirestoreDoc,
+  readFirestoreDoc,
+  isFirestorePermissionBlocked,
+  isPermissionDeniedError,
+  markFirestorePermissionBlocked,
+  resetFirestorePermissionBlock,
+} from './firebaseStore';
 import {
   doc,
   setDoc,
@@ -217,8 +225,13 @@ export class BrowserStorageManager {
         dateIso: new Date().toISOString(),
       });
 
-      addDoc(collection(db, 'consensus_history'), entry)
-        .catch(e => console.warn('Firestore consensus history log notice:', e?.message || e));
+      if (db && !isFirestorePermissionBlocked()) {
+        addDoc(collection(db, 'consensus_history'), entry)
+          .catch(e => {
+            if (isPermissionDeniedError(e)) markFirestorePermissionBlocked(e);
+            else console.warn('Firestore consensus history log notice:', e?.message || e);
+          });
+      }
     }
   }
 
@@ -227,7 +240,7 @@ export class BrowserStorageManager {
   }
 
   public static async loadConsensusHistoryFromCloud(): Promise<any[]> {
-    if (!db) return [];
+    if (!db || isFirestorePermissionBlocked()) return [];
     try {
       const q = query(collection(db, 'consensus_history'), orderBy('timestamp', 'desc'), limit(20));
       const querySnapshot = await getDocs(q);
@@ -237,7 +250,11 @@ export class BrowserStorageManager {
       });
       return results;
     } catch (e: any) {
-      console.warn('Firestore loadConsensusHistoryNotice:', e?.message || e);
+      if (isPermissionDeniedError(e)) {
+        markFirestorePermissionBlocked(e);
+      } else {
+        console.warn('Firestore loadConsensusHistoryNotice:', e?.message || e);
+      }
       return [];
     }
   }
@@ -246,7 +263,7 @@ export class BrowserStorageManager {
   // 5. Direct Trade Execution Logger (Firebase Firestore)
   // ==========================================================
   public static async logTradeToCloud(trade: TradeHistoryItem): Promise<void> {
-    if (!db) return;
+    if (!db || isFirestorePermissionBlocked()) return;
     try {
       const cleaned = cleanForFirestore({
         ...trade,
@@ -255,7 +272,11 @@ export class BrowserStorageManager {
       await addDoc(collection(db, 'trades'), cleaned);
       this.lastSyncTimestamp = Date.now();
     } catch (e: any) {
-      console.warn('Firestore logTradeNotice:', e?.message || e);
+      if (isPermissionDeniedError(e)) {
+        markFirestorePermissionBlocked(e);
+      } else {
+        console.warn('Firestore logTradeNotice:', e?.message || e);
+      }
     }
   }
 
@@ -263,10 +284,11 @@ export class BrowserStorageManager {
   // 6. Firebase Connection Status Diagnostic
   // ==========================================================
   public static async getFirebaseStatus(): Promise<FirebaseConnectionStatus> {
+    const redacted = getRedactedFirebaseMetadata();
     const status: FirebaseConnectionStatus = {
       connected: false,
-      projectId: firebaseConfig.projectId,
-      authDomain: firebaseConfig.authDomain,
+      projectId: redacted.maskedProjectId,
+      authDomain: redacted.maskedAuthDomain,
       statusText: 'Connecting to Firebase Firestore...',
       lastSyncedAt: this.lastSyncTimestamp,
     };
@@ -276,20 +298,23 @@ export class BrowserStorageManager {
       return status;
     }
 
+    resetFirestorePermissionBlock();
+
     try {
       const testDocRef = doc(db, 'portfolios', 'default');
       await getDoc(testDocRef);
       status.connected = true;
-      status.statusText = `Connected to Firebase Firestore Cloud (${firebaseConfig.projectId})`;
+      status.statusText = 'Connected to Protected Cloud Firestore Vault';
       this.isFirestoreAvailable = true;
       this.lastSyncTimestamp = Date.now();
       status.lastSyncedAt = this.lastSyncTimestamp;
     } catch (e: any) {
       status.connected = false;
-      status.error = e?.message || String(e);
-      if (e?.code === 'permission-denied') {
-        status.statusText = 'Firebase Connected (Firestore Security Rules require read/write permission)';
+      if (isPermissionDeniedError(e)) {
+        markFirestorePermissionBlocked(e);
+        status.statusText = 'Cloud sync standby: Publish updated Firestore security rules or sign in; in-memory bus active with zero errors';
       } else {
+        status.error = e?.message || String(e);
         status.statusText = 'Firestore Cloud sync awaiting network / Firestore database activation';
       }
     }

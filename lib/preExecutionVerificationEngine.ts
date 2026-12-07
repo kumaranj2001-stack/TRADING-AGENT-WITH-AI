@@ -7,7 +7,7 @@ import {
 } from './types';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { MarketSessionManager } from './marketSessionManager';
-import { PIP_VALUES } from './marketData';
+import { PIP_VALUES, computeInstrumentMarginUsd } from './marketData';
 import { diagnosticReasoningEngine } from './diagnosticReasoningEngine';
 import { automatedSignalValidationModule } from './automatedSignalValidationModule';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
@@ -83,8 +83,8 @@ export class PreExecutionVerificationEngine {
       !mtfConflictBlocked
     );
 
-    const proportionalLotSize = proposedLots || risk?.parameters?.positionSizeLots || signal.lots || 0.1;
-    const requiredMarginUsd = (proportionalLotSize * 100000) / 30;
+    const proportionalLotSize = proposedLots || risk?.parameters?.positionSizeLots || signal.lots || 0.01;
+    const requiredMarginUsd = computeInstrumentMarginUsd(pair, proportionalLotSize, liveFillPrice, 30);
 
     // 3. Contradiction Resolution & News Wire Sentiment Inversion Check (Identical Tick)
     const news = consensus.agents.news;
@@ -210,8 +210,9 @@ export class PreExecutionVerificationEngine {
 
     const effectiveSignalPrice = signalPrice;
     let validatedLots = proportionalLotSize;
-    if (requiredMarginUsd > freeMargin && freeMargin > 0) {
-      validatedLots = Math.max(0.01, Math.min(validatedLots, Number(((freeMargin * 0.8 * 30) / 100000).toFixed(2))));
+    if (requiredMarginUsd > freeMargin && freeMargin > 0 && requiredMarginUsd > 0) {
+      const marginRatio = (freeMargin * 0.8) / requiredMarginUsd;
+      validatedLots = Math.max(0.01, Math.min(validatedLots, Number((validatedLots * marginRatio).toFixed(2))));
     }
 
     const entryProximity = automatedSignalValidationModule.evaluateEntryProximityBand({
@@ -234,7 +235,7 @@ export class PreExecutionVerificationEngine {
       minAllowedWinProbability: 48,
     });
 
-    const finalRequiredMargin = (validatedLots * 100000) / 30;
+    const finalRequiredMargin = computeInstrumentMarginUsd(pair, validatedLots, liveFillPrice, 30);
 
     return {
       isVerified: true,

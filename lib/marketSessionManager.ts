@@ -1,5 +1,6 @@
 import { CurrencyPair, MarketCloseEvent, MarketCloseEventType, MarketSegment, MarketSessionInfo, MarketSessionStatus } from './types';
 import { BASE_PRICES, getMarketSegmentForSymbol } from './marketData';
+import { canonicalMarketStore } from './canonicalMarketStore';
 
 export type MarketCloseListener = (event: MarketCloseEvent) => void;
 
@@ -19,6 +20,7 @@ export class MarketSessionManager {
   private static manualFreeze: boolean = false;
   private static simulationOverride: boolean = false;
   private static frozenPrices: Map<CurrencyPair, number> = new Map();
+  private static explicitlyLocked: Set<CurrencyPair> = new Set();
   private static previousStatusMap: Map<CurrencyPair, MarketSessionStatus> = new Map();
   private static heartbeatTimer: NodeJS.Timeout | null = null;
   private static isInitialized: boolean = false;
@@ -339,19 +341,26 @@ export class MarketSessionManager {
    * Get the locked closing price for a symbol.
    */
   public static getFrozenPrice(pair: CurrencyPair): number {
+    if (this.explicitlyLocked.has(pair) && this.frozenPrices.has(pair)) {
+      return this.frozenPrices.get(pair)!;
+    }
+    const canonicalMid = canonicalMarketStore.getQuote(pair)?.mid;
+    if (typeof canonicalMid === 'number' && Number.isFinite(canonicalMid) && canonicalMid > 0) {
+      this.frozenPrices.set(pair, canonicalMid);
+      return canonicalMid;
+    }
     if (this.frozenPrices.has(pair)) {
       return this.frozenPrices.get(pair)!;
     }
-    const base = BASE_PRICES[pair] || 1.0;
-    this.frozenPrices.set(pair, base);
-    return base;
+    return BASE_PRICES[pair] || 1.0;
   }
 
   /**
    * Store the official closing price for state freezing.
    */
   public static setFrozenPrice(pair: CurrencyPair, price: number): void {
-    if (price && price > 0) {
+    if (price && Number.isFinite(price) && price > 0) {
+      this.explicitlyLocked.add(pair);
       this.frozenPrices.set(pair, price);
     }
   }
@@ -361,7 +370,8 @@ export class MarketSessionManager {
    */
   public static lockPrices(prices: Partial<Record<CurrencyPair, number>>): void {
     Object.entries(prices).forEach(([pair, price]) => {
-      if (typeof price === 'number' && price > 0) {
+      if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
+        this.explicitlyLocked.add(pair as CurrencyPair);
         this.frozenPrices.set(pair as CurrencyPair, price);
       }
     });

@@ -90,8 +90,6 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
           action: 'EXECUTE_CYCLE',
           symbol: selectedPair,
           timeframe,
-          cvd: 320,
-          sentiment: 0.35,
         }),
       });
       if (res.ok) {
@@ -418,7 +416,7 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1">
               <span className="text-xs font-mono text-slate-400">Execution Bridge</span>
               <div className="text-lg font-bold text-white">FIX 5.0 SP2 / Real-Time</div>
-              <span className="text-[11px] font-mono text-teal-400">{telemetry?.layer3Execution?.brokerTelemetry?.averageExecutionLatencyMs || 18}ms avg RTT</span>
+              <span className="text-[11px] font-mono text-teal-400">{telemetry?.layer3Execution?.brokerTelemetry?.averageExecutionLatencyMs ? `${telemetry.layer3Execution.brokerTelemetry.averageExecutionLatencyMs}ms avg RTT` : 'Awaiting live RTT'}</span>
             </div>
 
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1">
@@ -847,10 +845,14 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
               <div className={`text-base font-bold ${
                 telemetry?.preTradeGuards?.exitSla?.status === 'SLA_BREACH_ALERT' ? 'text-rose-400' : 'text-cyan-300'
               }`}>
-                {telemetry?.preTradeGuards?.exitSla?.avgExitLatencyMs ?? 21}ms avg (&le; {telemetry?.preTradeGuards?.exitSla?.slaThresholdMs ?? 250}ms SLA)
+                {typeof telemetry?.preTradeGuards?.exitSla?.avgExitLatencyMs === 'number'
+                  ? `${telemetry.preTradeGuards.exitSla.avgExitLatencyMs}ms avg`
+                  : 'Standby'} (&le; {telemetry?.preTradeGuards?.exitSla?.slaThresholdMs ?? 250}ms SLA)
               </div>
               <span className="text-[11px] text-slate-400 block truncate">
-                Last: {telemetry?.preTradeGuards?.exitSla?.lastExitLatencyMs ?? 19}ms • Compliance {telemetry?.preTradeGuards?.exitSla?.slaCompliancePct ?? 100}%
+                Last: {typeof telemetry?.preTradeGuards?.exitSla?.lastExitLatencyMs === 'number'
+                  ? `${telemetry.preTradeGuards.exitSla.lastExitLatencyMs}ms`
+                  : '--'} • Compliance {telemetry?.preTradeGuards?.exitSla?.slaCompliancePct ?? 100}%
               </span>
             </div>
           </div>

@@ -16,7 +16,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import { BrowserStorageManager, FirebaseConnectionStatus } from '@/lib/browserStorage';
-import { firebaseConfig } from '@/lib/firebase';
+import { getRedactedFirebaseMetadata } from '@/lib/firebase';
 
 interface FirebaseStatusModalProps {
   isOpen?: boolean;
@@ -33,6 +33,7 @@ export const FirebaseStatusModal: React.FC<FirebaseStatusModalProps> = ({
   const [isChecking, setIsChecking] = useState<boolean>(false);
   const [copiedRules, setCopiedRules] = useState<boolean>(false);
 
+  const meta = getRedactedFirebaseMetadata();
   const checkStatus = async () => {
     setIsChecking(true);
     try {
@@ -41,8 +42,8 @@ export const FirebaseStatusModal: React.FC<FirebaseStatusModalProps> = ({
     } catch (e: any) {
       setStatus({
         connected: false,
-        projectId: firebaseConfig.projectId,
-        authDomain: firebaseConfig.authDomain,
+        projectId: meta.maskedProjectId,
+        authDomain: meta.maskedAuthDomain,
         statusText: 'Diagnostic check failed',
         error: e?.message || String(e),
       });
@@ -95,14 +96,14 @@ service cloud.firestore {
         'unified_ledger', 'news_memories', 'narrative_threads',
         'news_24h_buffer', 'macro_historical_archive', 'latched_states',
         'execution_telemetry', 'invalid_criteria', 'diagnostic_reasoning',
-        'vision_atlas_logs', 'macro_intelligence_history'
+        'vision_atlas_logs', 'macro_intelligence_history', 'qri_mt5_autopilot'
       ];
       allow write: if collection in [
         'settings', 'journals', 'trades', 'consensus_history',
         'unified_ledger', 'news_memories', 'narrative_threads',
         'news_24h_buffer', 'macro_historical_archive', 'latched_states',
         'execution_telemetry', 'invalid_criteria', 'diagnostic_reasoning',
-        'vision_atlas_logs', 'macro_intelligence_history'
+        'vision_atlas_logs', 'macro_intelligence_history', 'qri_mt5_autopilot'
       ] && hasValidTimestamp();
     }
   }
@@ -135,7 +136,7 @@ service cloud.firestore {
               </span>
             </h2>
             <p className="text-xs text-slate-400 font-mono">
-              Project: <span className="text-amber-300 font-bold">{firebaseConfig.projectId}</span> • Real-Time Firestore Synchronization
+              Vault: <span className="text-amber-300 font-bold">{meta.projectLabel}</span> • Real-Time Firestore Synchronization
             </p>
           </div>
         </div>
@@ -242,20 +243,20 @@ service cloud.firestore {
             </h3>
             <div className="p-3 rounded-lg border border-terminal-border bg-terminal-900/60 space-y-1.5 text-[11px]">
               <div className="flex justify-between">
-                <span className="text-slate-400">Project ID:</span>
-                <span className="text-white font-mono">{firebaseConfig.projectId}</span>
+                <span className="text-slate-400">Project Identifier:</span>
+                <span className="text-white font-mono">{meta.maskedProjectId}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Auth Domain:</span>
-                <span className="text-white font-mono">{firebaseConfig.authDomain}</span>
+                <span className="text-white font-mono">{meta.maskedAuthDomain}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Storage Bucket:</span>
-                <span className="text-white font-mono">{firebaseConfig.storageBucket}</span>
+                <span className="text-white font-mono">{meta.maskedStorageBucket}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Messaging Sender ID:</span>
-                <span className="text-white font-mono">{firebaseConfig.messagingSenderId}</span>
+                <span className="text-white font-mono">{meta.maskedSenderId}</span>
               </div>
             </div>
           </div>
@@ -287,15 +288,10 @@ service cloud.firestore {
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-terminal-border bg-terminal-900/60 flex items-center justify-between">
-          <a
-            href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs text-amber-400 hover:text-amber-300 flex items-center gap-1 font-mono transition-colors"
-          >
-            <span>Open Firebase Console</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          <span className="text-xs text-slate-400 font-mono flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Project Credentials Masked for Security</span>
+          </span>
           <button
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-black font-bold font-mono text-xs transition-colors shadow-lg"

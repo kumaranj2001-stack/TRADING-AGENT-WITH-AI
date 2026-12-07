@@ -4,6 +4,8 @@ import { ConfluenceGrade, TierRiskParameter, RiskRatioControllerConfig } from '.
 // RISK RATIO CONTROLLER // DETERMINISTIC TIERED SIZING & HARD-VETO ENGINE
 // ============================================================================
 
+export const UNIFIED_MIN_RR_RATIO = 3.0;
+
 export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
   zeroVetoEnforced: false,
   dynamicSizingEnabled: true,
@@ -18,8 +20,8 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.04,
       maxLots: 0.05,
       accountRiskPercent: 1.5,
-      targetRRRatio: 3.0,
-      executionPolicy: 'High conviction fractional allocation (0.04–0.05 lots): MTF aligned, Order Flow verified, >=80% net conviction.',
+      targetRRRatio: 3.5,
+      executionPolicy: 'High conviction fractional allocation (0.04–0.05 lots): MTF aligned, Order Flow verified, >=80% net conviction, >=3.0:1 R:R.',
     },
     'A': {
       grade: 'A',
@@ -29,8 +31,8 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.03,
       maxLots: 0.05,
       accountRiskPercent: 1.2,
-      targetRRRatio: 2.5,
-      executionPolicy: 'Primary tiered allocation (0.03–0.05 lots): MTF aligned, Order Flow confirmed, 70–79% net conviction.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Primary tiered allocation (0.03–0.05 lots): MTF aligned, Order Flow confirmed, 70–79% net conviction, >=3.0:1 R:R.',
     },
     'B': {
       grade: 'B',
@@ -40,8 +42,8 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.02,
       maxLots: 0.04,
       accountRiskPercent: 0.9,
-      targetRRRatio: 2.0,
-      executionPolicy: 'Tiered fractional volume (0.02–0.04 lots) absorbing bounded sub-module downgrades while preserving positive expectancy.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Tiered fractional volume (0.02–0.04 lots) absorbing bounded sub-module downgrades while enforcing >=3.0:1 R:R.',
     },
     'C': {
       grade: 'C',
@@ -51,8 +53,8 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.01,
       maxLots: 0.03,
       accountRiskPercent: 0.6,
-      targetRRRatio: 1.7,
-      executionPolicy: 'Controlled fractional sizing (0.01–0.03 lots) for aligned MTF + Order Flow setups clearing pre-trade guards.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Controlled fractional sizing (0.01–0.03 lots) for aligned MTF + Order Flow setups enforcing >=3.0:1 R:R.',
     },
     'D': {
       grade: 'D',
@@ -62,8 +64,8 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.01,
       maxLots: 0.02,
       accountRiskPercent: 0.4,
-      targetRRRatio: 1.5,
-      executionPolicy: 'Micro-fractional scout sizing (0.01–0.02 lots) when MTF, Order Flow, Spread, and News gates clear cleanly.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Micro-fractional scout sizing (0.01–0.02 lots) when MTF, Order Flow, Spread, News, and >=3.0:1 R:R clear.',
     },
     'E': {
       grade: 'E',
@@ -73,8 +75,8 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.01,
       maxLots: 0.01,
       accountRiskPercent: 0.25,
-      targetRRRatio: 1.5,
-      executionPolicy: 'Minimal 0.01 fractional probe when safety gates clear; downgraded by bounded penalty weight.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Minimal 0.01 fractional probe when >=3.0:1 R:R and safety gates clear.',
     },
     'F': {
       grade: 'F',
@@ -84,8 +86,8 @@ export const DEFAULT_TIER_RISK_CONFIG: RiskRatioControllerConfig = {
       minLots: 0.00,
       maxLots: 0.00,
       accountRiskPercent: 0.0,
-      targetRRRatio: 1.5,
-      executionPolicy: 'Execution halted (0.00 lots) by circuit breaker, spread slippage ceiling, news blackout, or drawdown guard.',
+      targetRRRatio: 3.0,
+      executionPolicy: 'Execution halted (0.00 lots) by circuit breaker, spread slippage ceiling, news blackout, <3.0:1 R:R, or drawdown guard.',
     },
   },
   lastUpdated: new Date().toISOString(),
@@ -149,6 +151,7 @@ export class RiskRatioController {
       if (mergedTiers[g]) {
         mergedTiers[g] = {
           ...mergedTiers[g],
+          targetRRRatio: Number(Math.max(UNIFIED_MIN_RR_RATIO, mergedTiers[g].targetRRRatio || UNIFIED_MIN_RR_RATIO).toFixed(2)),
           accountRiskPercent: Number(Math.min(1.5, Math.max(0.1, mergedTiers[g].accountRiskPercent)).toFixed(2)),
         };
       }

@@ -33,11 +33,12 @@ export async function GET(req: NextRequest) {
     const { candles, livePrice, ssotVerified, dataSource } = await RealMarketDataService.fetchRealLiveCandles(pair, timeframe, count);
     LiveMarketFeedManager.setCanonicalFeed(pair, timeframe, candles);
     const session = getActiveTradingSession(new Date(), pair);
-    const sessionInfo = MarketSessionManager.getMarketSessionInfo(pair);
 
-    // ❄️ Global State Freeze: If market is closed, lock canonical close price
-    if (sessionInfo.isFrozen) {
+    // ❄️ Global State Freeze: Lock canonical close price BEFORE assembling sessionInfo so Freeze Banner matches Ticker
+    let sessionInfo = MarketSessionManager.getMarketSessionInfo(pair);
+    if (sessionInfo.isFrozen && livePrice > 0) {
       MarketSessionManager.setFrozenPrice(pair, livePrice);
+      sessionInfo = MarketSessionManager.getMarketSessionInfo(pair);
     }
 
     // 5. Ingest all live rates strictly calibrated with the active pair's verified price

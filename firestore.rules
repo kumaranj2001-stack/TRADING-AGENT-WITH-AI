@@ -81,13 +81,13 @@ service cloud.firestore {
         'news_memories', 'narrative_threads', 'news_24h_buffer',
         'macro_historical_archive', 'latched_states', 'execution_telemetry',
         'invalid_criteria', 'diagnostic_reasoning', 'vision_atlas_logs',
-        'macro_intelligence_history'
+        'macro_intelligence_history', 'qri_mt5_autopilot'
       ];
       allow write: if collection in [
         'news_memories', 'narrative_threads', 'news_24h_buffer',
         'macro_historical_archive', 'latched_states', 'execution_telemetry',
         'invalid_criteria', 'diagnostic_reasoning', 'vision_atlas_logs',
-        'macro_intelligence_history'
+        'macro_intelligence_history', 'qri_mt5_autopilot'
       ] && hasValidTimestamp();
     }
   }

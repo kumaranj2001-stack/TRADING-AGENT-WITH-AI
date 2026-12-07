@@ -152,6 +152,7 @@ export class RealMarketDataService {
     const scanEndpoint = async (url: string, tickers: string[], src: 'TRADINGVIEW_GLOBAL' | 'TRADINGVIEW_INDIA') => {
       if (tickers.length === 0) return;
       try {
+        const reqStartedAt = Date.now();
         const res = await fetch(url, {
           method: 'POST',
           headers: {
@@ -210,7 +211,7 @@ export class RealMarketDataService {
                   mid: close,
                   timestamp: now,
                   source: src,
-                  latencyMs: 25,
+                  latencyMs: Math.max(1, Date.now() - reqStartedAt),
                 });
               }
             }
@@ -508,12 +509,52 @@ export class RealMarketDataService {
 
     const tvQuotes = await this.fetchTradingViewQuotes(pairs);
 
+    // Augment BTC/USD & ETH/USD with live Binance 24hr spot ticker if TradingView scanner omitted or returned stale crypto quote
+    if (!tvQuotes.has('BTC/USD') || !tvQuotes.has('ETH/USD')) {
+      try {
+        const binRes = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbols=%5B%22BTCUSDT%22,%22ETHUSDT%22%5D', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(2500),
+        });
+        if (binRes.ok) {
+          const rows = await binRes.json();
+          if (Array.isArray(rows)) {
+            for (const row of rows) {
+              const pairKey: CurrencyPair | null = row.symbol === 'BTCUSDT' ? 'BTC/USD' : row.symbol === 'ETHUSDT' ? 'ETH/USD' : null;
+              const lastP = Number(row.lastPrice);
+              const prevP = Number(row.prevClosePrice);
+              const pct = Number(row.priceChangePercent);
+              if (pairKey && Number.isFinite(lastP) && lastP > 0 && !tvQuotes.has(pairKey)) {
+                const quote: LiveMarketQuote = {
+                  pair: pairKey,
+                  price: lastP,
+                  bid: Number(row.bidPrice) || undefined,
+                  ask: Number(row.askPrice) || undefined,
+                  prevClose: Number.isFinite(prevP) && prevP > 0 ? prevP : lastP,
+                  change24h: Number.isFinite(pct) ? Number(pct.toFixed(2)) : 0,
+                  high24h: Number(row.highPrice) || lastP,
+                  low24h: Number(row.lowPrice) || lastP,
+                  volume: Number(row.volume) || undefined,
+                  source: 'BINANCE_SPOT',
+                  timestamp: now,
+                };
+                tvQuotes.set(pairKey, quote);
+                this.quoteCache.set(pairKey, { quote, fetchedAt: now });
+              }
+            }
+          }
+        }
+      } catch {
+        // Silent fallback cleanly to TradingView/cached quotes
+      }
+    }
+
     const quotes: LiveMarketQuote[] = [];
     for (const p of pairs) {
       if (p === activePair && activeLivePrice && !Number.isNaN(activeLivePrice)) {
         const tvMatch = tvQuotes.get(p);
-        const base = tvMatch?.prevClose || BASE_PRICES[p] || activeLivePrice;
-        const change24h = tvMatch?.change24h ?? Number((((activeLivePrice - base) / base) * 100).toFixed(2));
+        const base = tvMatch?.prevClose || activeLivePrice;
+        const change24h = tvMatch?.change24h ?? 0;
         quotes.push({
           pair: p,
           price: activeLivePrice,

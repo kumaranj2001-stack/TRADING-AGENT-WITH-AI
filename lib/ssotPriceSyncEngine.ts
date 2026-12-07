@@ -120,6 +120,7 @@ export class SSOTPriceSyncEngine {
       { id: '22_alt_data', name: '22. Alt-Data NLP & Satellite Alpha Engine' },
       { id: '23_quant_lab', name: '23. Quant Formula Backtester & Webhook Lab' },
       { id: '24_darwin_audit', name: '24. ZuluGuard MAE/MFE & DARWIN Risk Audit' },
+      { id: '25_mt5_autopilot', name: '25. MT5 Direct Bridge, WhatsApp & 24/7 Autopilot' },
     ];
 
     modules.forEach(m => {
@@ -147,7 +148,7 @@ export class SSOTPriceSyncEngine {
         event.pair,
         event.livePrice,
         '01_terminal',
-        event.latencyMs || 8
+        event.latencyMs || 0
       );
     });
   }

@@ -39,14 +39,24 @@ export class TechnicalAnalystAgent extends BaseAgent {
       score -= 15;
     }
 
-    // 2. RSI Momentum
+    // 2. Institutional Momentum (trend/SMC gated — purged blind oversold/overbought counter-trend traps)
     let rsiStatus = 'Neutral Momentum (45-55)';
     if (indicators.rsi > 70) {
-      score -= 15;
-      rsiStatus = `Overbought (${indicators.rsi.toFixed(1)}) - Exhaustion risk`;
+      if (smc.liquiditySweep.detected && smc.liquiditySweep.type === 'BUY_SIDE_SWEPT') {
+        score -= 15;
+        rsiStatus = `Overbought (${indicators.rsi.toFixed(1)}) + Buy-Side Liquidity Sweep Confirmed`;
+      } else {
+        score += 5;
+        rsiStatus = `Bullish Expansion (${indicators.rsi.toFixed(1)}) — Awaiting Structural CHoCH before Fade`;
+      }
     } else if (indicators.rsi < 30) {
-      score += 15;
-      rsiStatus = `Oversold (${indicators.rsi.toFixed(1)}) - Capitulation bounce likely`;
+      if (smc.liquiditySweep.detected && smc.liquiditySweep.type === 'SELL_SIDE_SWEPT') {
+        score += 15;
+        rsiStatus = `Oversold (${indicators.rsi.toFixed(1)}) + Sell-Side Liquidity Sweep Confirmed`;
+      } else {
+        score -= 5;
+        rsiStatus = `Bearish Expansion (${indicators.rsi.toFixed(1)}) — Awaiting Structural CHoCH before Reversal`;
+      }
     } else if (indicators.rsi >= 55) {
       score += 20;
       rsiStatus = `Bullish Momentum (${indicators.rsi.toFixed(1)}) - Trend continuation`;

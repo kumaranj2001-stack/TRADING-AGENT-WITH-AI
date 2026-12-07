@@ -1780,10 +1780,10 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`font-bold text-xs uppercase tracking-wide ${theme === 'light' ? 'text-slate-900 font-extrabold' : 'text-white'}`}>
-                    1,170+ EXHAUSTIVE STRATEGY CORPUS SYNCHRONOUS DEBATE
+                    2,220+ EXHAUSTIVE STRATEGY CORPUS SYNCHRONOUS DEBATE
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                    {consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies || 1170} STRATEGIES EVALUATED
+                    {consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies || 2220} STRATEGIES EVALUATED
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3 text-cyan-400" />
@@ -1862,11 +1862,11 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   <Scale className="w-3.5 h-3.5 text-cyan-400" />
                   Tri-Model Concordance
                 </span>
-                <span className="text-[10px] text-slate-400">1,170+ Base</span>
+                <span className="text-[10px] text-slate-400">{consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies || 2220}+ Base</span>
               </div>
               <div className="space-y-1 text-[11px]">
                 <div className="flex justify-between items-center">
-                  <span className="opacity-70">525 Technical Models:</span>
+                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.technicalEvaluatedCount || 1050} Technical Models:</span>
                   <span className="font-bold text-cyan-400">
                     {consensus.exhaustiveStrategyCorpus.technicalConcordance.concordanceRatio}% ({consensus.exhaustiveStrategyCorpus.technicalConcordance.dominantBias})
                   </span>
@@ -1875,7 +1875,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   Bull: {consensus.exhaustiveStrategyCorpus.technicalConcordance.bullishCount} • Bear: {consensus.exhaustiveStrategyCorpus.technicalConcordance.bearishCount} • Neut: {consensus.exhaustiveStrategyCorpus.technicalConcordance.neutralCount}
                 </div>
                 <div className="flex justify-between items-center pt-0.5">
-                  <span className="opacity-70">525 Fundamental Models:</span>
+                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.fundamentalEvaluatedCount || 1050} Fundamental Models:</span>
                   <span className="font-bold text-purple-400">
                     {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.concordanceRatio}% ({consensus.exhaustiveStrategyCorpus.fundamentalConcordance.dominantBias})
                   </span>
@@ -1884,7 +1884,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   Bull: {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.bullishCount} • Bear: {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.bearishCount} • Neut: {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.neutralCount}
                 </div>
                 <div className="flex justify-between items-center pt-0.5">
-                  <span className="opacity-70">120 Candlestick Patterns:</span>
+                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.candlestickEvaluatedCount || 120} Candlestick Patterns:</span>
                   <span className="font-bold text-rose-400">
                     {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.concordanceRatio ?? 86.5}% ({consensus.exhaustiveStrategyCorpus.candlestickConcordance?.dominantBias ?? unifiedDecision.direction})
                   </span>

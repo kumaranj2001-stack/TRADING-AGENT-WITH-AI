@@ -11,7 +11,7 @@ import {
   ConfluenceGrade,
   OrderBookLiquidityWallSnapshot 
 } from '../types';
-import { PIP_VALUES } from '../marketData';
+import { PIP_VALUES, computeInstrumentPnlUsd, computeInstrumentMarginUsd } from '../marketData';
 import { liveMarketAnchorConstraintEngine } from '../liveMarketAnchorConstraintEngine';
 import { JournalStorageManager } from '../journalStorage';
 import { riskRatioController } from '../riskRatioController';
@@ -471,12 +471,20 @@ export class RiskManagerAgent extends BaseAgent {
       // Guarantee non-zero fractional minimum (0.01) whenever pre-trade safety gates pass
       lotSize = 0.01;
     }
-    const riskPercent = isVetoTriggered
+
+    const maxAllowedLossUsd = Number(((this.config.accountBalance * Math.min(1.5, this.config.maxRiskPerTradePercent || 1.5)) / 100).toFixed(2));
+    const stopDir: 'BUY' | 'SELL' = proposedAction === 'SELL' ? 'SELL' : 'BUY';
+    let trueStopLossUsd = Math.abs(computeInstrumentPnlUsd(pair, stopDir, lotSize, currentPrice, calculatedStopLoss));
+    if (!isVetoTriggered && lotSize > 0.01 && trueStopLossUsd > maxAllowedLossUsd && trueStopLossUsd > 0) {
+      const scaledLots = Math.max(0.01, Math.floor((lotSize * (maxAllowedLossUsd / trueStopLossUsd)) * 100) / 100);
+      lotSize = scaledLots;
+      trueStopLossUsd = Math.abs(computeInstrumentPnlUsd(pair, stopDir, lotSize, currentPrice, calculatedStopLoss));
+    }
+
+    const dollarRisk = isVetoTriggered || lotSize === 0 ? 0 : Number(trueStopLossUsd.toFixed(2));
+    const riskPercent = isVetoTriggered || lotSize === 0
       ? 0
-      : Number(Math.min(this.config.maxRiskPerTradePercent, dynamicSizing.riskPercent).toFixed(2));
-    const dollarRisk = isVetoTriggered
-      ? 0
-      : Number(((this.config.accountBalance * riskPercent) / 100).toFixed(2));
+      : Number(Math.min(1.5, (dollarRisk / Math.max(1, this.config.accountBalance)) * 100).toFixed(2));
     const units = isVetoTriggered || lotSize === 0 ? 0 : Math.round(lotSize * 100000);
     const projectedGainUsd = isVetoTriggered || lotSize === 0
       ? 0
@@ -507,8 +515,7 @@ export class RiskManagerAgent extends BaseAgent {
     }
 
     const startingBalance = this.config.accountBalance;
-    const marginPerLot = 100000 / this.config.maxLeverage;
-    const marginUsed = Number((lotSize * marginPerLot).toFixed(2));
+    const marginUsed = Number(computeInstrumentMarginUsd(pair, lotSize, currentPrice, this.config.maxLeverage).toFixed(2));
     const freeMargin = Math.max(0, Number((startingBalance - marginUsed).toFixed(2)));
 
     const reasoning = verdict === 'VETOED'

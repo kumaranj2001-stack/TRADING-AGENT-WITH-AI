@@ -1,4 +1,4 @@
-import { PIP_VALUES, computeInstrumentPnlUsd } from '../marketData';
+import { PIP_VALUES, computeInstrumentPnlUsd, computeInstrumentMarginUsd } from '../marketData';
 import type { CurrencyPair, Position, TradeHistoryItem } from '../types';
 import type { PortfolioState } from '../store';
 
@@ -202,11 +202,12 @@ export class UnifiedLedgerService {
         closedEvents.push(ev);
         this.state.enforcementEvents = [ev, ...this.state.enforcementEvents].slice(0, 50);
       } else {
+        const deployedMargin = Math.max(10, computeInstrumentMarginUsd(pos.symbol, pos.lots, pos.entryPrice, 30));
         surviving.push({
           ...pos,
           currentPrice: livePx,
           pnl: mtmPnl,
-          pnlPercent: Number(((mtmPnl / Math.max(1, pos.lots * 1000)) * 100).toFixed(2)),
+          pnlPercent: Number(((mtmPnl / deployedMargin) * 100).toFixed(2)),
         });
       }
     }
@@ -243,7 +244,7 @@ export class UnifiedLedgerService {
     }
 
     const updatedMarginUsed = Number(
-      remainingPositions.reduce((sum, pos) => sum + (pos.lots * 100000) / 30, 0).toFixed(2)
+      remainingPositions.reduce((sum, pos) => sum + computeInstrumentMarginUsd(pos.symbol, pos.lots, pos.entryPrice, 30), 0).toFixed(2)
     );
     const updatedFreeMargin = Number(Math.max(0, updatedEquity - updatedMarginUsed).toFixed(2));
 

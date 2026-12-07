@@ -9,6 +9,7 @@ import {
   DailyNewsReflection
 } from './types';
 import { db } from './firebase';
+import { isFirestorePermissionBlocked, isPermissionDeniedError, markFirestorePermissionBlocked } from './firebaseStore';
 import { doc, setDoc, getDocs, collection, query, orderBy, limit } from 'firebase/firestore';
 
 const STORAGE_KEY = 'qri_news_memory_v1';
@@ -247,7 +248,7 @@ export class NewsMemoryStorageManager {
   private static cloudHydrated = false;
 
   private static hydrateFromCloud(): void {
-    if (this.cloudHydrated || !db) return;
+    if (this.cloudHydrated || !db || isFirestorePermissionBlocked()) return;
     this.cloudHydrated = true;
     const q = query(collection(db, 'news_memories'), orderBy('timestamp', 'desc'), limit(200));
     getDocs(q)
@@ -258,7 +259,13 @@ export class NewsMemoryStorageManager {
           this.memoryEntries = rows.sort((a, b) => b.timestamp - a.timestamp);
         }
       })
-      .catch((e: any) => console.warn('Firestore hydrateNewsMemories notice:', e?.message || e));
+      .catch((e: any) => {
+        if (isPermissionDeniedError(e)) {
+          markFirestorePermissionBlocked(e);
+          return;
+        }
+        console.warn('Firestore hydrateNewsMemories notice:', e?.message || e);
+      });
   }
 
   // Load persistent memories (Firebase Firestore backed)

@@ -120,13 +120,13 @@ export const RiskRatioControllerModal: React.FC<RiskRatioControllerModalProps> =
       setConfig(prev => ({
         ...prev,
         tiers: {
-          'A+': { ...prev.tiers['A+'], defaultLots: 0.50, accountRiskPercent: 1.0, targetRRRatio: 3.0 },
-          'A': { ...prev.tiers['A'], defaultLots: 0.35, accountRiskPercent: 0.8, targetRRRatio: 2.6 },
-          'B': { ...prev.tiers['B'], defaultLots: 0.20, accountRiskPercent: 0.6, targetRRRatio: 2.2 },
-          'C': { ...prev.tiers['C'], defaultLots: 0.12, accountRiskPercent: 0.4, targetRRRatio: 1.8 },
-          'D': { ...prev.tiers['D'], defaultLots: 0.06, accountRiskPercent: 0.3, targetRRRatio: 1.5 },
-          'E': { ...prev.tiers['E'], defaultLots: 0.03, accountRiskPercent: 0.2, targetRRRatio: 1.3 },
-          'F': { ...prev.tiers['F'], defaultLots: 0.01, accountRiskPercent: 0.1, targetRRRatio: 1.2 },
+          'A+': { ...prev.tiers['A+'], defaultLots: 0.50, accountRiskPercent: 1.0, targetRRRatio: 3.5 },
+          'A': { ...prev.tiers['A'], defaultLots: 0.35, accountRiskPercent: 0.8, targetRRRatio: 3.0 },
+          'B': { ...prev.tiers['B'], defaultLots: 0.20, accountRiskPercent: 0.6, targetRRRatio: 3.0 },
+          'C': { ...prev.tiers['C'], defaultLots: 0.12, accountRiskPercent: 0.4, targetRRRatio: 3.0 },
+          'D': { ...prev.tiers['D'], defaultLots: 0.06, accountRiskPercent: 0.3, targetRRRatio: 3.0 },
+          'E': { ...prev.tiers['E'], defaultLots: 0.03, accountRiskPercent: 0.2, targetRRRatio: 3.0 },
+          'F': { ...prev.tiers['F'], defaultLots: 0.01, accountRiskPercent: 0.1, targetRRRatio: 3.0 },
         },
       }));
     } else if (preset === 'aggressive') {
@@ -381,10 +381,10 @@ export const RiskRatioControllerModal: React.FC<RiskRatioControllerModalProps> =
                     <input
                       type="number"
                       step="0.1"
-                      min="1.0"
+                      min="3.0"
                       max="10.0"
                       value={activeTier.targetRRRatio}
-                      onChange={e => handleTierChange(activeTabGrade, 'targetRRRatio', parseFloat(e.target.value) || 1.5)}
+                      onChange={e => handleTierChange(activeTabGrade, 'targetRRRatio', Math.max(3.0, parseFloat(e.target.value) || 3.0))}
                       className="w-full px-3 py-2 rounded bg-terminal-900 border border-terminal-border text-white font-mono text-sm focus:outline-none focus:border-emerald-500"
                     />
                     <p className="text-[10px] text-slate-400 mt-1 font-mono">

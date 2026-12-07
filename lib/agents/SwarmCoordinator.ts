@@ -1213,7 +1213,7 @@ export class SwarmCoordinator {
         cycleNumber: Math.max(1, SwarmCoordinator.autonomousCycleCounter),
         timestamp: new Date().toISOString(),
         latencyMs: streamLatencyMs,
-        activeDesksCount: 24,
+        activeDesksCount: unifiedEventBus.getMetrics().synchronizedAgentsCount,
         autonomousCadenceSeconds: 1.0,
         executionReadiness: !failSafePauseActive && executionAuthorized,
         isAutonomousLooping: true,
@@ -1249,10 +1249,14 @@ export class SwarmCoordinator {
       riskReward: finalRiskReward,
       isLockedTrade: isEntryLocked,
       agentBiases: {
+        '02_knowledge': technical.bias,
         '04_swarm_matrix': finalEmittedDirection,
+        '05_debate_chamber': finalEmittedDirection,
         '06_chief_reviewer': chiefReviewerAudit.status === 'VETOED' ? 'HOLD' : finalEmittedDirection,
         '08_news_wire': news.bias,
         '09_order_flow': orderFlow.bias,
+        '11_macro_engine': fundamental.bias,
+        '25_mt5_autopilot': executionAuthorized ? finalEmittedDirection : 'HOLD',
       },
     });
 

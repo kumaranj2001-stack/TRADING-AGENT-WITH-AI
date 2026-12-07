@@ -1,5 +1,5 @@
 import { Candle, CurrencyPair, EntryProximityFilterResult, LatchedTradeState, MarketSegment, Position, SwarmConsensusResult, TimeFrame } from './types';
-import { BASE_PRICES, PIP_VALUES, computeInstrumentPnlUsd, getDefaultSpreadPips, getMarketSegmentForSymbol, generateCandles, getSymbolDecimals } from './marketData';
+import { BASE_PRICES, PIP_VALUES, computeInstrumentPnlUsd, computeInstrumentMarginUsd, getDefaultSpreadPips, getMarketSegmentForSymbol, generateCandles, getSymbolDecimals } from './marketData';
 import { MarketSessionManager } from './marketSessionManager';
 import { stateLatchingEngine, RECALIBRATION_INTERVAL_SECONDS } from './stateLatchingEngine';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
@@ -60,7 +60,7 @@ export class LiveMarketFeedManager {
   private static currentWsTelemetry: WebSocketMarketTelemetry = {
     isConnected: true,
     status: 'LIVE_STREAMING',
-    latencyMs: 12,
+    latencyMs: 0,
     ticksCount: 0,
     protocol: 'WSS (Secure WebSocket)',
     endpoint: 'wss://feed.qri-trader.internal/v2/market/stream',
@@ -284,7 +284,7 @@ export class LiveMarketFeedManager {
    * Update batch live prices & bid/ask spreads across all supported instruments in the canonical store.
    */
   public static updateLiveQuotes(
-    quotes: Array<{ pair: CurrencyPair; price: number; bid?: number; ask?: number; source?: string }>
+    quotes: Array<{ pair: CurrencyPair; price: number; bid?: number; ask?: number; source?: string; timestamp?: number }>
   ): void {
     if (!Array.isArray(quotes) || quotes.length === 0) return;
     const now = Date.now();
@@ -303,7 +303,7 @@ export class LiveMarketFeedManager {
         mid: q.price,
         timestamp: now,
         source: q.source || 'TRADINGVIEW_BATCH_SYNC',
-        latencyMs: 12,
+        latencyMs: q.timestamp ? Math.max(1, now - q.timestamp) : (this.currentWsTelemetry.latencyMs || 1),
       });
     }
   }
@@ -365,7 +365,7 @@ export class LiveMarketFeedManager {
       status: 'LIVE_STREAMING',
       protocol: 'Direct Real-Time Streaming',
       endpoint: `/api/market/stream?pair=${pair}&timeframe=${timeframe}`,
-      latencyMs: 12,
+      latencyMs: this.currentWsTelemetry.latencyMs || 1,
     });
 
     const session = MarketSessionManager.getMarketSessionInfo(pair);
@@ -375,10 +375,14 @@ export class LiveMarketFeedManager {
       const key = `${this.currentPair}_${this.currentTimeframe}`;
       const candles = this.canonicalCandles.get(key) || [];
       const lastCandle = candles.length > 0 ? candles[candles.length - 1] : null;
-      const lockedPrice = lastCandle ? lastCandle.close : (BASE_PRICES[this.currentPair] || 1.0);
-      MarketSessionManager.setFrozenPrice(this.currentPair, lockedPrice);
-      const base = BASE_PRICES[this.currentPair] || lockedPrice;
-      const change24h = Number((((lockedPrice - base) / base) * 100).toFixed(2));
+      const canonicalMid = canonicalMarketStore.getQuote(this.currentPair)?.mid;
+      const liveMemPrice = this.canonicalPrices.get(this.currentPair);
+      const lockedPrice = canonicalMid || liveMemPrice || (lastCandle ? lastCandle.close : (BASE_PRICES[this.currentPair] || 1.0));
+      if (canonicalMid || liveMemPrice || lastCandle) {
+        MarketSessionManager.setFrozenPrice(this.currentPair, lockedPrice);
+      }
+      const matchedRate = this.latestRates.find((r) => r.pair === this.currentPair);
+      const change24h = typeof matchedRate?.change24h === 'number' ? matchedRate.change24h : 0;
       this.lastTickTimestamp = Date.now();
       this.updateWsTelemetry({
         isConnected: false,
@@ -1018,7 +1022,8 @@ export class LiveMarketFeedManager {
       }
 
       const pnl = computeInstrumentPnlUsd(pos.symbol, pos.type, pos.lots, pos.entryPrice, livePrice);
-      const pnlPercent = pos.lots > 0 ? Number(((pnl / (pos.lots * 1000)) * 100).toFixed(2)) : 0;
+      const deployedMargin = Math.max(10, computeInstrumentMarginUsd(pos.symbol, pos.lots, pos.entryPrice, 30));
+      const pnlPercent = pos.lots > 0 ? Number(((pnl / deployedMargin) * 100).toFixed(2)) : 0;
 
       totalOpenPnl += pnl;
 

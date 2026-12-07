@@ -50,7 +50,7 @@ import { JournalModal } from '@/components/JournalModal';
 import { HistoricalJournalDesk } from '@/components/HistoricalJournalDesk';
 import { SevenStagePipelineVisualizer } from '@/components/SevenStagePipelineVisualizer';
 import { JournalStorageManager } from '@/lib/journalStorage';
-import { BASE_PRICES, getActiveTradingSession, getMarketSegmentForSymbol, PIP_VALUES, generateCandles } from '@/lib/marketData';
+import { BASE_PRICES, getActiveTradingSession, getMarketSegmentForSymbol, PIP_VALUES, generateCandles, computeInstrumentMarginUsd } from '@/lib/marketData';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { MarketSessionInfo, TradeHistoryItem } from '@/lib/types';
@@ -254,16 +254,20 @@ export default function Home() {
       const json = await res.json();
       if (pair !== selectedPairRef.current) return; // Discard out-of-order response for mutated instrument
       if (json.success && json.data) {
-        if (json.data.sessionInfo) {
-          setSessionInfo(json.data.sessionInfo);
-          setIsMarketFrozen(json.data.sessionInfo.isFrozen);
-        }
-
         const incomingCandles: Candle[] = json.data.candles || [];
         LiveMarketFeedManager.setCanonicalFeed(pair, tf, incomingCandles);
         setCandles(incomingCandles);
 
-        const livePrice = LiveMarketFeedManager.getCanonicalPrice(pair);
+        const livePrice = json.data.currentPrice || LiveMarketFeedManager.getCanonicalPrice(pair);
+        if (json.data.sessionInfo) {
+          if (json.data.sessionInfo.isFrozen && livePrice > 0) {
+            MarketSessionManager.setFrozenPrice(pair, livePrice);
+            setSessionInfo({ ...json.data.sessionInfo, lastClosePrice: livePrice });
+          } else {
+            setSessionInfo(json.data.sessionInfo);
+          }
+          setIsMarketFrozen(json.data.sessionInfo.isFrozen);
+        }
         const syncedRates = LiveMarketFeedManager.synchronizeRates(json.data.rates || [], pair, livePrice);
         setRates(syncedRates);
 
@@ -504,7 +508,7 @@ export default function Home() {
       atomicVerification: verification,
     };
 
-    const marginNeeded = (autoLots * 100000) / 30;
+    const marginNeeded = computeInstrumentMarginUsd(signal.symbol, autoLots, liveFillPrice, 30);
     setPortfolio(prev => {
       const updated = {
         ...prev,
@@ -1258,7 +1262,7 @@ export default function Home() {
       atomicVerification: verification,
     };
 
-    const marginUsedForTrade = (executionLots * 100000) / 30;
+    const marginUsedForTrade = computeInstrumentMarginUsd(signal.symbol, executionLots, liveFillPrice, 30);
     const updatedPositions = [newPosition, ...portfolio.positions];
     const openPnlAfterOpen = updatedPositions.reduce((s, p) => s + (p.pnl || 0), 0);
     const updatedEquity = Number((portfolio.balance + openPnlAfterOpen).toFixed(2));

@@ -255,7 +255,7 @@ export const StructureTimelineBottom: React.FC<StructureTimelineBottomProps> = (
 
           {activeTab === 'account' && (
             <div className="p-3 text-slate-500 text-xs font-mono">
-              Broker terminal latency: 12ms · Live Feed: Connected.
+              Live Feed: Connected · Synchronized to Canonical Market Bus ({cleanPair}).
             </div>
           )}
         </div>

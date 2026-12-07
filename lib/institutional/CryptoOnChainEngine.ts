@@ -203,7 +203,7 @@ export class CryptoOnChainEngine {
     const ctx = resolveInstitutionalAssetContext(rawAsset as any, '1h');
     const assetClass = classifyInstitutionalAsset(ctx.symbol);
     const spotPrice = isCryptoNative
-      ? ctx.spotPrice || (rawAsset.includes('ETH') ? 2650 : rawAsset.includes('SOL') ? 165 : 59125)
+      ? ctx.spotPrice || (rawAsset.includes('ETH') ? 2650 : rawAsset.includes('SOL') ? 165 : 43819.1)
       : ctx.spotPrice;
     const contextBanner = isCryptoNative
       ? undefined

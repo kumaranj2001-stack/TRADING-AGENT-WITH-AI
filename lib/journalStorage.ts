@@ -11,6 +11,7 @@ import {
   DiagnosticFailureAudit
 } from './types';
 import { db } from './firebase';
+import { isFirestorePermissionBlocked, isPermissionDeniedError, markFirestorePermissionBlocked } from './firebaseStore';
 import { doc, setDoc, getDocs, collection, query, orderBy, limit, deleteDoc } from 'firebase/firestore';
 import { diagnosticReasoningEngine } from './diagnosticReasoningEngine';
 import { strategyRegistry } from './strategyRegistry';
@@ -188,7 +189,7 @@ export class JournalStorageManager {
   private static cloudHydrationStarted = false;
 
   private static hydrateFromCloud(): void {
-    if (this.cloudHydrationStarted || !db || typeof window === 'undefined') return;
+    if (this.cloudHydrationStarted || !db || typeof window === 'undefined' || isFirestorePermissionBlocked()) return;
     this.cloudHydrationStarted = true;
     const q = query(collection(db, 'journals'), orderBy('entryTimestamp', 'desc'), limit(200));
     getDocs(q)
@@ -197,11 +198,15 @@ export class JournalStorageManager {
           const rows: JournalEntry[] = [];
           snap.forEach((d) => rows.push(d.data() as JournalEntry));
           this.memoryJournals = rows.sort((a, b) => b.entryTimestamp - a.entryTimestamp);
-        } else {
+        } else if (!isFirestorePermissionBlocked()) {
           INITIAL_JOURNALS.forEach((j) => void this.syncToFirestore(j));
         }
       })
       .catch((e: any) => {
+        if (isPermissionDeniedError(e)) {
+          markFirestorePermissionBlocked(e);
+          return;
+        }
         console.warn('Firestore hydrateJournals notice:', e?.message || e);
       });
   }

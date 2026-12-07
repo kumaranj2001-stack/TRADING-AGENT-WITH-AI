@@ -451,7 +451,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
               definitiveBias === 'NEUTRAL' ||
               failSafeActive ||
               confidenceScore < 48 ||
-              thresholds.riskRewardRatio < 1.5 ||
+              thresholds.riskRewardRatio < 3.0 ||
               directive === 'STRATEGIC_EXIT';
             return (
               <button
@@ -1007,9 +1007,9 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
             ) : (
               <button
                 onClick={onExecuteTrade}
-                disabled={definitiveBias === 'NEUTRAL' || failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 1.5}
+                disabled={definitiveBias === 'NEUTRAL' || failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0}
                 className={`w-full py-2.5 px-4 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-lg flex items-center justify-center gap-2 font-mono text-xs font-bold transition-all shadow-md ${
-                  failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 1.5 || definitiveBias === 'NEUTRAL'
+                  failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || definitiveBias === 'NEUTRAL'
                     ? 'bg-rose-950 border border-rose-600 text-rose-300 cursor-not-allowed'
                     : isSell
                     ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-950/40 hover:shadow-rose-500/20'

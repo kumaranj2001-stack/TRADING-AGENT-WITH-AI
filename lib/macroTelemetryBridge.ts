@@ -228,7 +228,7 @@ export class MacroTelemetryBridge {
     if (existing) {
       return {
         bridgeActive: true,
-        latencyMs: 12,
+        latencyMs: Math.max(0, Date.now() - existing.lastEvaluatedAt),
         lastSyncTimestamp: existing.lastEvaluatedAt,
         activeTerminalSymbol: symbol,
         trendGate: existing,

@@ -78,7 +78,7 @@ const KNOWN_INSTRUMENTS: Record<string, SymbolResolution> = {
   'EUR/GBP': { symbol: 'EUR/GBP', tvSymbol: 'FX:EURGBP', yahooSymbol: 'EURGBP=X', name: 'Euro / British Pound FX Spot', assetClass: 'FOREX', benchmark: 'ECB / BOE Differential', currency: 'GBP (£)', isIndian: false, fallbackPrice: 0.8382 },
 
   // Crypto Spot
-  'BTC/USD': { symbol: 'BTC/USD', tvSymbol: 'COINBASE:BTCUSD', yahooSymbol: 'BTC-USD', name: 'Bitcoin / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 59125.00 },
+  'BTC/USD': { symbol: 'BTC/USD', tvSymbol: 'COINBASE:BTCUSD', yahooSymbol: 'BTC-USD', name: 'Bitcoin / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 43819.10 },
   'ETH/USD': { symbol: 'ETH/USD', tvSymbol: 'COINBASE:ETHUSD', yahooSymbol: 'ETH-USD', name: 'Ethereum / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 2650.00 },
 
   // Indian Markets

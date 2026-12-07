@@ -28,7 +28,7 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'NZD/USD': 0.5471,
   'EUR/GBP': 0.8382,
   // Metals & Energy Commodities (Live Spot/TradingView OANDA Parity)
-  'XAU/USD': 3538.20, // Spot Gold ($/oz) (Matches TradingView OANDA:XAUUSD live feed ~3538)
+  'XAU/USD': 3794.59, // Spot Gold ($/oz) (Matches TradingView OANDA:XAUUSD live feed ~3794)
   'XAG/USD': 41.22,   // Spot Silver ($/oz) (Matches TradingView TVC:SILVER)
   'XPT/USD': 1296.60, // Spot Platinum ($/oz)
   'COPPER': 5.485,    // COMEX Copper ($/lb) (Matches TradingView COMEX:HG1!)
@@ -45,7 +45,7 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'HDFC BANK': 846.00,
   'INFY': 1098.00,
   // Crypto & US Equities
-  'BTC/USD': 59125.00,
+  'BTC/USD': 43819.10,
   'ETH/USD': 2650.00,
   'NVDA': 142.10,
 };
@@ -286,15 +286,15 @@ export function generateCandles(pair: CurrencyPair, timeframe: TimeFrame, count:
     const timeMs = startTime + i * intervalMs;
     const timeStr = new Date(timeMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     
-    const wave = Math.sin(i / 5) * volatility * 0.6;
-    const randomStep = (Math.random() - 0.49) * volatility * 1.4;
+    const wave = 0; // Neutralize synthetic sinusoidal oscillation; offline anchor stays flat around canonical spot
     const open = currentClose;
     const decimalPlaces = getSymbolDecimals(pair);
 
-    const close = Number((open + wave + randomStep).toFixed(decimalPlaces));
-    const high = Number((Math.max(open, close) + Math.random() * volatility * 0.7).toFixed(decimalPlaces));
-    const low = Number((Math.min(open, close) - Math.random() * volatility * 0.7).toFixed(decimalPlaces));
-    const volume = Math.floor(10000 + Math.random() * 50000);
+    const close = Number(open.toFixed(decimalPlaces));
+    const tinySpread = Number((volatility * 0.05).toFixed(decimalPlaces));
+    const high = Number((close + tinySpread).toFixed(decimalPlaces));
+    const low = Number((close - tinySpread).toFixed(decimalPlaces));
+    const volume = 10000;
 
     candles.push({
       time: timeStr,
@@ -586,6 +586,54 @@ export const CURRENCY_STRENGTH_INDEX: CurrencyStrength[] = [
   { currency: 'CHF', score: 7.1, trend: 'STRENGTHENING' },
 ];
 
+export function getPipDollarPerStdLot(
+  symbol: CurrencyPair,
+  referencePrice?: number
+): number {
+  const s = (symbol || '').toUpperCase();
+  if (s.includes('JPY')) {
+    return 1000 / Math.max(80, referencePrice || BASE_PRICES[symbol] || 150);
+  }
+  if (s === 'BTC/USD' || s === 'ETH/USD' || s === 'NVDA') {
+    return 1.0;
+  }
+  if (s.includes('NIFTY') || s === 'RELIANCE' || s === 'TCS' || s === 'HDFC BANK' || s === 'INFY') {
+    return 0.05;
+  }
+  if (s.includes('/INR')) {
+    return 1.2;
+  }
+  return 10.0;
+}
+
+export function computeInstrumentMarginUsd(
+  symbol: CurrencyPair,
+  lots: number,
+  entryPrice: number,
+  leverage: number = 30
+): number {
+  if (!Number.isFinite(lots) || lots <= 0 || !Number.isFinite(entryPrice) || entryPrice <= 0) {
+    return 0;
+  }
+  const s = (symbol || '').toUpperCase();
+  const safeLev = Math.max(1, leverage || 30);
+  let contractSize = 100000;
+  if (s === 'XAU/USD') contractSize = 100;
+  else if (s === 'XAG/USD') contractSize = 5000;
+  else if (s === 'XPT/USD') contractSize = 100;
+  else if (s === 'COPPER' || s === 'WTI_CRUDE' || s === 'BRENT_CRUDE') contractSize = 1000;
+  else if (s === 'BTC/USD') contractSize = 1;
+  else if (s === 'ETH/USD') contractSize = 10;
+  else if (s === 'NVDA') contractSize = 100;
+  else if (s.includes('NIFTY') || s === 'RELIANCE' || s === 'TCS' || s === 'HDFC BANK' || s === 'INFY') contractSize = 1;
+
+  const usdPrice = s.includes('INR') ? entryPrice / 90 : entryPrice;
+  const notionalUsd = s.startsWith('USD/') && !s.includes('INR') && !s.includes('JPY')
+    ? lots * contractSize
+    : lots * contractSize * (s.startsWith('USD/JPY') ? 1 : usdPrice);
+  return Number((notionalUsd / safeLev).toFixed(2));
+}
+
 export function computeInstrumentPnlUsd(
   symbol: CurrencyPair,
   side: 'BUY' | 'SELL',
@@ -600,22 +648,7 @@ export function computeInstrumentPnlUsd(
   const pipVal = PIP_VALUES[symbol] || (s === 'XAU/USD' ? 0.10 : s.includes('JPY') ? 0.01 : 0.0001);
   const priceDiff = side === 'BUY' ? exitOrCurrentPrice - entryPrice : entryPrice - exitOrCurrentPrice;
   const pipDiff = priceDiff / pipVal;
-
-  // Institutional dollar-per-pip per 1.00 standard lot (USD account equivalent)
-  let pipDollarPerStdLot = 10.0;
-  if (s.includes('JPY')) {
-    pipDollarPerStdLot = 1000 / Math.max(80, exitOrCurrentPrice || 150);
-  } else if (s === 'BTC/USD') {
-    pipDollarPerStdLot = 1.0; // 1 BTC per 1.00 std lot -> $1 per $1 move
-  } else if (s === 'ETH/USD') {
-    pipDollarPerStdLot = 1.0; // 10 ETH per 1.00 std lot * $0.10 pip = $1/pip
-  } else if (s === 'NVDA') {
-    pipDollarPerStdLot = 1.0; // 100 shares * $0.01 = $1/tick
-  } else if (s.includes('NIFTY') || s === 'RELIANCE' || s === 'TCS' || s === 'HDFC BANK' || s === 'INFY') {
-    pipDollarPerStdLot = 0.05; // Native INR point normalized to USD account (~Rs.2.5/pt @ ~90 INR)
-  } else if (s.includes('/INR')) {
-    pipDollarPerStdLot = 1.2;
-  }
+  const pipDollarPerStdLot = getPipDollarPerStdLot(symbol, exitOrCurrentPrice);
 
   return Number((pipDiff * pipDollarPerStdLot * lots).toFixed(2));
 }

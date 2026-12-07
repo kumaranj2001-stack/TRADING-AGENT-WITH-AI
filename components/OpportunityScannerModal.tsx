@@ -71,6 +71,13 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
   });
 
   const getStatusBadge = (opp: MarketScannerOpportunity) => {
+    if (opp.riskReward < 3.0) {
+      return (
+        <span className="px-2 py-0.5 rounded text-[11px] font-bold font-mono bg-rose-500/15 text-rose-300 border border-rose-500/40">
+          VETOED (R:R &lt; 3.0:1)
+        </span>
+      );
+    }
     if (opp.status === 'EXECUTABLE_HIGH_CONVICTION') {
       return (
         <span className="px-2 py-0.5 rounded text-[11px] font-bold font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
@@ -306,7 +313,7 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
                       <span className="text-slate-400 block">R:R Ratio</span>
-                      <strong className="text-amber-300 text-[11px]">{opp.riskReward}:1</strong>
+                      <strong className={`text-[11px] ${opp.riskReward >= 3.0 ? 'text-emerald-400' : 'text-rose-400'}`}>{opp.riskReward}:1</strong>
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
                       <span className="text-slate-400 block">Fractional Lots</span>

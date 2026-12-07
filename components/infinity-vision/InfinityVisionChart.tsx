@@ -95,7 +95,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   showLiquidityHeatmap = true,
   chartType = 'Candles',
   horizonCandles = 5,
-  latencyMs = 12,
+  latencyMs = 0,
   isInterrupted = false,
   indicatorSettings = {},
   strategyOverlay,
@@ -175,15 +175,13 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
 
     const base = liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(pair as CurrencyPair);
     const list: Candle[] = [];
-    let cur = base;
     const now = Math.floor(Date.now() / 60000) * 60000;
+    const flatWick = base * 0.0001;
     for (let i = 45; i >= 0; i--) {
-      const isRed = i % 3 === 0 || i % 4 === 0;
-      const delta = Math.sin(i * 0.7) * (base * 0.0006) + (isRed ? -base * 0.0004 : base * 0.0003);
-      const open = cur;
-      const close = cur + delta;
-      const high = Math.max(open, close) + base * 0.0004;
-      const low = Math.min(open, close) - base * 0.0004;
+      const open = base;
+      const close = base;
+      const high = base + flatWick;
+      const low = base - flatWick;
       const candleTs = now - i * 15 * 60000;
       list.push({
         time: new Date(candleTs).toISOString(),
@@ -192,9 +190,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
         high,
         low,
         close,
-        volume: Math.round(1400 + Math.abs(Math.sin(i * 1.3)) * 1800),
+        volume: 1000,
       });
-      cur = close;
     }
     return list;
   }, [candles, pair]);
@@ -759,7 +756,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
           ) : (
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>LIVE STREAMING · WSS {latencyMs}ms</span>
+              <span>{latencyMs > 0 ? `LIVE STREAMING · WSS ${Math.round(latencyMs)}ms` : 'LIVE STREAMING · SSOT SYNC'}</span>
             </div>
           )}
         </div>

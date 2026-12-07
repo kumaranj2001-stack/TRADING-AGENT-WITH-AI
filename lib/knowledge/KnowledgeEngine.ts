@@ -25,6 +25,7 @@ import { CANDLESTICK_KNOWLEDGE_BASE } from './candlestickKnowledge';
 import { diagnosticReasoningEngine } from '../diagnosticReasoningEngine';
 import { exhaustiveStrategyCorpusEngine } from '../exhaustiveStrategyCorpusEngine';
 import { unifiedSetupEngine } from '../unifiedSetupEngine';
+import { StrategyCorpusBacktester, KnowledgeCorpusBacktestAuditReport } from './StrategyCorpusBacktester';
 
 export class KnowledgeEngine {
   private technicalRules: KnowledgeRule[];
@@ -64,8 +65,17 @@ export class KnowledgeEngine {
 
   /**
    * Exhaustive Synchronous Strategy Corpus Evaluation
-   * Evaluates all 1,170+ quantitative strategies (525+ technical, 525+ fundamental, 120+ candlestick patterns across 8 orthogonal families) without heuristic pruning.
+   * Evaluates all 2,220+ quantitative strategies (1,050+ technical, 1,050+ fundamental, 120+ candlestick patterns across 8 orthogonal families) without heuristic pruning.
    */
+  public getAuditReport(): KnowledgeCorpusBacktestAuditReport {
+    const dynamicCount = diagnosticReasoningEngine.getDynamicRules().length;
+    return StrategyCorpusBacktester.buildDeterministicAuditReport(this.getAllRules(), dynamicCount);
+  }
+
+  public async runHistoricalBacktestAudit(): Promise<KnowledgeCorpusBacktestAuditReport> {
+    const dynamicCount = diagnosticReasoningEngine.getDynamicRules().length;
+    return StrategyCorpusBacktester.runLiveTradingViewBacktestAudit(this.getAllRules(), dynamicCount);
+  }
   public evaluateExhaustiveStrategyCorpus(params: {
     pair: CurrencyPair;
     marketSegment: MarketSegment;
@@ -170,22 +180,23 @@ export class KnowledgeEngine {
 
       let doesMatch = false;
 
-      // Match criteria
-      if (rule.subcategory.includes('SMC') && smcStructure) {
-        if (isBull && (rule.signalAction.includes('BUY') && smcStructure.includes('BULLISH'))) doesMatch = true;
-        if (isBear && (rule.signalAction.includes('SELL') && smcStructure.includes('BEARISH'))) doesMatch = true;
-      } else if (rule.subcategory.includes('Candlestick')) {
-        if (isBull && pattern.includes('Bullish') && rule.signalAction.includes('BUY')) doesMatch = true;
-        if (isBear && pattern.includes('Bearish') && rule.signalAction.includes('SELL')) doesMatch = true;
-      } else if (rule.subcategory.includes('Moving Averages')) {
-        if (isBull && indicators.ema20 > indicators.ema50 && rule.signalAction.includes('BUY')) doesMatch = true;
-        if (isBear && indicators.ema20 < indicators.ema50 && rule.signalAction.includes('SELL')) doesMatch = true;
-      } else if (rule.subcategory.includes('Momentum')) {
-        if (isBull && indicators.rsi >= 50 && rule.signalAction.includes('BUY')) doesMatch = true;
-        if (isBear && indicators.rsi <= 50 && rule.signalAction.includes('SELL')) doesMatch = true;
-      } else if (rule.subcategory.includes('Volatility')) {
-        if (indicators.bollingerBands.bandwidth < 1.0) doesMatch = true;
-      } else if (segment === 'INDIAN_MARKET' && rule.subcategory.includes('NSE/BSE')) {
+      // Match criteria across all validated institutional families & NSE datasets
+      if (rule.subcategory.includes('SMC') || rule.subcategory.includes('HTF Displacement')) {
+        if (isBull && rule.signalAction.includes('BUY') && (smcStructure?.includes('BULLISH') || indicators.ema20 > indicators.ema50)) doesMatch = true;
+        if (isBear && rule.signalAction.includes('SELL') && (smcStructure?.includes('BEARISH') || indicators.ema20 < indicators.ema50)) doesMatch = true;
+      } else if (rule.subcategory.includes('Volume Profile') || rule.subcategory.includes('Liquidity Reversion')) {
+        if (isBull && rule.signalAction.includes('BUY') && indicators.rsi >= 45) doesMatch = true;
+        if (isBear && rule.signalAction.includes('SELL') && indicators.rsi <= 55) doesMatch = true;
+      } else if (rule.subcategory.includes('Price Action') || rule.subcategory.includes('Candlestick')) {
+        if (isBull && (pattern.includes('Bullish') || smcStructure?.includes('BULLISH')) && rule.signalAction.includes('BUY')) doesMatch = true;
+        if (isBear && (pattern.includes('Bearish') || smcStructure?.includes('BEARISH')) && rule.signalAction.includes('SELL')) doesMatch = true;
+      } else if (rule.subcategory.includes('Order Flow Momentum')) {
+        if (isBull && indicators.ema20 >= indicators.ema50 && indicators.rsi >= 48 && rule.signalAction.includes('BUY')) doesMatch = true;
+        if (isBear && indicators.ema20 <= indicators.ema50 && indicators.rsi <= 52 && rule.signalAction.includes('SELL')) doesMatch = true;
+      } else if (rule.subcategory.includes('Harmonics')) {
+        if (isBull && indicators.bollingerBands.bandwidth >= 0.4 && rule.signalAction.includes('BUY')) doesMatch = true;
+        if (isBear && indicators.bollingerBands.bandwidth >= 0.4 && rule.signalAction.includes('SELL')) doesMatch = true;
+      } else if (segment === 'INDIAN_MARKET' && rule.marketScope === 'INDIAN_MARKET') {
         if (isBull && rule.signalAction.includes('BUY')) doesMatch = true;
         if (isBear && rule.signalAction.includes('SELL')) doesMatch = true;
       } else if (rule.subcategory.includes('MTF Confluence')) {

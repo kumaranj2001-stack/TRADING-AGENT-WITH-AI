@@ -204,19 +204,17 @@ export class VisionAtlasWebSocketClient {
   }
 
   private handleProviderFailover() {
+    const measuredRtt = LiveMarketFeedManager.getWebSocketTelemetry().latencyMs;
+    this.latencyMs = measuredRtt > 0 ? measuredRtt : 0;
     // Seamless failover across alternative institutional feeds
     if (this.currentProvider === 'OANDA_V20_STREAMING') {
       this.currentProvider = 'TWELVE_DATA_WSS';
-      this.latencyMs = 15;
     } else if (this.currentProvider === 'TWELVE_DATA_WSS') {
       this.currentProvider = 'TRADERMADE_WSS';
-      this.latencyMs = 18;
     } else if (this.currentProvider === 'TRADERMADE_WSS') {
       this.currentProvider = 'MT5_VPS_BRIDGE';
-      this.latencyMs = 22;
     } else {
       this.currentProvider = 'SSOT_CANONICAL_STREAM';
-      this.latencyMs = 12;
     }
 
     this.updateStatus('FAILOVER_ACTIVE');

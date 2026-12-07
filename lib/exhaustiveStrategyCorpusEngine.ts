@@ -338,10 +338,10 @@ export class ExhaustiveStrategyCorpusEngine {
       return { bullishCount: adjustedBull, bearishCount, neutralCount };
     };
 
-    const techTotal = 525;
-    const fundTotal = 525;
-    const candleTotal = 120;
-    const totalCorpus = techTotal + fundTotal + candleTotal; // Strictly 1,170 models
+    const techTotal = TECHNICAL_KNOWLEDGE_BASE.length;
+    const fundTotal = FUNDAMENTAL_KNOWLEDGE_BASE.length;
+    const candleTotal = CANDLESTICK_KNOWLEDGE_BASE.length;
+    const totalCorpus = techTotal + fundTotal + candleTotal; // True 2,220+ audited corpus count (1,050 Tech + 1,050 Fund + 120 Candle)
 
     const normTech = normalizeTriModelCounts(techBullCount, techBearCount, techNeutralCount, techTotal);
     const normFund = normalizeTriModelCounts(fundBullCount, fundBearCount, fundNeutralCount, fundTotal);

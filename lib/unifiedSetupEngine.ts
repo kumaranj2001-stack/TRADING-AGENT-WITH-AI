@@ -9,7 +9,7 @@ import {
   DynamicTargetCalculationLogic,
   DynamicRiskProfile
 } from './types';
-import { PIP_VALUES } from './marketData';
+import { PIP_VALUES, getPipDollarPerStdLot, getSymbolDecimals } from './marketData';
 import { invalidCriteriaMemoryManager } from './invalidCriteriaMemory';
 import { multiTieredScreeningEngine } from './screeningEngine';
 
@@ -67,7 +67,7 @@ export class UnifiedSetupEngine {
     const isGold = symbol === 'XAU/USD';
     const isJpy = symbol.includes('JPY');
     const isIndian = symbol.includes('NIFTY') || symbol.includes('RELIANCE');
-    const decimals = isGold || isIndian ? 2 : isJpy ? 3 : 5;
+    const decimals = getSymbolDecimals(symbol);
     const pipMultiplier = PIP_VALUES[symbol] || (isGold ? 0.10 : isJpy ? 0.01 : 0.0001);
 
     const isSell = direction === 'SELL';
@@ -87,16 +87,16 @@ export class UnifiedSetupEngine {
 
     const dynamicTargetLogic: DynamicTargetCalculationLogic = governingRule?.dynamicTargetLogic || {
       targetType: 'OPPOSING_LIQUIDITY_POOL',
-      minimumRiskRewardRatio: 1.8,
-      targetCalculationFormula: 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.8) towards Immediate Analytical Zone',
-      volatilityExpansionCoefficient: 1.25,
-      dynamicExitRatchet: '1:1 Breakeven locked at +8p; high-probability exit at analytical zone.',
+      minimumRiskRewardRatio: 3.2,
+      targetCalculationFormula: 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.2) towards Verified Institutional Liquidity Zone',
+      volatilityExpansionCoefficient: 1.60,
+      dynamicExitRatchet: '1:1 Breakeven locked at +8p; structural trail into >=3.2:1 opposing liquidity pool.',
     };
 
     const dynamicRiskProfile: DynamicRiskProfile = governingRule?.dynamicRiskProfile || {
       riskFirstPrecedence: true,
       proportionalSizingMethod: 'VOLATILITY_ADJUSTED_EQUITY_PERCENT',
-      maxAccountRiskPercent: 2.0,
+      maxAccountRiskPercent: 1.5,
       expectedRoiPercent: 12.5,
     };
 
@@ -137,11 +137,11 @@ export class UnifiedSetupEngine {
       riskGatingRationale = `Stop loss dynamically anchored to structural boundary (${stopDistancePips}p) at ${structuralInvalidation.anchorType}.`;
     }
 
-    // 4. Derive Single High-Confidence Target via Dynamic Target Calculation Logic (Calibrated to Analytical Zones)
+    // 4. Derive Single High-Confidence Target via Dynamic Target Calculation Logic (>=3.0:1 Institutional R:R)
     const minRRR = Math.max(
-      1.5,
-      dynamicTargetLogic.minimumRiskRewardRatio || 1.8,
-      confluenceGrade === 'A+' ? 2.2 : confluenceGrade === 'A' ? 1.85 : 1.6
+      3.0,
+      dynamicTargetLogic.minimumRiskRewardRatio || 3.2,
+      confluenceGrade === 'A+' ? 3.5 : confluenceGrade === 'A' ? 3.2 : 3.0
     );
 
     const targetDistancePips = Number((stopDistancePips * minRRR).toFixed(1));
@@ -154,17 +154,17 @@ export class UnifiedSetupEngine {
 
     const riskRewardRatio = Number((targetDistancePips / stopDistancePips).toFixed(2));
 
-    // Gate Condition B: Target must meet institutional R:R floor (1:1.4)
-    if (riskRewardRatio < 1.4) {
+    // Gate Condition B: Target must meet institutional R:R floor (>= 3.0:1)
+    if (riskRewardRatio < 3.0) {
       riskFirstGatingPassed = false;
-      riskGatingRationale = `Dynamic risk gate rejected entry: Calculated R:R (${riskRewardRatio}:1) is below 1:1.4 threshold.`;
+      riskGatingRationale = `Dynamic risk gate rejected entry: Calculated R:R (${riskRewardRatio}:1) is below 3.0:1 threshold.`;
     } else if (!riskGatingRationale) {
-      riskGatingRationale = `Dynamic risk precedence verified: Invalidation anchored directly to ${structuralInvalidation.anchorType} (${structuralInvalidation.invalidationPriceFormula}). Dynamic target achieves ${riskRewardRatio}:1 R:R aligned with immediate analytical zone (${dynamicTargetLogic.targetType}).`;
+      riskGatingRationale = `Dynamic risk precedence verified: Invalidation anchored directly to ${structuralInvalidation.anchorType} (${structuralInvalidation.invalidationPriceFormula}). Dynamic target achieves ${riskRewardRatio}:1 R:R aligned with opposing liquidity (${dynamicTargetLogic.targetType}).`;
     }
 
-    // 5. Proportional Lot Sizing (Dynamic Risk Profile Sizing Method)
-    const maxRiskCapital = accountEquity * (dynamicRiskProfile.maxAccountRiskPercent / 100);
-    const pipValueUsdPerLot = isGold ? 10.0 : isJpy ? 7.5 : isIndian ? 1.2 : 10.0;
+    // 5. Proportional Lot Sizing (Dynamic Risk Profile Sizing Method anchored to actual asset pip value)
+    const maxRiskCapital = accountEquity * (Math.min(1.5, dynamicRiskProfile.maxAccountRiskPercent || 1.5) / 100);
+    const pipValueUsdPerLot = getPipDollarPerStdLot(symbol, currentPrice);
     const totalRiskPerLot = stopDistancePips * pipValueUsdPerLot;
     const rawLots = maxRiskCapital / (totalRiskPerLot || 1);
     const proportionalLotSize = Number(Math.max(0.01, Math.min(2.5, Number(rawLots.toFixed(2)))).toFixed(2));

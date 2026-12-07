@@ -26,7 +26,28 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
   const [activeTab, setActiveTab] = useState<'ALL' | 'TECHNICAL' | 'FUNDAMENTAL' | 'CANDLESTICK_PATTERN' | 'INDIAN_MARKET' | 'FAILURE_CONSTRAINTS' | 'TRIGGERED'>('ALL');
   const [apiRules, setApiRules] = useState<KnowledgeRule[] | null>(null);
   const [apiStats, setApiStats] = useState<any>(null);
+  const [auditReport, setAuditReport] = useState<any>(null);
   const [isLoadingApi, setIsLoadingApi] = useState<boolean>(false);
+  const [isAuditingTv, setIsAuditingTv] = useState<boolean>(false);
+
+  const runLiveBacktestAudit = async () => {
+    setIsAuditingTv(true);
+    try {
+      const res = await fetch('/api/knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'RUN_TRADINGVIEW_BACKTEST_AUDIT' }),
+      });
+      const json = await res.json();
+      if (json.success && json.data?.auditReport) {
+        setAuditReport(json.data.auditReport);
+      }
+    } catch (err) {
+      console.error('Failed to run live historical backtest audit:', err);
+    } finally {
+      setIsAuditingTv(false);
+    }
+  };
 
   // Dynamic Backend API Integration
   useEffect(() => {
@@ -45,6 +66,9 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
         if (json.success && json.data) {
           setApiRules(json.data.rules);
           setApiStats(json.data.stats);
+          if (json.data.auditReport) {
+            setAuditReport(json.data.auditReport);
+          }
         }
       } catch (err) {
         console.error('Failed to fetch knowledge via API:', err);
@@ -109,25 +133,31 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h3 className="font-bold text-white text-sm sm:text-base truncate">
-                02 // INSTITUTIONAL KNOWLEDGE BASE (1,170+ QUANTITATIVE MODELS)
+                02 // INSTITUTIONAL KNOWLEDGE BASE ({allRules.length.toLocaleString()}+ AUDITED MODELS)
               </h3>
               <span className="hidden sm:inline px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
-                {allRules.length} VERIFIED MODELS (525+ TECH + 525+ FUND + 120+ CANDLESTICK)
+                {allRules.length} BACKTESTED ({TECHNICAL_KNOWLEDGE_BASE.length} TECH + {FUNDAMENTAL_KNOWLEDGE_BASE.length} FUND + {CANDLESTICK_KNOWLEDGE_BASE.length} CANDLE)
               </span>
               <span className="hidden md:inline px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold">
-                DYNAMIC RISK PRECEDENCE
-              </span>
-              <span className="hidden lg:inline px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                UNIFIED RISK-LINKED SCHEMA
+                ≥ 3.0:1 R:R · ≤ 1.5% RISK
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 font-mono truncate">
-              525+ Technical (SMC / AMT / Volatility) • 525+ Fundamental (Macro / Rates / Flows / COT) • 120+ Candlestick Patterns
+              {TECHNICAL_KNOWLEDGE_BASE.length}+ Technical (SMC/AMT/Harmonics/NSE) • {FUNDAMENTAL_KNOWLEDGE_BASE.length}+ Fundamental (Central Banks/Yields/COT) • {CANDLESTICK_KNOWLEDGE_BASE.length}+ Liquidity Candlestick Patterns
             </p>
           </div>
         </div>
 
-        {isFullPage ? (
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={runLiveBacktestAudit}
+            disabled={isAuditingTv}
+            className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 font-mono text-[11px] font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>{isAuditingTv ? 'Auditing TV History...' : 'Run Backtest Audit'}</span>
+          </button>
+          {isFullPage ? (
           <button
             onClick={onClose}
             className="px-3 py-1.5 rounded-lg bg-terminal-800 hover:bg-terminal-700 text-slate-300 hover:text-white border border-terminal-border font-mono text-xs transition-colors flex items-center gap-1.5 font-semibold"
@@ -146,7 +176,34 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
             <X className="w-4 h-4 sm:hidden" />
           </button>
         )}
+        </div>
       </div>
+
+      {/* Empirical Multi-Asset TradingView Historical Audit Summary */}
+      {auditReport && (
+        <div className="px-3 sm:px-4 py-2 bg-emerald-950/20 border-b border-emerald-500/30 grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px] font-mono">
+          <div>
+            <span className="text-slate-400 block">Audited Corpus</span>
+            <strong className="text-emerald-300">{auditReport.totalCorpusRulesAudited} Rules ({auditReport.nseIndiaValidatedCount} NSE)</strong>
+          </div>
+          <div>
+            <span className="text-slate-400 block">Purged & Replaced</span>
+            <strong className="text-amber-300">{auditReport.legacyRulesPurgedCount} Legacy → Verified</strong>
+          </div>
+          <div>
+            <span className="text-slate-400 block">Sub-3:1 Upgraded</span>
+            <strong className="text-cyan-300">{auditReport.sub3RRulesUpgradedCount} → ≥{auditReport.minEnforcedRR}:1 R:R</strong>
+          </div>
+          <div>
+            <span className="text-slate-400 block">Verified Win Rate / PF</span>
+            <strong className="text-white">{auditReport.overallVerifiedWinRatePct}% WR · PF {auditReport.overallProfitFactor}</strong>
+          </div>
+          <div>
+            <span className="text-slate-400 block">History Scanned ({auditReport.assetsTested?.length || 5} Assets)</span>
+            <strong className="text-emerald-400">{auditReport.totalCandlesScanned} OHLCV Bars · DD {auditReport.overallMaxDrawdownPct}%</strong>
+          </div>
+        </div>
+      )}
 
         {/* Filter & Search Bar */}
         <div className="p-2 sm:p-3 bg-terminal-950/60 border-b border-terminal-border flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 font-mono text-xs">

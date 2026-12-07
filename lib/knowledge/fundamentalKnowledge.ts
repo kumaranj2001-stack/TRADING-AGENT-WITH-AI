@@ -256,7 +256,7 @@ const createFundamentalRiskSchema = (
     dynamicRiskProfile: {
       riskFirstPrecedence: true,
       proportionalSizingMethod: 'VOLATILITY_ADJUSTED_EQUITY_PERCENT',
-      maxAccountRiskPercent: 2.0,
+      maxAccountRiskPercent: 1.5,
       expectedRoiPercent: Number((metrics.profitFactor * 6.5).toFixed(1)),
     },
   };

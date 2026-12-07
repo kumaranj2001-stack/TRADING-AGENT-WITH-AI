@@ -98,6 +98,20 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
   const hoverOpenTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastClosedAtRef = useRef<number>(0);
   const prevOpenRef = useRef<boolean>(isOpen);
+  const lastActivatedRef = useRef<{ id: string; at: number } | null>(null);
+
+  const activateNavItem = (item: { id: string; action: () => void }) => {
+    const now = Date.now();
+    if (lastActivatedRef.current && lastActivatedRef.current.id === item.id && now - lastActivatedRef.current.at < 250) {
+      return;
+    }
+    lastActivatedRef.current = { id: item.id, at: now };
+    if (closeTimeoutRef.current) {
+      clearTimeout(closeTimeoutRef.current);
+      closeTimeoutRef.current = null;
+    }
+    item.action();
+  };
 
   const closeDrawerCleanly = () => {
     if (closeTimeoutRef.current) {
@@ -171,7 +185,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
   const handleEdgeProximityEnter = () => {
     if (isOpen) return;
     if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
-    if (Date.now() - lastClosedAtRef.current < 1500) return;
+    if (Date.now() - lastClosedAtRef.current < 350) return;
     if (closeTimeoutRef.current) {
       clearTimeout(closeTimeoutRef.current);
       closeTimeoutRef.current = null;
@@ -182,7 +196,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
     hoverOpenTimeoutRef.current = setTimeout(() => {
       hoverOpenTimeoutRef.current = null;
       if (onOpen) onOpen();
-    }, 350);
+    }, 120);
   };
 
   const handleEdgeProximityLeave = () => {
@@ -649,16 +663,23 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
           className="nav-proximity-trigger group cursor-pointer"
           onMouseEnter={handleEdgeProximityEnter}
           onMouseLeave={handleEdgeProximityLeave}
+          onClick={() => {
+            if (hoverOpenTimeoutRef.current) {
+              clearTimeout(hoverOpenTimeoutRef.current);
+              hoverOpenTimeoutRef.current = null;
+            }
+            if (onOpen) onOpen();
+          }}
           aria-hidden="true"
-          title="Hover cursor near left edge to pull out Navigation Desk"
+          title="Hover cursor near left edge or click to pull out Navigation Desk"
         >
-          <div className="h-full w-1 bg-cyan-400/0 group-hover:bg-cyan-400/60 transition-all duration-300" />
+          <div className="h-full w-1 bg-cyan-400/0 group-hover:bg-cyan-400/60 transition-all duration-150 pointer-events-none" />
         </div>
       )}
 
-      {/* Navigation Drawer Container with Smooth Hardware-Accelerated Sliding */}
+      {/* Navigation Drawer Container with Immediate Hit-Target Responsiveness */}
       <div 
-        className={`fixed inset-0 z-[1000] overflow-hidden transition-all duration-300 ${
+        className={`fixed inset-0 z-[1000] overflow-hidden transition-opacity duration-150 ${
           isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         role="dialog" 
@@ -667,7 +688,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       >
         {/* Backdrop overlay */}
         <div
-          className={`fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity duration-300 ease-out ${
+          className={`fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity duration-150 ease-out ${
             isOpen ? 'opacity-100' : 'opacity-0'
           }`}
           onClick={closeDrawerCleanly}
@@ -677,8 +698,10 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
         {/* Sliding Drawer completely attached to the left */}
         <div 
           onMouseEnter={handleMouseEnterDrawer}
+          onPointerMove={handleMouseEnterDrawer}
+          onPointerDown={handleMouseEnterDrawer}
           onMouseLeave={handleMouseLeaveDrawer}
-          className={`fixed inset-y-0 left-0 max-w-[92vw] w-80 sm:w-[22rem] bg-terminal-900 border-r border-terminal-border shadow-2xl flex flex-col z-[1010] transform transition-transform duration-300 ease-out select-none ${
+          className={`fixed inset-y-0 left-0 max-w-[92vw] w-80 sm:w-[22rem] bg-terminal-900 border-r border-terminal-border shadow-2xl flex flex-col z-[1010] transform transition-transform duration-150 ease-out select-none ${
             isOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
@@ -750,19 +773,26 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
                 <button
                   type="button"
                   key={item.id}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse' && e.button === 0) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      activateNavItem(item);
+                    }
+                  }}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    item.action();
+                    activateNavItem(item);
                   }}
-                  className={`w-full text-left px-3 py-2.5 rounded-lg border transition-all flex items-center gap-3 group ${
+                  className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors duration-100 flex items-center gap-3 group cursor-pointer touch-manipulation ${
                     item.isActive
                       ? item.activeBg
                       : 'bg-terminal-900/60 border-transparent hover:bg-terminal-800/80 hover:border-terminal-border/80 text-slate-300 hover:text-white'
                   }`}
                 >
                   {/* Number Prefix & Icon */}
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 pointer-events-none">
                     <span className="text-[10px] font-mono text-cyan-400 font-bold group-hover:text-cyan-300 transition-colors w-4">
                       {item.number}
                     </span>
@@ -772,7 +802,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
                   </div>
 
                   {/* Label and Subtitle */}
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 pointer-events-none">
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="text-xs sm:text-sm font-bold truncate tracking-tight text-white group-hover:text-cyan-300 transition-colors">
                         {item.label}
@@ -788,7 +818,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
                     </p>
                   </div>
 
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-300 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-300 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
                 </button>
               );
             })}

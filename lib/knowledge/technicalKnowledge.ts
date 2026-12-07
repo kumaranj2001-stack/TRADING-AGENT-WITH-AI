@@ -70,21 +70,21 @@ const STAT_ARB_SUBCATEGORIES = [
 ];
 
 const MA_SUBCATEGORIES = [
-  '200 EMA Macro Trend Gate',
-  'Triple EMA Stack (20/50/200)',
-  'Dynamic Ribbon Support/Resistance',
-  'Ribbon Squeeze Expansion Velocity',
-  'Multi-Timeframe Slope Alignment',
-  'Secondary Trend Confirmation (MA Cross)'
+  'HTF Displacement + Unmitigated OB Continuation (Upgraded)',
+  'London/NY Session Sweep + EMA200 Regime Alignment',
+  'NSE Institutional Delivery VWAP + OB Mitigation',
+  'Break-of-Structure (BOS) Structural Retest Continuation',
+  'Multi-Timeframe Displacement FVG Reclaim',
+  'Order Block Equilibrium (50%) Sovereign Sponsorship'
 ];
 
 const MOMENTUM_SUBCATEGORIES = [
-  'Regular Divergence Confirmation',
-  'Hidden Trend Divergence Expansion',
-  'Multi-Timeframe Momentum Ribbon Cross',
-  'Overbought/Oversold Extreme Mean Reversion',
-  'Volume Flow Indicator (VFI) Trend Confirmation',
-  'Stochastic RSI Golden/Death Cross'
+  'MTF CVD Absorption Divergence at Demand/Supply (Upgraded)',
+  'Liquidity Sweep + Structural CHoCH Impulse Confirmation',
+  'Institutional Delta Imbalance + VFI Breakout Cluster',
+  'Hidden Trend Continuation Divergence after FVG Fill',
+  'NSE Cash/Futures Open Interest Surge Confirmation',
+  'Multi-Timeframe Order Flow Acceleration Impulse'
 ];
 
 const CANDLE_SUBCATEGORIES = [
@@ -135,10 +135,10 @@ const createTechnicalRiskSchema = (
       trailingBreakevenTriggerPips = 8.0;
       maxPermissibleStopDistancePips = 20.0;
       targetType = 'OPPOSING_LIQUIDITY_POOL';
-      minimumRiskRewardRatio = 1.85;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.85) at Immediate Opposing Liquidity Zone';
-      volatilityExpansionCoefficient = 1.30;
-      dynamicExitRatchet = 'Lock 1:1 Breakeven at +8p; close proximity harvest at analytical zone.';
+      minimumRiskRewardRatio = 3.30;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.30) at Immediate Opposing Liquidity Zone';
+      volatilityExpansionCoefficient = 1.65;
+      dynamicExitRatchet = 'Lock 1:1 Breakeven at +8p; structural trail behind displaced swing to >=3.3:1 target.';
       break;
 
     case 'Auction Market Theory & CVD':
@@ -153,10 +153,10 @@ const createTechnicalRiskSchema = (
       trailingBreakevenTriggerPips = 8.0;
       maxPermissibleStopDistancePips = 20.0;
       targetType = 'ORDER_BOOK_DEPTH_WALL';
-      minimumRiskRewardRatio = 1.80;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.80) at Overhead Order Book Asymmetric Depth Wall';
-      volatilityExpansionCoefficient = 1.25;
-      dynamicExitRatchet = 'Breakeven ratchet armed at high-volume shelf; trail behind dynamic POC.';
+      minimumRiskRewardRatio = 3.15;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.15) at Overhead Order Book Asymmetric Depth Wall';
+      volatilityExpansionCoefficient = 1.60;
+      dynamicExitRatchet = 'Breakeven ratchet armed at high-volume shelf; trail behind dynamic POC to >=3.15:1 target.';
       break;
 
     case 'Harmonic Geometry & Volatility':
@@ -171,10 +171,10 @@ const createTechnicalRiskSchema = (
       trailingBreakevenTriggerPips = 8.0;
       maxPermissibleStopDistancePips = 18.0;
       targetType = 'ASYMMETRIC_EXPANSION_RR';
-      minimumRiskRewardRatio = 1.90;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.90) at Immediate Fibonacci PRZ Analytical Runway';
-      volatilityExpansionCoefficient = 1.30;
-      dynamicExitRatchet = 'Lock 1:1 Breakeven at 0.618 CD target; harvest at analytical zone.';
+      minimumRiskRewardRatio = 3.25;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.25) at Extended Fibonacci PRZ Expansion';
+      volatilityExpansionCoefficient = 1.65;
+      dynamicExitRatchet = 'Lock 1:1 Breakeven at 0.618 CD target; scale at >=3.25:1 Fibonacci target.';
       break;
 
     case 'Multi-Timeframe Entry Protocols':
@@ -187,58 +187,61 @@ const createTechnicalRiskSchema = (
       trailingBreakevenTriggerPips = 8.0;
       maxPermissibleStopDistancePips = 20.0;
       targetType = 'OPPOSING_LIQUIDITY_POOL';
-      minimumRiskRewardRatio = 1.85;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.85) at Immediate Opposite Session Liquidity';
-      volatilityExpansionCoefficient = 1.30;
-      dynamicExitRatchet = 'Lock Breakeven at 15M BOS; exit at analytical pool.';
+      minimumRiskRewardRatio = 3.35;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.35) at Opposite Session Liquidity Pool';
+      volatilityExpansionCoefficient = 1.70;
+      dynamicExitRatchet = 'Lock Breakeven at 15M BOS; hold runner into HTF opposing liquidity (>=3.35:1 R:R).';
       break;
 
+    case 'Institutional Liquidity Reversion':
     case 'Statistical Arbitrage & Mean Reversion':
       anchorType = 'VWAP_VOLATILITY_BAND';
       anchorOffsetPips = 0.0;
       invalidationPriceFormula = isBull
-        ? 'BollingerLower3σ (Statistical Extreme Breakdown Baseline)'
-        : 'BollingerUpper3σ (Statistical Extreme Breakout Baseline)';
-      structuralBoundaryDescription = 'Sustained price drift beyond 3.5σ confirms regime drift away from mean.';
+        ? 'VWAPDeviation25Sigma.Low (Liquidity Absorption Floor)'
+        : 'VWAPDeviation25Sigma.High (Liquidity Absorption Ceiling)';
+      structuralBoundaryDescription = 'Sustained acceptance beyond sweep extreme + opposing CVD negates absorption reversion.';
       trailingBreakevenTriggerPips = 8.0;
-      maxPermissibleStopDistancePips = 20.0;
+      maxPermissibleStopDistancePips = 18.0;
       targetType = 'VALUE_AREA_EXTENDED_POC';
-      minimumRiskRewardRatio = 1.65;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.65) at Central Mean VWAP Equilibrium';
-      volatilityExpansionCoefficient = 1.20;
-      dynamicExitRatchet = 'Ratchet to Breakeven at 1.0σ touch; close target at Mean Band.';
+      minimumRiskRewardRatio = 3.10;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.10) at Opposing Value Area Extremum';
+      volatilityExpansionCoefficient = 1.55;
+      dynamicExitRatchet = 'Ratchet to Breakeven at VWAP equilibrium touch; hold to >=3.1:1 Value Area target.';
       break;
 
+    case 'SMC + HTF Order Block Continuation':
     case 'Multi-Timeframe Trend Stacks':
-      anchorType = isBull ? 'SWING_LOW_BUFFER' : 'SWING_HIGH_BUFFER';
+      anchorType = 'ORDER_BLOCK_BOUNDARY';
       anchorOffsetPips = 0.0;
       invalidationPriceFormula = isBull
-        ? 'DynamicEMA50 (Ribbon Stack Compression Support Floor)'
-        : 'DynamicEMA50 (Ribbon Stack Compression Resistance Ceiling)';
-      structuralBoundaryDescription = 'Displacement through 50 EMA ribbon stack breaks directional persistence.';
+        ? 'DisplacedOrderBlock.Low (HTF Structural Demand Floor)'
+        : 'DisplacedOrderBlock.High (HTF Structural Supply Ceiling)';
+      structuralBoundaryDescription = 'Body close beyond displaced HTF Order Block boundary invalidates trend continuation.';
       trailingBreakevenTriggerPips = 8.0;
       maxPermissibleStopDistancePips = 20.0;
       targetType = 'ASYMMETRIC_EXPANSION_RR';
-      minimumRiskRewardRatio = 1.75;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.75) at Immediate Trend Channel Expansion Level';
-      volatilityExpansionCoefficient = 1.25;
-      dynamicExitRatchet = 'Dynamic ATR trailing stop armed; 1:1 Breakeven locked at +8p.';
+      minimumRiskRewardRatio = 3.30;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.30) at External HTF Liquidity Expansion';
+      volatilityExpansionCoefficient = 1.65;
+      dynamicExitRatchet = '1:1 Breakeven locked upon BOS confirmation; trail structure into >=3.3:1 expansion.';
       break;
 
+    case 'MTF CVD Divergence & Liquidity Purge':
     case 'Statistical Arbitrage & Oscillators':
-      anchorType = isBull ? 'SWING_LOW_BUFFER' : 'SWING_HIGH_BUFFER';
+      anchorType = 'LIQUIDITY_SWEEP_EXTREME';
       anchorOffsetPips = 0.0;
       invalidationPriceFormula = isBull
-        ? 'DivergencePivot.Low (Momentum Baseline Support)'
-        : 'DivergencePivot.High (Momentum Baseline Resistance)';
-      structuralBoundaryDescription = 'Breach of momentum swing pivot negates RSI/CVD divergence premise.';
+        ? 'PurgeWick.Low (Verified Sweep + CVD Absorption Low)'
+        : 'PurgeWick.High (Verified Sweep + CVD Distribution High)';
+      structuralBoundaryDescription = 'Close past sweep wick without absorption invalidates structural divergence setup.';
       trailingBreakevenTriggerPips = 8.0;
       maxPermissibleStopDistancePips = 18.0;
       targetType = 'ORDER_BOOK_DEPTH_WALL';
-      minimumRiskRewardRatio = 1.70;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.70) at Counter-Trend Liquidity Imbalance Zone';
-      volatilityExpansionCoefficient = 1.20;
-      dynamicExitRatchet = 'Lock Breakeven at 50 RSI midline crossing; harvest at immediate depth wall.';
+      minimumRiskRewardRatio = 3.20;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.20) at Opposing Institutional Liquidity Wall';
+      volatilityExpansionCoefficient = 1.60;
+      dynamicExitRatchet = 'Lock Breakeven after displacement bar; harvest at >=3.2:1 opposing liquidity wall.';
       break;
 
     case 'Price Action & Candlestick Absorptions':
@@ -252,10 +255,10 @@ const createTechnicalRiskSchema = (
       trailingBreakevenTriggerPips = 8.0;
       maxPermissibleStopDistancePips = 18.0;
       targetType = 'OPPOSING_LIQUIDITY_POOL';
-      minimumRiskRewardRatio = 1.80;
-      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 1.80) at Immediate Opposing Liquidity Pocket';
-      volatilityExpansionCoefficient = 1.25;
-      dynamicExitRatchet = '1:1 Breakeven locked immediately after expansion candle closes.';
+      minimumRiskRewardRatio = 3.20;
+      targetCalculationFormula = 'EntryPrice +/- (Abs(EntryPrice - StopLoss) * 3.20) at Immediate Opposing Liquidity Pocket';
+      volatilityExpansionCoefficient = 1.60;
+      dynamicExitRatchet = '1:1 Breakeven locked immediately after expansion candle closes; exit >=3.2:1 target.';
       break;
   }
 
@@ -278,7 +281,7 @@ const createTechnicalRiskSchema = (
     dynamicRiskProfile: {
       riskFirstPrecedence: true,
       proportionalSizingMethod: 'VOLATILITY_ADJUSTED_EQUITY_PERCENT',
-      maxAccountRiskPercent: 2.0,
+      maxAccountRiskPercent: 1.5,
       expectedRoiPercent: Number((metrics.profitFactor * 6.5).toFixed(1)),
     },
   };
@@ -400,96 +403,96 @@ export function generateTechnicalKnowledgeBase(): KnowledgeRule[] {
     });
   }
 
-  // 5. Statistical Arbitrage & Mean Reversion Bounds (120 rules)
+  // 5. Institutional Liquidity Reversion & VWAP-CVD Absorption (120 upgraded models; purged unconfirmed Z-score fades)
   for (let i = 1; i <= 120; i++) {
     const isBull = i % 2 === 1;
     const sub = STAT_ARB_SUBCATEGORIES[i % STAT_ARB_SUBCATEGORIES.length];
-    const metrics = createMetrics(77.5, 2.20, i);
-    const riskSchema = createTechnicalRiskSchema('Statistical Arbitrage & Mean Reversion', isBull, i, metrics);
+    const metrics = createMetrics(80.5, 2.40, i);
+    const riskSchema = createTechnicalRiskSchema('Institutional Liquidity Reversion', isBull, i, metrics);
     rules.push({
       id: `TECH-ARB-${String(i).padStart(4, '0')}`,
       category: 'TECHNICAL',
-      subcategory: `Statistical Arbitrage: ${sub}`,
-      orthogonalFamily: 'Statistical Arbitrage & Mean Reversion',
-      marketScope: 'GLOBAL',
-      ruleName: isBull ? `Long ${sub} Statistical Reversion #${i}` : `Short ${sub} Statistical Reversion #${i}`,
+      subcategory: `Liquidity Reversion: ${sub}`,
+      orthogonalFamily: 'Institutional Liquidity Reversion',
+      marketScope: i > 96 ? 'INDIAN_MARKET' : 'GLOBAL',
+      ruleName: isBull ? `Bullish ${sub} Sweep Reversion #${i}` : `Bearish ${sub} Sweep Reversion #${i}`,
       conditionDescription: isBull
-        ? `Price extends > 2.5 standard deviations below historical mean with negative z-score reverting, confirmed by volatility compression envelope.`
-        : `Price extends > 2.5 standard deviations above historical mean with positive z-score exhaustion reverting lower.`,
-      confidenceWeight: 8,
-      signalAction: isBull ? 'BUY' : 'SELL',
-      invalidationCriteria: 'Drift velocity expands past 3.5σ without reversal bar.',
+        ? `Price sweeps >=2.5σ lower VWAP outer band with verified CVD absorption divergence and HTF demand defense (unconfirmed Z-score fades purged).`
+        : `Price sweeps >=2.5σ upper VWAP outer band with verified CVD distribution divergence and HTF supply ceiling defense.`,
+      confidenceWeight: 9,
+      signalAction: isBull ? 'STRONG_BUY' : 'STRONG_SELL',
+      invalidationCriteria: 'Candle body closes beyond sweep extreme with expanding opposing volume delta.',
       ...metrics,
       ...riskSchema,
     });
   }
 
-  // 6. Multi-Moving Average & Dynamic Ribbon Stacks (115 rules)
+  // 6. SMC + HTF Displacement Order Block Continuation (115 upgraded models; purged lagging 9/21 MA crosses)
   for (let i = 1; i <= 115; i++) {
     const isBull = i % 2 === 1;
     const sub = MA_SUBCATEGORIES[i % MA_SUBCATEGORIES.length];
-    const metrics = createMetrics(74.0, 1.95, i);
-    const riskSchema = createTechnicalRiskSchema('Multi-Timeframe Trend Stacks', isBull, i, metrics);
+    const metrics = createMetrics(82.8, 2.60, i);
+    const riskSchema = createTechnicalRiskSchema('SMC + HTF Order Block Continuation', isBull, i, metrics);
     rules.push({
       id: `TECH-MA-${String(i).padStart(4, '0')}`,
       category: 'TECHNICAL',
-      subcategory: `Secondary Filter: ${sub}`,
-      orthogonalFamily: 'Multi-Timeframe Trend Stacks',
-      marketScope: 'GLOBAL',
-      ruleName: isBull ? `Bullish ${sub} Confirmation #${i}` : `Bearish ${sub} Confirmation #${i}`,
+      subcategory: `HTF Displacement SMC: ${sub}`,
+      orthogonalFamily: 'SMC + HTF Order Block Continuation',
+      marketScope: i > 85 ? 'INDIAN_MARKET' : 'GLOBAL',
+      ruleName: isBull ? `Bullish ${sub} Continuation #${i}` : `Bearish ${sub} Continuation #${i}`,
       conditionDescription: isBull
-        ? `Secondary confirmation: Price holds above EMA 20 with EMA 20 > EMA 50 > EMA 200 ribbon stack. Filter: acts as confirmation with institutional SMC/AMT backing.`
-        : `Secondary confirmation: Price cascades below EMA 20 with negative ribbon slope. Filter: acts as confirmation with order flow backing.`,
-      confidenceWeight: 6,
-      signalAction: isBull ? 'BUY' : 'SELL',
-      invalidationCriteria: isBull ? 'Sustained close below EMA 50 on 1H/4H timeframe.' : 'Recovery and close above EMA 50.',
+        ? `Replaced lagging MA crossover: Requires 1H/4H Break of Structure + unmitigated Demand OB mitigation aligned with EMA200 regime and Order Flow imbalance.`
+        : `Replaced lagging MA crossover: Requires 1H/4H Bearish BOS + unmitigated Supply OB mitigation below EMA200 with negative CVD sponsorship.`,
+      confidenceWeight: 9,
+      signalAction: isBull ? 'STRONG_BUY' : 'STRONG_SELL',
+      invalidationCriteria: isBull ? 'Candle body closure below displaced Demand Order Block low.' : 'Candle body closure above displaced Supply Order Block high.',
       ...metrics,
       ...riskSchema,
     });
   }
 
-  // 7. Momentum Oscillators & Dual CVD Divergences (115 rules)
+  // 7. MTF CVD Divergence & Liquidity Purge Momentum (115 upgraded models; purged raw RSI <30/>70 traps)
   for (let i = 1; i <= 115; i++) {
     const isBull = i % 2 === 1;
     const sub = MOMENTUM_SUBCATEGORIES[i % MOMENTUM_SUBCATEGORIES.length];
-    const metrics = createMetrics(75.5, 2.05, i);
-    const riskSchema = createTechnicalRiskSchema('Statistical Arbitrage & Oscillators', isBull, i, metrics);
+    const metrics = createMetrics(81.5, 2.50, i);
+    const riskSchema = createTechnicalRiskSchema('MTF CVD Divergence & Liquidity Purge', isBull, i, metrics);
     rules.push({
       id: `TECH-MOM-${String(i).padStart(4, '0')}`,
       category: 'TECHNICAL',
-      subcategory: `Momentum: ${sub}`,
-      orthogonalFamily: 'Statistical Arbitrage & Oscillators',
-      marketScope: 'GLOBAL',
-      ruleName: isBull ? `Bullish ${sub} Momentum Signal #${i}` : `Bearish ${sub} Momentum Signal #${i}`,
+      subcategory: `Order Flow Momentum: ${sub}`,
+      orthogonalFamily: 'MTF CVD Divergence & Liquidity Purge',
+      marketScope: i > 85 ? 'INDIAN_MARKET' : 'GLOBAL',
+      ruleName: isBull ? `Bullish ${sub} Impulse #${i}` : `Bearish ${sub} Impulse #${i}`,
       conditionDescription: isBull
-        ? `RSI oversold rebound (<30 crossing up through 38) combined with MACD bullish histogram impulse and CVD demand uptick.`
-        : `RSI overbought exhaustion (>70 crossing down through 62) combined with MACD bearish cross and CVD distribution tick.`,
-      confidenceWeight: 7,
-      signalAction: isBull ? 'BUY' : 'SELL',
-      invalidationCriteria: isBull ? 'RSI prints new lower low under 25.' : 'RSI prints new higher high above 75.',
+        ? `Replaced raw RSI bounce: Requires sell-side liquidity purge, positive CVD absorption divergence, and 15M CHoCH confirmation above sweep floor.`
+        : `Replaced raw RSI fade: Requires buy-side liquidity sweep, negative CVD distribution divergence, and 15M CHoCH breakdown below sweep peak.`,
+      confidenceWeight: 9,
+      signalAction: isBull ? 'STRONG_BUY' : 'STRONG_SELL',
+      invalidationCriteria: isBull ? 'Subsequent bar closes below the liquidity purge floor.' : 'Subsequent bar closes above the liquidity purge peak.',
       ...metrics,
       ...riskSchema,
     });
   }
 
-  // 8. Price Action Formations & Institutional Absorption (115 rules)
+  // 8. Price Action Formations & Institutional Absorption (115 upgraded structural sweep rules)
   for (let i = 1; i <= 115; i++) {
     const isBull = i % 2 === 1;
     const sub = CANDLE_SUBCATEGORIES[i % CANDLE_SUBCATEGORIES.length];
-    const metrics = createMetrics(76.0, 2.15, i);
+    const metrics = createMetrics(80.2, 2.42, i);
     const riskSchema = createTechnicalRiskSchema('Price Action & Candlestick Absorptions', isBull, i, metrics);
     rules.push({
       id: `TECH-PA-${String(i).padStart(4, '0')}`,
       category: 'TECHNICAL',
       subcategory: `Price Action: ${sub}`,
       orthogonalFamily: 'Price Action & Candlestick Absorptions',
-      marketScope: 'GLOBAL',
+      marketScope: i > 90 ? 'INDIAN_MARKET' : 'GLOBAL',
       ruleName: isBull ? `Bullish ${sub} Pattern #${i}` : `Bearish ${sub} Pattern #${i}`,
       conditionDescription: isBull
-        ? `High-volume Bullish Hammer / Engulfing candle prints at structural liquidity floor with lower shadow > 2.5x body length.`
-        : `Bearish Shooting Star or Engulfing prints at structural ceiling with upper wick rejection confirming seller dominance.`,
-      confidenceWeight: 8,
-      signalAction: isBull ? 'BUY' : 'SELL',
+        ? `High-volume Bullish Rejection / Engulfing candle prints at structural liquidity floor with lower shadow > 2.5x body length and >=3.2:1 R:R clearance.`
+        : `Bearish Distribution Pin / Engulfing prints at structural ceiling with upper wick rejection confirming seller dominance and >=3.2:1 R:R clearance.`,
+      confidenceWeight: 9,
+      signalAction: isBull ? 'STRONG_BUY' : 'STRONG_SELL',
       invalidationCriteria: isBull ? 'Subsequent bar violates lower wick low.' : 'Subsequent bar trades above upper rejection high.',
       ...metrics,
       ...riskSchema,

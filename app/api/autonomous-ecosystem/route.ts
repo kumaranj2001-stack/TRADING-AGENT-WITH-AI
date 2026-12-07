@@ -123,14 +123,21 @@ export async function POST(req: NextRequest) {
         const timeframe: TimeFrame = body.timeframe || '1h';
         const { candles, livePrice } = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60);
         const currentPrice = candles[candles.length - 1]?.close || livePrice;
+        const derivedCvd = candles.slice(-15).reduce((acc, c) => {
+          const range = Math.max(1e-8, c.high - c.low);
+          return acc + ((c.close - c.open) / range) * (c.volume || 1);
+        }, 0);
+        const derivedSentiment = candles.length >= 2
+          ? Math.max(-1, Math.min(1, ((candles[candles.length - 1].close - candles[0].open) / Math.max(1e-8, candles[0].open)) * 40))
+          : 0;
 
         const trace = await directedStateGraphOrchestrator.executeCycle(
           symbol,
           timeframe,
           candles,
           currentPrice,
-          body.cvd || 150,
-          body.sentiment || 0.2
+          typeof body.cvd === 'number' ? body.cvd : Number(derivedCvd.toFixed(2)),
+          typeof body.sentiment === 'number' ? body.sentiment : Number(derivedSentiment.toFixed(3))
         );
 
         return NextResponse.json({ success: true, trace });

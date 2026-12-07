@@ -638,16 +638,16 @@ const createCandlestickRiskSchema = (
     dynamicTargetLogic: {
       targetType: 'OPPOSING_LIQUIDITY_POOL',
       targetCalculationFormula: isBull
-        ? 'entryPrice + (riskDistance * 1.80)'
-        : 'entryPrice - (riskDistance * 1.80)',
-      minimumRiskRewardRatio: 1.8,
-      volatilityExpansionCoefficient: 1.25,
-      dynamicExitRatchet: 'Lock 1:1 Breakeven at +8p; high-probability exit at immediate analytical zone.'
+        ? 'entryPrice + (riskDistance * 3.20)'
+        : 'entryPrice - (riskDistance * 3.20)',
+      minimumRiskRewardRatio: 3.2,
+      volatilityExpansionCoefficient: 1.60,
+      dynamicExitRatchet: 'Lock 1:1 Breakeven at +8p; structural trail into >=3.2:1 opposing liquidity pool.'
     },
     dynamicRiskProfile: {
       riskFirstPrecedence: true,
       proportionalSizingMethod: 'VOLATILITY_ADJUSTED_EQUITY_PERCENT',
-      maxAccountRiskPercent: 2.0,
+      maxAccountRiskPercent: 1.5,
       expectedRoiPercent: 5.5
     }
   };

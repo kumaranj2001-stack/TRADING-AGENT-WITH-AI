@@ -9,6 +9,7 @@
  */
 
 import { CurrencyPair } from '../types';
+import { computeInstrumentPnlUsd, PIP_VALUES } from '../marketData';
 import { institutionalBrokerBridge, ExecutionReport } from './InstitutionalBrokerBridge';
 
 export type LifecycleActionType = 
@@ -148,11 +149,12 @@ export class ActiveTradeLifecycleManager {
       return { action: 'HOLD_MONITORING', position: null, message: 'Position not found' };
     }
 
-    const pipScale = pos.symbol.includes('JPY') ? 0.01 : pos.symbol.includes('XAU') ? 0.1 : 0.0001;
+    const pipScale = PIP_VALUES[pos.symbol] || (pos.symbol.includes('JPY') ? 0.01 : pos.symbol.includes('XAU') ? 0.1 : 0.0001);
+    const activeLots = pos.currentUnits / 100000;
     pos.currentPrice = currentPrice;
     pos.lastUpdated = Date.now();
 
-    // 1. Update Excursion Metrics (MFE / MAE)
+    // 1. Update Excursion Metrics (MFE / MAE) & Accurate Multi-Asset P&L
     if (currentPrice > pos.highestPriceReached) pos.highestPriceReached = currentPrice;
     if (currentPrice < pos.lowestPriceReached) pos.lowestPriceReached = currentPrice;
 
@@ -161,13 +163,13 @@ export class ActiveTradeLifecycleManager {
       const adversePips = (pos.entryPrice - pos.lowestPriceReached) / pipScale;
       pos.maxFavorableExcursionPips = Math.max(0, favorablePips);
       pos.maxAdverseExcursionPips = Math.max(0, adversePips);
-      pos.unrealizedPnL = ((currentPrice - pos.entryPrice) / pipScale) * 10 * (pos.currentUnits / 100000);
+      pos.unrealizedPnL = computeInstrumentPnlUsd(pos.symbol, 'BUY', activeLots, pos.entryPrice, currentPrice);
     } else {
       const favorablePips = (pos.entryPrice - pos.lowestPriceReached) / pipScale;
       const adversePips = (pos.highestPriceReached - pos.entryPrice) / pipScale;
       pos.maxFavorableExcursionPips = Math.max(0, favorablePips);
       pos.maxAdverseExcursionPips = Math.max(0, adversePips);
-      pos.unrealizedPnL = ((pos.entryPrice - currentPrice) / pipScale) * 10 * (pos.currentUnits / 100000);
+      pos.unrealizedPnL = computeInstrumentPnlUsd(pos.symbol, 'SELL', activeLots, pos.entryPrice, currentPrice);
     }
 
     // 2. CHECK STRUCTURAL INVALIDATION (Immediate Market Exit)

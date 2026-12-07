@@ -1,5 +1,5 @@
 import { Candle, CurrencyPair, RiskVerdict, TimeFrame } from '../types';
-import { PIP_VALUES } from '../marketData';
+import { PIP_VALUES, getSymbolDecimals } from '../marketData';
 import { computeTechnicalIndicators } from '../indicators';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { unifiedLedgerService } from '../ledger/UnifiedLedgerService';
@@ -9,7 +9,9 @@ export interface HistoricalReplayTradeResult {
   pair: CurrencyPair;
   timeframe: TimeFrame;
   barIndex: number;
+  exitBarIndex: number;
   barTime: string;
+  exitTime: string;
   action: 'BUY' | 'SELL' | 'NO_TRADE';
   riskVerdict: RiskVerdict;
   lots: number;
@@ -17,6 +19,7 @@ export interface HistoricalReplayTradeResult {
   exitPrice: number;
   stopLoss: number;
   takeProfit: number;
+  riskRewardRatio: number;
   pnlUsd: number;
   outcome: 'WIN' | 'LOSS' | 'SCRATCH';
   rationale: string;
@@ -69,7 +72,7 @@ function defaultIndicatorReplayEvaluator(params: {
   }
 
   const slDist = atr * 1.5;
-  const tpDist = slDist * 2.1;
+  const tpDist = slDist * 3.1;
   const stopLoss = side === 'SELL' ? price + slDist : price - slDist;
   const takeProfit = side === 'SELL' ? price - tpDist : price + tpDist;
 
@@ -101,7 +104,7 @@ function defaultIndicatorReplayEvaluator(params: {
     lots,
     stopLoss,
     takeProfit,
-    rationale: `Historical bar EMA/RSI confluence (${confidence}%), R:R 2.1:1 within drawdown cap`,
+    rationale: `Historical bar EMA/SMC confluence (${confidence}%), R:R 3.1:1 within drawdown cap`,
   };
 }
 
@@ -185,7 +188,9 @@ export function runHistoricalCandleReplay(
         pair,
         timeframe,
         barIndex: i,
+        exitBarIndex: i,
         barTime: bar.time,
+        exitTime: bar.time,
         action: 'NO_TRADE',
         riskVerdict: 'VETOED',
         lots: 0,
@@ -193,6 +198,7 @@ export function runHistoricalCandleReplay(
         exitPrice: bar.close,
         stopLoss: signal.stopLoss,
         takeProfit: signal.takeProfit,
+        riskRewardRatio: 0,
         pnlUsd: 0,
         outcome: 'SCRATCH',
         rationale: signal.rationale,
@@ -259,20 +265,26 @@ export function runHistoricalCandleReplay(
       barTime: candles[exitBar]?.time || bar.time,
     });
 
-    const decimals = pair.includes('JPY') ? 3 : pair === 'XAU/USD' ? 2 : 5;
+    const decimals = getSymbolDecimals(pair);
+    const slDistAbs = Math.max(pipVal, Math.abs(effectiveEntry - sl));
+    const tpDistAbs = Math.abs(tp - effectiveEntry);
+    const rrRatio = Number((tpDistAbs / slDistAbs).toFixed(2));
     results.push({
       scenarioName: `Bar #${i}->#${exitBar} (${bar.time}) [${signal.confidence}% conf]`,
       pair,
       timeframe,
       barIndex: i,
+      exitBarIndex: exitBar,
       barTime: bar.time,
+      exitTime: candles[exitBar]?.time || bar.time,
       action: side,
       riskVerdict: signal.riskVerdict,
       lots,
       entryPrice: Number(effectiveEntry.toFixed(decimals)),
       exitPrice: Number(exitPrice.toFixed(decimals)),
-      stopLoss: sl,
-      takeProfit: tp,
+      stopLoss: Number(sl.toFixed(decimals)),
+      takeProfit: Number(tp.toFixed(decimals)),
+      riskRewardRatio: rrRatio,
       pnlUsd: pnl,
       outcome,
       rationale: signal.rationale,

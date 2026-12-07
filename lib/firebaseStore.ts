@@ -13,6 +13,27 @@ import {
  * Replaces client-side browser storage persistence with Cloud Firestore + in-memory cache.
  */
 const inMemoryCache = new Map<string, unknown>();
+let firestorePermissionBlocked = false;
+
+export function isPermissionDeniedError(err: any): boolean {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('permission-denied') || msg.includes('insufficient permissions');
+}
+
+export function isFirestorePermissionBlocked(): boolean {
+  return firestorePermissionBlocked;
+}
+
+export function markFirestorePermissionBlocked(err?: any): void {
+  if (!err || isPermissionDeniedError(err)) {
+    firestorePermissionBlocked = true;
+  }
+}
+
+export function resetFirestorePermissionBlock(): void {
+  firestorePermissionBlocked = false;
+}
 
 export function cleanForFirestore<T>(data: T): any {
   if (data === undefined) return null;
@@ -48,7 +69,7 @@ export function writeFirestoreDoc(
   merge: boolean = true
 ): Promise<void> {
   inMemoryCache.set(`${collectionName}/${docId}`, payload);
-  if (!db || typeof window === 'undefined') return Promise.resolve();
+  if (!db || typeof window === 'undefined' || firestorePermissionBlocked) return Promise.resolve();
   try {
     const cleaned = cleanForFirestore(
       typeof payload === 'object' && payload !== null && !Array.isArray(payload)
@@ -58,9 +79,17 @@ export function writeFirestoreDoc(
     return setDoc(doc(db, collectionName, docId), cleaned, { merge })
       .then(() => undefined)
       .catch((err) => {
+        if (isPermissionDeniedError(err)) {
+          firestorePermissionBlocked = true;
+          return;
+        }
         console.warn(`Firestore write notice (${collectionName}/${docId}):`, err?.message || err);
       });
   } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      firestorePermissionBlocked = true;
+      return Promise.resolve();
+    }
     console.warn(`Firestore write setup notice (${collectionName}/${docId}):`, err?.message || err);
     return Promise.resolve();
   }
@@ -70,7 +99,7 @@ export async function readFirestoreDoc<T>(
   collectionName: string,
   docId: string
 ): Promise<T | null> {
-  if (!db || typeof window === 'undefined') {
+  if (!db || typeof window === 'undefined' || firestorePermissionBlocked) {
     return (inMemoryCache.get(`${collectionName}/${docId}`) as T) || null;
   }
   try {
@@ -82,7 +111,11 @@ export async function readFirestoreDoc<T>(
       return value;
     }
   } catch (err: any) {
-    console.warn(`Firestore read notice (${collectionName}/${docId}):`, err?.message || err);
+    if (isPermissionDeniedError(err)) {
+      firestorePermissionBlocked = true;
+    } else {
+      console.warn(`Firestore read notice (${collectionName}/${docId}):`, err?.message || err);
+    }
   }
   return (inMemoryCache.get(`${collectionName}/${docId}`) as T) || null;
 }
@@ -92,11 +125,15 @@ export async function deleteFirestoreDoc(
   docId: string
 ): Promise<void> {
   inMemoryCache.delete(`${collectionName}/${docId}`);
-  if (!db) return;
+  if (!db || firestorePermissionBlocked) return;
   try {
     await deleteDoc(doc(db, collectionName, docId));
   } catch (err: any) {
-    console.warn(`Firestore delete notice (${collectionName}/${docId}):`, err?.message || err);
+    if (isPermissionDeniedError(err)) {
+      firestorePermissionBlocked = true;
+    } else {
+      console.warn(`Firestore delete notice (${collectionName}/${docId}):`, err?.message || err);
+    }
   }
 }
 
