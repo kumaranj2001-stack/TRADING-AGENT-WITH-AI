@@ -1364,14 +1364,24 @@ export class SwarmCoordinator {
       const projectedTp =
         rawTp && rawTp > 0 && rawTp !== entryPrice
           ? Number(rawTp.toFixed(decimals))
-          : Number((rawBias === 'SELL' ? entryPrice - fallbackDist * 2.0 : entryPrice + fallbackDist * 2.0).toFixed(decimals));
+          : Number((rawBias === 'SELL' ? entryPrice - fallbackDist * 3.1 : entryPrice + fallbackDist * 3.1).toFixed(decimals));
 
       const slDistance = Math.max(4 * pip, Math.abs(entryPrice - projectedSl));
       const tpDistance = Math.max(6 * pip, Math.abs(projectedTp - entryPrice));
       const rr = Number((sig?.rrRatio && sig.rrRatio > 0 ? sig.rrRatio : tpDistance / slDistance).toFixed(2));
-      const zoneHalfWidth = Math.max(3 * pip, Math.min(slDistance * 0.25, entryPrice * 0.002));
-      const entryZoneMin = Number((entryPrice - zoneHalfWidth).toFixed(decimals));
-      const entryZoneMax = Number((entryPrice + zoneHalfWidth).toFixed(decimals));
+      // Deterministic single-point entry trigger (no min-max entry range bands)
+      const entryZoneMin = entryPrice;
+      const entryZoneMax = entryPrice;
+      const triggerEval = liveMarketAnchorConstraintEngine.evaluateSinglePointTrigger({
+        symbol: pair,
+        direction: rawBias,
+        triggerPrice: entryPrice,
+        livePrice: result.currentPrice,
+      });
+      if (guards.executionAllowed && !triggerEval.triggered && (status === 'EXECUTABLE_HIGH_CONVICTION' || status === 'EXECUTABLE_TIERED_CONVICTION')) {
+        status = 'MONITORING_PULLBACK';
+        statusLabel = 'Monitoring Pullback';
+      }
 
       const projectedLots = !guards.executionAllowed
         ? 0
@@ -1408,6 +1418,8 @@ export class SwarmCoordinator {
         tierPenaltyPoints,
         statusLabel,
         status,
+        triggerStatus: guards.executionAllowed ? triggerEval.status : 'MONITORING',
+        triggerDistancePips: triggerEval.distancePips,
       });
     }
 

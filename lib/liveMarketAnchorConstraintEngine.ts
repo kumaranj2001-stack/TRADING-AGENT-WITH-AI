@@ -334,10 +334,9 @@ export class LiveMarketAnchorConstraintEngine {
     const entryPrice = Number(candidateEntry.toFixed(spec.decimals));
     const entryVariancePips = Number((Math.abs(entryPrice - liveSpot) / spec.pipMultiplier).toFixed(2));
 
-    // Entry Zone boundaries strictly anchored around executable rate
-    const zoneRadius = strictExecutableLock ? maxEntryTolPoints * 0.5 : spec.maxEntryVariancePoints * 0.5;
-    const entryZoneMin = Number((entryPrice - zoneRadius).toFixed(spec.decimals));
-    const entryZoneMax = Number((entryPrice + zoneRadius).toFixed(spec.decimals));
+    // Deterministic single-point entry trigger: collapse min/max band to exact discrete trigger price
+    const entryZoneMin = entryPrice;
+    const entryZoneMax = entryPrice;
 
     // 2. Constrain Stop Loss to tight realistic variance (minStopLossPips to maxStopLossPips)
     let candidateSLDistPips = params.proposedStopLoss && params.proposedStopLoss > 0
@@ -447,6 +446,56 @@ export class LiveMarketAnchorConstraintEngine {
       slPips: scalpSLPips,
       tpPips: scalpTPPips,
       riskRewardRatio: Number((scalpTPPips / scalpSLPips).toFixed(2)),
+    };
+  }
+
+  /**
+   * Deterministic single-point entry trigger evaluator.
+   * Keeps setup in 'MONITORING' state until live tick touches (<= 0.35 pip spread lock)
+   * or crosses the exact trigger threshold, locking directly into 'TRIGGERED'.
+   */
+  public evaluateSinglePointTrigger(params: {
+    symbol: CurrencyPair | string;
+    direction: 'BUY' | 'SELL' | 'HOLD';
+    triggerPrice: number;
+    livePrice: number;
+    previousPrice?: number;
+  }): {
+    triggered: boolean;
+    status: 'TRIGGERED' | 'MONITORING';
+    triggerPrice: number;
+    livePrice: number;
+    distancePips: number;
+  } {
+    const { symbol, direction, triggerPrice, livePrice, previousPrice } = params;
+    const spec = this.getTightVarianceSpec(symbol);
+    const exactTrigger = Number(triggerPrice.toFixed(spec.decimals));
+    const exactLive = Number(livePrice.toFixed(spec.decimals));
+    const distancePips = Number((Math.abs(exactLive - exactTrigger) / spec.pipMultiplier).toFixed(2));
+
+    if (!Number.isFinite(exactTrigger) || !Number.isFinite(exactLive) || exactTrigger <= 0 || exactLive <= 0 || direction === 'HOLD') {
+      return {
+        triggered: false,
+        status: 'MONITORING',
+        triggerPrice: exactTrigger,
+        livePrice: exactLive,
+        distancePips,
+      };
+    }
+
+    const touchTolerance = spec.pipMultiplier * 0.35;
+    const isExactTouch = Math.abs(exactLive - exactTrigger) <= touchTolerance;
+    const hasPrev = typeof previousPrice === 'number' && Number.isFinite(previousPrice) && previousPrice > 0;
+    const crossedUp = hasPrev && (previousPrice as number) < exactTrigger && exactLive >= exactTrigger;
+    const crossedDown = hasPrev && (previousPrice as number) > exactTrigger && exactLive <= exactTrigger;
+    const triggered = isExactTouch || crossedUp || crossedDown;
+
+    return {
+      triggered,
+      status: triggered ? 'TRIGGERED' : 'MONITORING',
+      triggerPrice: exactTrigger,
+      livePrice: exactLive,
+      distancePips,
     };
   }
 }

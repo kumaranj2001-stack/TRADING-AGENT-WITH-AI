@@ -112,7 +112,7 @@ export class ThesisSynthesisWorker {
     const scalingPlan = {
       initialTranchePercent: 50,
       scalingTriggers: [
-        `Deploy 50% initial tranche inside live Entry Zone (${entryZone ? `${entryZone.min} - ${entryZone.max}` : price}).`,
+        `Deploy 50% initial tranche upon exact single-point Entry Trigger hit (${entryZone ? entryZone.min : price}).`,
         `Add 25% second tranche upon ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} candle confirmation toward ${target1}.`,
         `Deploy final 25% upon retest of broken resistance/support level as confirmed hold.`,
       ],

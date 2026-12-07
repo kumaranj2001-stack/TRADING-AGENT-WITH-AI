@@ -119,7 +119,7 @@ class VisionSystemLoggerService {
     const liquiditySweepMet = params.liquiditySweepEvent.toLowerCase().includes('swept') ||
       params.liquiditySweepEvent.toLowerCase().includes('sweep');
     
-    const goldenPocketOverlapMet = params.entryZone.min > 0 && params.entryZone.max > params.entryZone.min;
+    const goldenPocketOverlapMet = params.entryZone.min > 0 && params.entryZone.max >= params.entryZone.min;
     
     const maxProb = Math.max(params.bullishProbability, params.bearishProbability);
     const quantumConfluenceMet = maxProb >= 52;
@@ -179,7 +179,7 @@ class VisionSystemLoggerService {
       },
       anticipatedLiquidityZones: {
         safeZone: { ...params.safeZone, label: 'SAFE ZONE' },
-        entryZone: { ...params.entryZone, label: 'ENTRY ZONE' },
+        entryZone: { min: entryMid, max: entryMid, label: 'ENTRY TRIGGER' },
         cautionZone: { ...params.cautionZone, label: 'CAUTION ZONE' },
         dangerZone: { ...params.dangerZone, label: 'DANGER ZONE' },
       },

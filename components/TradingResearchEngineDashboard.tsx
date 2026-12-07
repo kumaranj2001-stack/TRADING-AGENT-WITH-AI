@@ -1495,11 +1495,11 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 </thead>
                 <tbody className="divide-y divide-terminal-border/40">
                   <tr>
-                    <td className="py-2.5 px-3 font-bold text-cyan-300">ENTRY ZONE</td>
+                    <td className="py-2.5 px-3 font-bold text-cyan-300">ENTRY TRIGGER</td>
                     <td className="py-2.5 px-3 font-bold text-white">
-                      {report.brief.pricing.currency} {formatAssetPrice(report.technical.tradePlan.entryZone.min, report.assetClass, report.symbol)} - {formatAssetPrice(report.technical.tradePlan.entryZone.max, report.assetClass, report.symbol)}
+                      {report.brief.pricing.currency} {formatAssetPrice(report.technical.tradePlan.entryZone.min, report.assetClass, report.symbol)}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-400">Immediate Proximity</td>
+                    <td className="py-2.5 px-3 text-slate-400">Single-Point Trigger</td>
                     <td className="py-2.5 px-3 text-slate-300">{report.technical.tradePlan.entryZone.note}</td>
                   </tr>
                   <tr>

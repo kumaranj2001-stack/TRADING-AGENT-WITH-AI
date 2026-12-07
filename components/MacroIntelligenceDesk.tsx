@@ -1321,14 +1321,14 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono text-xs">
-                  {/* Entry Zone */}
+                  {/* Single-Point Entry Trigger */}
                   <div className="p-2.5 rounded-lg bg-terminal-950 border border-terminal-border">
-                    <span className="text-[10px] text-slate-400 block uppercase">Recommended Entry</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">Single-Point Entry Trigger</span>
                     <span className="text-base font-bold text-white">
                       {formatInstrumentPrice(selectedPair, activeReport.executionParameters.entryZone.recommendedEntry)}
                     </span>
                     <span className="text-[9px] text-cyan-300 block truncate">
-                      OTE Zone: {formatInstrumentPrice(selectedPair, activeReport.executionParameters.entryZone.min)} – {formatInstrumentPrice(selectedPair, activeReport.executionParameters.entryZone.max)}
+                      Exact Execution Level (0-Band Trigger)
                     </span>
                   </div>
 

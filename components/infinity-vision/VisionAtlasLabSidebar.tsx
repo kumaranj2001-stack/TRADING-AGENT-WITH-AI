@@ -104,8 +104,8 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
     const aiContextEn = report
       ? ` Multi-Agent Composite Score is ${report.compositeScore}/100 (Grade ${report.grade}, ${report.signal.replace(/_/g, ' ')}).`
       : '';
-    const textEn = `Institutional Order Flow for ${cleanPair} on ${timeframe} (Live ${activePrice.toFixed(decimals)}): ${vaSnapshot.sweepSummary} with ${vaSnapshot.structureSummary}. Bullish probability is ${vaSnapshot.bullishPct}% vs Bearish ${vaSnapshot.bearishPct}%. Key confluence entry zone sits between ${entryMin} and ${entryMax}; invalidation threshold near ${stopThreshold}.${aiContextEn}`;
-    const textTa = `${cleanPair} ${timeframe} நேரடி பகுப்பாய்வு (விலை ${activePrice.toFixed(decimals)}): ${sweepPrice} இல் பணப்புழக்க ஸ்வீப் கண்டறியப்பட்டது (${vaSnapshot.bullishPct}% Bullish / ${vaSnapshot.bearishPct}% Bearish). ${entryMin} முதல் ${entryMax} வரையிலான பகுதியில் என்ட்ரி மண்டலம் உள்ளது; ஆபத்து எல்லை ${stopThreshold}.`;
+    const textEn = `Institutional Order Flow for ${cleanPair} on ${timeframe} (Live ${activePrice.toFixed(decimals)}): ${vaSnapshot.sweepSummary} with ${vaSnapshot.structureSummary}. Bullish probability is ${vaSnapshot.bullishPct}% vs Bearish ${vaSnapshot.bearishPct}%. Exact single-point entry trigger sits at ${entryMin}; invalidation threshold near ${stopThreshold}.${aiContextEn}`;
+    const textTa = `${cleanPair} ${timeframe} நேரடி பகுப்பாய்வு (விலை ${activePrice.toFixed(decimals)}): ${sweepPrice} இல் பணப்புழக்க ஸ்வீப் கண்டறியப்பட்டது (${vaSnapshot.bullishPct}% Bullish / ${vaSnapshot.bearishPct}% Bearish). ${entryMin} விலையில் துல்லியமான ஒற்றை-புள்ளி என்ட்ரி டிரிக்கர் உள்ளது; ஆபத்து எல்லை ${stopThreshold}.`;
     
     const textToSpeak = selectedLanguage === 'ta' ? textTa : textEn;
     setExplanationText(textToSpeak);

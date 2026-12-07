@@ -2134,6 +2134,8 @@ export interface MarketScannerOpportunity {
   tierPenaltyPoints: number;
   statusLabel: 'Executable High Conviction' | 'Executable Tiered Conviction' | 'Monitoring Pullback' | 'Spread / News Paused';
   status: 'EXECUTABLE_HIGH_CONVICTION' | 'EXECUTABLE_TIERED_CONVICTION' | 'MONITORING_PULLBACK' | 'GUARD_PAUSED';
+  triggerStatus?: 'TRIGGERED' | 'MONITORING';
+  triggerDistancePips?: number;
 }
 
 export interface PositionInvalidationStatus {

@@ -241,10 +241,12 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
             const convictionPct = opp.actionableConvictionScore ?? fallbackConfidence;
             const isBuy = opp.bias.includes('BUY');
             const isSell = opp.bias.includes('SELL');
-            const entryZoneText =
-              typeof opp.entryZoneMin === 'number' && typeof opp.entryZoneMax === 'number'
-                ? `${opp.entryZoneMin} – ${opp.entryZoneMax}`
-                : `${opp.entryPrice ?? opp.price}`;
+            const exactTriggerPrice = opp.entryPrice ?? opp.entryZoneMin ?? opp.price;
+            const triggerState =
+              opp.triggerStatus ??
+              (opp.status === 'EXECUTABLE_HIGH_CONVICTION' || opp.status === 'EXECUTABLE_TIERED_CONVICTION'
+                ? 'TRIGGERED'
+                : 'MONITORING');
 
             return (
               <div
@@ -291,17 +293,24 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
                         Tier Penalty: -{opp.tierPenaltyPoints}%
                       </span>
                     )}
+                    <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                      triggerState === 'TRIGGERED'
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-800 text-amber-300 border-amber-500/40'
+                    }`}>
+                      {triggerState}{typeof opp.triggerDistancePips === 'number' && triggerState === 'MONITORING' ? ` (${opp.triggerDistancePips}p)` : ''}
+                    </span>
                   </div>
 
-                  {/* Projected Execution Plan Strip (Entry Zone, SL, Target, R:R, Lots) */}
+                  {/* Projected Execution Plan Strip (Single-Point Trigger, SL, Target, R:R, Lots) */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1 text-[10px]">
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
                       <span className="text-slate-400 block">Actionable Conviction</span>
                       <strong className="text-cyan-400 text-xs">{convictionPct}%</strong>
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
-                      <span className="text-slate-400 block">Entry Zone</span>
-                      <strong className="text-white text-[11px]">{entryZoneText}</strong>
+                      <span className="text-slate-400 block">Entry Trigger</span>
+                      <strong className="text-white text-[11px]">{exactTriggerPrice}</strong>
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
                       <span className="text-slate-400 block">Stop Loss</span>

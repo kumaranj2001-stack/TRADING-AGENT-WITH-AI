@@ -1041,7 +1041,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                             ${payload?.executionBlueprint.recommendedEntry || payload?.telemetry.currentPrice}
                           </div>
                           <div className="text-[9px] text-slate-500">
-                            ${payload?.executionBlueprint.entryZoneMin} - ${payload?.executionBlueprint.entryZoneMax}
+                            Single-Point Trigger
                           </div>
                         </div>
 
@@ -1900,7 +1900,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
 
               <div className="grid grid-cols-2 gap-2 text-[10px]">
                 <div>
-                  <span className="text-[9px] text-slate-500 uppercase block">Entry Zone</span>
+                  <span className="text-[9px] text-slate-500 uppercase block">Entry Trigger</span>
                   <span className="text-white font-bold">${payload?.executionBlueprint.recommendedEntry}</span>
                 </div>
                 <div>

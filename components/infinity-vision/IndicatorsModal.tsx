@@ -463,7 +463,7 @@ export const IndicatorsModal: React.FC<IndicatorsModalProps> = ({
                   {[
                     { key: 'zones_danger', label: 'Danger Zone (Invalidation ceiling)' },
                     { key: 'zones_caution', label: 'Caution Zone (Mixed structure)' },
-                    { key: 'zones_entry', label: 'Entry Zone (High confluence)' },
+                    { key: 'zones_entry', label: 'Entry Trigger (Exact institutional confluence)' },
                     { key: 'zones_safe', label: 'Safe Zone (Protected low)' },
                   ].map(item => (
                     <div key={item.key} className="flex items-center justify-between">

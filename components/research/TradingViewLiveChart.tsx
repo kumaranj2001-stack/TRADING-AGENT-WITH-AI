@@ -1187,7 +1187,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
                   ? 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300'
                   : 'bg-terminal-950 border-terminal-border text-slate-400 hover:text-slate-200'
               }`}
-              title="Overlay AI Entry Zone, Stop Loss & Targets on Chart.js"
+              title="Overlay AI Single-Point Entry Trigger, Stop Loss & Targets on Chart.js"
             >
               <Crosshair className="w-3 h-3" />
               <span>Levels</span>

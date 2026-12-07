@@ -136,7 +136,7 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
             ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
             : 'bg-terminal-800 border-terminal-border text-slate-200 hover:bg-terminal-700'
         }`}
-        title="Vision Tools: Strategies & Single-Price Entry Zone Overlays"
+        title="Vision Tools: Strategies & Single-Price Entry Trigger Overlays"
         aria-expanded={isOpen}
       >
         <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
@@ -224,7 +224,7 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                   <Crosshair className="w-4 h-4 text-cyan-500 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold flex items-center gap-1.5">
-                      <span>Entry Zone</span>
+                      <span>Entry Triggers</span>
                       <ChevronRight className="w-3 h-3 text-slate-400" />
                     </div>
                     <div className="text-[10px] text-slate-400 truncate">
@@ -305,7 +305,7 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                   className="flex items-center gap-1.5 text-xs font-bold hover:text-cyan-400 transition-colors"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Entry Zone Scanner</span>
+                  <span>Single-Point Trigger Scanner</span>
                 </button>
                 <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/35 text-[9px] font-mono font-bold">
                   2M UNLOCKED

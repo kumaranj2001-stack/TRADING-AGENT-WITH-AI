@@ -151,8 +151,8 @@ export function computeStructuralTradePlan(params: {
       timeframe,
       entryType: 'STANDBY_CONFLICT_HOLD',
       recommendedEntry: roundP(liveSpot),
-      entryZoneMin: roundP(Math.min(val, liveSpot)),
-      entryZoneMax: roundP(Math.max(vah, liveSpot)),
+      entryZoneMin: roundP(liveSpot),
+      entryZoneMax: roundP(liveSpot),
       hardStopLoss: roundP(nearestSwingLow),
       slInvalidationCriterion: `Standby: MTF / Convergence gate unresolved. Key Demand SSL=${roundP(nearestSwingLow)} | Supply BSL=${roundP(nearestSwingHigh)}`,
       slDefiningStructure: {
@@ -210,7 +210,7 @@ export function computeStructuralTradePlan(params: {
     const dist = recommendedEntry - rawStructuralSl;
     const finalRisk = Math.min(maxRiskCap, Math.max(minRiskFloor, dist));
     const hardStopLoss = roundP(recommendedEntry - finalRisk);
-    const entryZoneMin = roundP(Math.max(hardStopLoss + finalRisk * 0.25, Math.min(oteRetrace, val)));
+    const entryZoneMin = recommendedEntry;
     const entryZoneMax = recommendedEntry;
 
     // Multi-tier liquidity targets (>= 1.5R, >= 3.0R, >= 5.0R anchored to opposing BSL/VAH levels)
@@ -293,7 +293,7 @@ export function computeStructuralTradePlan(params: {
   const finalRisk = Math.min(maxRiskCap, Math.max(minRiskFloor, dist));
   const hardStopLoss = roundP(recommendedEntry + finalRisk);
   const entryZoneMin = recommendedEntry;
-  const entryZoneMax = roundP(Math.min(hardStopLoss - finalRisk * 0.25, Math.max(oteRetrace, vah)));
+  const entryZoneMax = recommendedEntry;
 
   const tp1Structural = Math.min(val, nearestSwingLow, recommendedEntry - finalRisk * 1.5);
   const tp2Structural = Math.min(externalSsl, tp1Structural - finalRisk * 0.8, recommendedEntry - finalRisk * 3.0);

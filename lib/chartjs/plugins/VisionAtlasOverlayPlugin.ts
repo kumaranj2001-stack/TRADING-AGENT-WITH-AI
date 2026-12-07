@@ -494,7 +494,7 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
           };
 
           drawEzLine(ez.sweepLevel, `SWEEP (${ez.categoryLabel.toUpperCase()})`, '#a855f7', 'rgba(126, 34, 206, 0.88)', true);
-          drawEzLine(ez.entryTrigger, `EZ ${ez.direction} TRIGGER`, '#22d3ee', 'rgba(14, 116, 144, 0.92)', false);
+          drawEzLine(ez.entryTrigger, `${ez.direction} ENTRY TRIGGER`, '#22d3ee', 'rgba(14, 116, 144, 0.92)', false);
           drawEzLine(ez.tightStopLoss, 'TIGHT EZ SL', '#fb7185', 'rgba(159, 18, 57, 0.90)', true);
           drawEzLine(ez.holdTarget1, `HOLD TP1 (1:${ez.riskReward})`, '#34d399', 'rgba(6, 95, 70, 0.90)', true);
         }

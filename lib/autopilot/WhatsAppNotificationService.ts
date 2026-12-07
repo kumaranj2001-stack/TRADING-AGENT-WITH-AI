@@ -94,7 +94,7 @@ export class WhatsAppNotificationService {
     const modeLabel =
       params.operationMode === 'NOTIFICATION_AND_EXECUTION'
         ? 'EXECUTED + MT5 MIRRORED (0-Drift Lock)'
-        : 'NOTIFICATION ONLY (Entry Zone Alert)';
+        : 'NOTIFICATION ONLY (Single-Point Trigger Alert)';
     const mtfSummary = params.mtfValidation
       ? `MTF Gate: ${params.mtfValidation.alignedCount}/${params.mtfValidation.totalTimeframes} (${params.mtfValidation.perTimeframe
           .map((f) => `${f.timeframe}:${f.bias[0]}`)

@@ -262,26 +262,23 @@ export class TechnicalAnalysisWorker {
     const r1 = resistanceLevels[0].price;
     const r2 = resistanceLevels[1].price;
 
-    let entryMin: number;
-    let entryMax: number;
+    const exactEntry = r(livePrice);
+    const entryMin: number = exactEntry;
+    const entryMax: number = exactEntry;
     let stopLossPrice: number;
     let target1Price: number;
     let target2Price: number;
 
     if (isBullBias) {
-      entryMin = r(Math.max(s1 + (livePrice - s1) * 0.25, livePrice - atr * 0.35));
-      entryMax = r(livePrice + atr * 0.12);
       stopLossPrice = r(Math.min(livePrice - atr * 0.95, Math.max(s1 - atr * 0.25, livePrice - atr * 1.9)));
-      const riskDist = Math.max(livePrice - stopLossPrice, atr * 0.5);
-      target1Price = r(Math.max(r1 >= livePrice + riskDist * 1.4 ? r1 : livePrice + riskDist * 1.85, livePrice + riskDist * 1.65));
-      target2Price = r(Math.max(r2 >= target1Price + riskDist * 0.8 ? r2 : livePrice + riskDist * 2.9, target1Price + riskDist * 1.05));
+      const riskDist = Math.max(exactEntry - stopLossPrice, atr * 0.5);
+      target1Price = r(Math.max(r1 >= exactEntry + riskDist * 3.0 ? r1 : exactEntry + riskDist * 3.1, exactEntry + riskDist * 3.05));
+      target2Price = r(Math.max(r2 >= target1Price + riskDist * 1.1 ? r2 : exactEntry + riskDist * 4.4, target1Price + riskDist * 1.25));
     } else {
-      entryMin = r(livePrice - atr * 0.12);
-      entryMax = r(Math.min(r1 - (r1 - livePrice) * 0.25, livePrice + atr * 0.35));
       stopLossPrice = r(Math.max(livePrice + atr * 0.95, Math.min(r1 + atr * 0.25, livePrice + atr * 1.9)));
-      const riskDist = Math.max(stopLossPrice - livePrice, atr * 0.5);
-      target1Price = r(Math.min(s1 <= livePrice - riskDist * 1.4 ? s1 : livePrice - riskDist * 1.85, livePrice - riskDist * 1.65));
-      target2Price = r(Math.min(s2 <= target1Price - riskDist * 0.8 ? s2 : livePrice - riskDist * 2.9, target1Price - riskDist * 1.05));
+      const riskDist = Math.max(stopLossPrice - exactEntry, atr * 0.5);
+      target1Price = r(Math.min(s1 <= exactEntry - riskDist * 3.0 ? s1 : exactEntry - riskDist * 3.1, exactEntry - riskDist * 3.05));
+      target2Price = r(Math.min(s2 <= target1Price - riskDist * 1.1 ? s2 : exactEntry - riskDist * 4.4, target1Price - riskDist * 1.25));
     }
 
     const stopDistance = r(Math.abs(livePrice - stopLossPrice));
@@ -292,9 +289,9 @@ export class TechnicalAnalysisWorker {
 
     const tradePlan: RealisticTradePlan = {
       entryZone: {
-        min: entryMin,
-        max: entryMax,
-        note: `Immediate-proximity ${isBullBias ? 'Long' : 'Short'} entry anchored to live ${brief.symbol} spot (${brief.pricing.currency} ${livePrice}) on ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} chart.`,
+        min: exactEntry,
+        max: exactEntry,
+        note: `Deterministic single-point ${isBullBias ? 'Long' : 'Short'} trigger anchored to exact ${brief.symbol} level (${brief.pricing.currency} ${exactEntry}) on ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} chart.`,
       },
       stopLoss: {
         price: stopLossPrice,
@@ -416,7 +413,7 @@ export class TechnicalAnalysisWorker {
     const insights = [
       `Live Chart Structure (${brief.chartContext?.timeframe?.toUpperCase() || '1H'}): ${brief.symbol} trading at ${brief.pricing.currency} ${livePrice} (${trendDirection}, EMA alignment: ${emaAlignment}).`,
       `Active Indicator Readings: RSI-14 at ${rsi14} (${rsiCondition}), MACD ${macdCrossover} (Hist ${macdHistogram}), ATR-14 ${atr} (${brief.volatility.atrPercent}%).`,
-      `Immediate Trade Plan: Entry ${entryMin}–${entryMax}, SL ${stopLossPrice} (-${tradePlan.stopLoss.riskPercent}%), T1 ${target1Price} (${rr1}:1 R:R), T2 ${target2Price} (${rr2}:1 R:R).`,
+      `Immediate Trade Plan: Entry Trigger ${exactEntry}, SL ${stopLossPrice} (-${tradePlan.stopLoss.riskPercent}%), T1 ${target1Price} (${rr1}:1 R:R), T2 ${target2Price} (${rr2}:1 R:R).`,
       `Chat Confluence (${transcript.tickerTag}): "${sampleChatMsg.slice(0, 105)}..."`,
     ];
 

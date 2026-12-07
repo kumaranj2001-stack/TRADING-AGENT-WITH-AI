@@ -111,10 +111,11 @@ export class ResearchEngineOrchestrator {
       const atrSafe = Math.max(brief.volatility.atr14 || spot * 0.012, spot * 0.002);
 
       const entryMid = (validTech.tradePlan.entryZone.min + validTech.tradePlan.entryZone.max) / 2;
-      if (!Number.isFinite(entryMid) || Math.abs(entryMid - spot) / spot > maxAllowedDev) {
-        validTech.tradePlan.entryZone.min = roundP(spot - atrSafe * 0.3);
-        validTech.tradePlan.entryZone.max = roundP(spot + atrSafe * 0.15);
-      }
+      const exactTrigger = (!Number.isFinite(entryMid) || Math.abs(entryMid - spot) / spot > maxAllowedDev)
+        ? roundP(spot)
+        : roundP(entryMid);
+      validTech.tradePlan.entryZone.min = exactTrigger;
+      validTech.tradePlan.entryZone.max = exactTrigger;
 
       const sl = validTech.tradePlan.stopLoss.price;
       if (!Number.isFinite(sl) || Math.abs(sl - spot) / spot > maxAllowedDev) {
@@ -294,10 +295,12 @@ export class ResearchEngineOrchestrator {
     // Strict Mathematical Directional Invariant Guard on Research Trade Plan (prevents SELL with TP > SL)
     if (techRes.status === 'SUCCESS' && techRes.tradePlan && brief.pricing.currentPrice > 0) {
       const tp = techRes.tradePlan;
-      const entryRef = ((tp.entryZone.min + tp.entryZone.max) / 2) || brief.pricing.currentPrice;
-      const atrSafe = Math.max(brief.volatility.atr14 || entryRef * 0.012, entryRef * 0.002);
       const dec = brief.assetClass === 'FOREX' && !resolvedSym.includes('JPY') ? 5 : resolvedSym.includes('JPY') || resolvedSym.includes('XAG') ? 3 : 2;
       const rP = (v: number) => Number(v.toFixed(dec));
+      const entryRef = rP(((tp.entryZone.min + tp.entryZone.max) / 2) || brief.pricing.currentPrice);
+      tp.entryZone.min = entryRef;
+      tp.entryZone.max = entryRef;
+      const atrSafe = Math.max(brief.volatility.atr14 || entryRef * 0.012, entryRef * 0.002);
       const finalIsSell = signal === 'CAUTION' || signal === 'AVOID' || (canonSig?.direction === 'SELL');
       if (finalIsSell) {
         if (tp.stopLoss.price <= entryRef) {
@@ -305,11 +308,11 @@ export class ResearchEngineOrchestrator {
           tp.stopLoss.price = rP(entryRef + riskD);
         }
         const riskD = Math.max(atrSafe * 0.5, tp.stopLoss.price - entryRef);
-        if (tp.target1.price >= entryRef) {
-          tp.target1.price = rP(entryRef - riskD * 1.85);
+        if (tp.target1.price >= entryRef - riskD * 2.95) {
+          tp.target1.price = rP(entryRef - riskD * 3.1);
         }
-        if (tp.target2.price >= tp.target1.price) {
-          tp.target2.price = rP(entryRef - riskD * 2.9);
+        if (tp.target2.price >= tp.target1.price - riskD * 0.5) {
+          tp.target2.price = rP(entryRef - riskD * 4.4);
         }
       } else {
         if (tp.stopLoss.price >= entryRef || tp.stopLoss.price <= 0) {
@@ -317,11 +320,11 @@ export class ResearchEngineOrchestrator {
           tp.stopLoss.price = rP(Math.max(entryRef * 0.5, entryRef - riskD));
         }
         const riskD = Math.max(atrSafe * 0.5, entryRef - tp.stopLoss.price);
-        if (tp.target1.price <= entryRef) {
-          tp.target1.price = rP(entryRef + riskD * 1.85);
+        if (tp.target1.price <= entryRef + riskD * 2.95) {
+          tp.target1.price = rP(entryRef + riskD * 3.1);
         }
-        if (tp.target2.price <= tp.target1.price) {
-          tp.target2.price = rP(entryRef + riskD * 2.9);
+        if (tp.target2.price <= tp.target1.price + riskD * 0.5) {
+          tp.target2.price = rP(entryRef + riskD * 4.4);
         }
       }
       const slDist = Math.abs(entryRef - tp.stopLoss.price);

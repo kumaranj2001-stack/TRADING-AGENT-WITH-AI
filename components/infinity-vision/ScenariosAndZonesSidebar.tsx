@@ -242,24 +242,24 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
                 A relatively supportive price-structure area under this scenario. It is NOT guaranteed to be safe.
               </p>
               <ul className="text-[10px] text-slate-600 dark:text-slate-400 space-y-0.5 list-disc pl-3">
-                <li>Below the entry zone with structure intact</li>
+                <li>Below the entry trigger with structure intact</li>
                 <li>Not guaranteed to be safe</li>
               </ul>
             </div>
 
-            {/* 2. ENTRY ZONE CARD */}
+            {/* 2. SINGLE-POINT ENTRY TRIGGER CARD */}
             <div className="p-2.5 rounded-lg border border-cyan-500/50 bg-cyan-500/10 space-y-1.5 shadow-sm">
               <div className="flex items-center justify-between">
                 <span className="font-black text-xs text-cyan-700 dark:text-cyan-400 flex items-center gap-1">
-                  <span>ENTRY ZONE</span>
-                  <span className="px-1 py-0.2 rounded bg-cyan-600 text-white text-[9px] font-bold">HIGH CONF</span>
+                  <span>ENTRY TRIGGER</span>
+                  <span className="px-1 py-0.2 rounded bg-cyan-600 text-white text-[9px] font-bold">EXACT LEVEL</span>
                 </span>
                 <span className="font-mono font-bold text-xs text-cyan-800 dark:text-cyan-300">
-                  {entryMin.toFixed(priceDecimals)} - {entryMax.toFixed(priceDecimals)}
+                  {entryMin.toFixed(priceDecimals)}
                 </span>
               </div>
               <p className="text-[10px] text-slate-600 dark:text-slate-400 italic">
-                A price area where several technical factors align. It is NOT an instruction to enter a trade.
+                Deterministic single-point execution trigger anchored to structural institutional order flow.
               </p>
               <ul className="text-[10px] text-slate-700 dark:text-slate-300 space-y-0.5 list-disc pl-3">
                 <li>Institutional Fair Value Gap - fresh</li>
@@ -282,7 +282,7 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
                 Market structure and technical evidence become mixed here.
               </p>
               <ul className="text-[10px] text-slate-600 dark:text-slate-400 space-y-0.5 list-disc pl-3">
-                <li>Between the entry zone and the invalidation level; structure becomes invalidation risk</li>
+                <li>Between the entry trigger and the invalidation level; structure becomes invalidation risk</li>
                 <li>Width: 1.5 × ATR</li>
               </ul>
             </div>
@@ -355,7 +355,7 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
                 className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white dark:bg-cyan-600 dark:hover:bg-cyan-500 font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-md active:scale-98"
               >
                 <ArrowUpRight className="w-3.5 h-3.5" />
-                <span>SYNC ENTRY ZONE TO TERMINAL</span>
+                <span>SYNC ENTRY TRIGGER TO TERMINAL</span>
               </button>
             )}
           </>

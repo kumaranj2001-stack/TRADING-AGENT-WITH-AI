@@ -113,7 +113,7 @@ export class RiskAssessmentWorker {
         severity: 2,
         likelihood: 3,
         description: 'Off-peak liquidity pockets widen bid/ask spread during session rollovers or earnings prints.',
-        mitigationStrategy: 'Execute within peak session volume windows using limit orders in Entry Zone.',
+        mitigationStrategy: 'Execute within peak session volume windows using single-point limit/stop trigger orders.',
       },
       {
         rank: 5,

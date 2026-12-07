@@ -516,7 +516,7 @@ export class CommunityChatEngine {
     return {
       supports: finalSupports,
       resistances: finalResistances,
-      entryZone: { min: anchorBase * 0.996, max: anchorBase * 1.002 },
+      entryZone: { min: anchorBase, max: anchorBase },
       stopLoss: finalSupports[0] * 0.994,
       targets: finalResistances,
     };

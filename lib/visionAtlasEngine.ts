@@ -208,19 +208,6 @@ export class VisionAtlasLabEngine {
       multiFactorConfluence.compositeScore
     );
 
-    // 12. Seven-Step Choreographed Narration Queue
-    const narrationQueue = this.generateNarrationQueue(
-      symbol,
-      timeframe,
-      livePrice,
-      directionalBias,
-      smcStructure,
-      premiumDiscount,
-      orderBlocks,
-      confidenceBreakdown,
-      executionBlueprint
-    );
-
     // 13. Seven Procedural Synthetic Candle Scenarios (Filtered for High Grade A+ and A setups)
     const scenarioSimulations = this.generateScenarioSimulations(safeCandles, symbol, livePrice, atr, orderBlocks);
 
@@ -257,12 +244,27 @@ export class VisionAtlasLabEngine {
       atr,
     });
     executionBlueprint.recommendedEntry = bpInv.entry;
+    executionBlueprint.entryZoneMin = bpInv.entry;
+    executionBlueprint.entryZoneMax = bpInv.entry;
     executionBlueprint.hardStopLoss = bpInv.stopLoss;
     executionBlueprint.takeProfit1 = bpInv.takeProfit;
     executionBlueprint.riskRewardRatio = bpInv.rrRatio;
     if (canonSig && canonSig.symbol === symbol && canonSig.lotSize > 0) {
       executionBlueprint.recommendedLotSize = canonSig.lotSize;
     }
+
+    // 12. Seven-Step Choreographed Narration Queue (post-invariant parity)
+    const narrationQueue = this.generateNarrationQueue(
+      symbol,
+      timeframe,
+      livePrice,
+      finalBias,
+      smcStructure,
+      premiumDiscount,
+      orderBlocks,
+      confidenceBreakdown,
+      executionBlueprint
+    );
 
     return {
       symbol,
@@ -1010,7 +1012,7 @@ export class VisionAtlasLabEngine {
         stepNumber: 7,
         title: '07 // Actionable Execution Blueprint',
         subtitle: `Recommended Entry: ${execution.recommendedEntry} | Hard SL: ${execution.hardStopLoss}`,
-        spokenText: `Final synthesis concludes with a ${confidence.percentage} percent confidence Grade ${confidence.grade} ${bias} recommendation. Recommended entry zone is ${execution.entryZoneMin} to ${execution.entryZoneMax}, with hard Stop Loss locked at ${execution.hardStopLoss} and Target 1 at ${execution.takeProfit1}, delivering a 1 to ${execution.riskRewardRatio} risk reward ratio.`,
+        spokenText: `Final synthesis concludes with a ${confidence.percentage} percent confidence Grade ${confidence.grade} ${bias} recommendation. Exact single-point entry trigger is locked at ${execution.recommendedEntry}, with hard Stop Loss at ${execution.hardStopLoss} and Target 1 at ${execution.takeProfit1}, delivering a 1 to ${execution.riskRewardRatio} risk reward ratio.`,
         visualFocus: 'ACTIONABLE_EXECUTION',
       },
     ];
