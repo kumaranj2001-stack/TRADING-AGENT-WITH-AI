@@ -28,6 +28,7 @@ import { riskAssessmentWorker } from './agents/RiskAssessmentWorker';
 import { thesisSynthesisWorker } from './agents/ThesisSynthesisWorker';
 import { canonicalMarketStore } from '../canonicalMarketStore';
 import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
+import { proximityValidationEngine } from '../proximityValidationEngine';
 import type { CurrencyPair, TimeFrame } from '../types';
 
 export class ResearchEngineOrchestrator {
@@ -111,9 +112,23 @@ export class ResearchEngineOrchestrator {
       const atrSafe = Math.max(brief.volatility.atr14 || spot * 0.012, spot * 0.002);
 
       const entryMid = (validTech.tradePlan.entryZone.min + validTech.tradePlan.entryZone.max) / 2;
-      const exactTrigger = (!Number.isFinite(entryMid) || Math.abs(entryMid - spot) / spot > maxAllowedDev)
-        ? roundP(spot)
-        : roundP(entryMid);
+      const researchDir = validTech.trendDirection.includes('SELL') || validTech.trendDirection.includes('BEARISH') ? 'SELL' : 'BUY';
+      const preCanonSig = canonicalMarketStore.getSignal(resolvedSym as CurrencyPair, timeframe as TimeFrame);
+      const proxCheck = proximityValidationEngine.validateAndClampCredential({
+        symbol: resolvedSym,
+        direction: researchDir,
+        proposedEntry: Number.isFinite(entryMid) && entryMid > 0 ? entryMid : spot,
+        proposedStopLoss: validTech.tradePlan.stopLoss.price,
+        proposedTakeProfit1: validTech.tradePlan.target1.price,
+        proposedTakeProfit2: validTech.tradePlan.target2.price,
+        livePrice: spot,
+        grade: preCanonSig?.grade || 'A',
+        atr: atrSafe,
+        structureEvent: validTech.setupClassification || validTech.trendDirection,
+        sourceModule: 'RESEARCH_ORCHESTRATOR',
+        timeframe,
+      });
+      const exactTrigger = proxCheck.entryPrice;
       validTech.tradePlan.entryZone.min = exactTrigger;
       validTech.tradePlan.entryZone.max = exactTrigger;
 

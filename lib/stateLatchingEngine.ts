@@ -7,6 +7,7 @@ import {
 } from './types';
 import { PIP_VALUES } from './marketData';
 import { orderFlowEngine } from './orderFlowEngine';
+import { proximityValidationEngine } from './proximityValidationEngine';
 
 // ============================================================================
 // ⚓ DETERMINISTIC STATE-LATCHING & DEBOUNCE ANCHOR ENGINE
@@ -145,14 +146,17 @@ export class StateLatchingEngine {
       }
     }
 
-    // 2. Parity Drift Invalidation: Mandatory 10-pip maximum execution boundary
-    const isJpy = pair.includes('JPY');
-    const pipMultiplier = PIP_VALUES[pair] || (isJpy ? 0.01 : 0.0001);
-    const pipDrift = Math.abs(currentPrice - state.anchoredEntryPrice) / pipMultiplier;
-    if (pipDrift > 10.0) {
+    // 2. Single-Tick Volatility Drift Invalidation via Centralized Proximity Engine
+    const driftRes = proximityValidationEngine.evaluateSingleTickDrift({
+      symbol: pair,
+      anchoredEntryPrice: state.anchoredEntryPrice,
+      livePrice: currentPrice,
+      maxDriftPips: 10.0,
+    });
+    if (driftRes.expired) {
       this.releaseLatch(
         pair,
-        `Mandatory 10-Pip Parity Invalidation: Market moved ${pipDrift.toFixed(1)} pips from anchored price (${state.anchoredEntryPrice}). Real-time live execution recalibration enforced.`
+        driftRes.reason || `Single-tick drift invalidation (${driftRes.driftPips}p > ${driftRes.volatilityDriftThresholdPips}p).`
       );
       return false;
     }

@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { CurrencyPair, ExecutionMode, MarketSegment, NavigationTab } from '@/lib/types';
 import { INITIAL_JOURNALS, JournalStorageManager } from '@/lib/journalStorage';
+import { proximityValidationEngine, AtomicChartDeckSyncState } from '@/lib/proximityValidationEngine';
 
 export interface LeftNavigationDrawerProps {
   isOpen: boolean;
@@ -93,6 +94,17 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
   useEffect(() => {
     setLiveJournalCount(journalCount ?? JournalStorageManager.getJournals().length);
   }, [journalCount, isOpen, activeTab]);
+  const [atomicSync, setAtomicSync] = useState<AtomicChartDeckSyncState | null>(() =>
+    proximityValidationEngine.getAtomicSyncState(selectedPair)
+  );
+  useEffect(() => {
+    setAtomicSync(proximityValidationEngine.getAtomicSyncState(selectedPair));
+    return proximityValidationEngine.subscribe((snap) => {
+      if (snap.symbol === selectedPair) {
+        setAtomicSync(snap);
+      }
+    });
+  }, [selectedPair]);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const hoverOpenTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -754,15 +766,29 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
             </div>
           </div>
 
-          {/* Selected Pair & Mode Mini Info */}
-          <div className="px-4 py-2 bg-terminal-950/40 border-b border-terminal-border/60 flex items-center justify-between text-xs font-mono">
-            <span className="text-slate-300 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              ACTIVE: <strong className="text-white">{selectedPair}</strong>
-            </span>
-            <span className="text-[10px] text-cyan-400 font-semibold uppercase">
-              {isPinned ? '📌 PINNED' : '⚡ HOVER ACTIVE'}
-            </span>
+          {/* Selected Pair, Mode & Atomic Proximity Sync Info */}
+          <div className="px-4 py-2 bg-terminal-950/40 border-b border-terminal-border/60 space-y-1 text-xs font-mono">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                ACTIVE: <strong className="text-white">{selectedPair}</strong>
+              </span>
+              <span className="text-[10px] text-cyan-400 font-semibold uppercase">
+                {isPinned ? '📌 PINNED' : '⚡ HOVER ACTIVE'}
+              </span>
+            </div>
+            {atomicSync && (
+              <div className="flex items-center justify-between text-[10px] pt-0.5 border-t border-terminal-border/40">
+                <span className={atomicSync.driftStatus === 'EXPIRED_VOLATILITY_DRIFT' ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
+                  {atomicSync.direction} @ {atomicSync.entryPrice} ({atomicSync.entryDistancePips}p/{atomicSync.primaryWindowPips}p)
+                </span>
+                <span className={atomicSync.isPriorityHighGrade ? 'text-amber-400 font-bold' : 'text-cyan-400'}>
+                  {atomicSync.driftStatus === 'EXPIRED_VOLATILITY_DRIFT'
+                    ? 'DRIFT EXPIRED'
+                    : atomicSync.priorityTag || atomicSync.recalculationMethod.replace(/_/g, ' ')}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Scrollable Navigation Items List (Vertically 1 by 1 without clipping) */}

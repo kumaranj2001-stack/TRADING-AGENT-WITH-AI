@@ -23,6 +23,7 @@ import {
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { visionSystemLogger } from '@/lib/visionSystemLogger';
+import { proximityValidationEngine } from '@/lib/proximityValidationEngine';
 
 export interface ScenariosAndZonesSidebarProps {
   pair: CurrencyPair;
@@ -87,6 +88,10 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
 
   const recentLogs = visionSystemLogger.getRecentLogs();
   const latestLog = recentLogs.find(l => l.pair === pair) || recentLogs[recentLogs.length - 1];
+  const proxSpec = vaSnapshot.proximity;
+  const priorityLogs = proximityValidationEngine.getPrioritySetupLogs(pair);
+  const expiredDriftLogs = proximityValidationEngine.getExpiredDriftLogs(pair);
+  const atomicSync = proximityValidationEngine.getAtomicSyncState(pair);
 
   return (
     <div className={`w-full h-full flex flex-col select-none overflow-y-auto custom-scrollbar font-sans text-xs ${
@@ -228,6 +233,31 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
               </div>
             </div>
 
+            {/* Priority A+ / A (CHoCH / Retracement) & Proximity Clamp Highlight */}
+            {(proxSpec.isPriorityHighGrade || priorityLogs.length > 0 || proxSpec.isClamped) && (
+              <div className={`p-2.5 rounded-lg border space-y-1.5 ${
+                proxSpec.isPriorityHighGrade || priorityLogs.length > 0
+                  ? 'border-amber-500/60 bg-amber-500/10'
+                  : 'border-cyan-500/40 bg-cyan-500/5'
+              }`}>
+                <div className="flex items-center justify-between gap-1 flex-wrap">
+                  <span className="font-black text-[10px] uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                    {proxSpec.priorityTag || priorityLogs[0]?.priorityTag || 'PROXIMITY CLAMP ACTIVE'}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-slate-900 dark:bg-terminal-800 text-cyan-400 font-mono text-[9px] font-bold">
+                    {proxSpec.entryDistancePips}p / {proxSpec.primaryWindowPips}p CAP
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-700 dark:text-slate-300 leading-snug">
+                  {priorityLogs[0]?.rationale || proxSpec.rationale}
+                </p>
+                <div className="flex items-center justify-between text-[9px] font-mono text-slate-500 dark:text-slate-400">
+                  <span>Mode: {proxSpec.recalculationMethod.replace(/_/g, ' ')}</span>
+                  <span>{atomicSync ? `SYNC #${atomicSync.syncSeq}` : 'CHART-DECK SYNC'}</span>
+                </div>
+              </div>
+            )}
+
             {/* 1. SAFE ZONE CARD */}
             <div className="p-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/5 space-y-1.5">
               <div className="flex items-center justify-between">
@@ -335,7 +365,7 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
             {onSyncToTerminal && (
               <button
                 onClick={() => {
-                  const targetEntry = Number(((entryMin + entryMax) / 2).toFixed(priceDecimals));
+                  const targetEntry = Number(entryZone.min.toFixed(priceDecimals));
                   const isBull = selectedScenario.includes('Bullish');
                   const targetSl = isBull 
                     ? Number((safeMin - (activePrice * 0.001)).toFixed(priceDecimals))
@@ -393,40 +423,46 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
         {activeTab === 'Structure' && (
           <div className="space-y-3">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 block">
-              Multi-Timeframe Structure Hierarchy
+              Live Multi-Timeframe Structure & Proximity Telemetry
             </span>
             <div className="space-y-2 text-xs">
               <div className="p-2.5 rounded border border-slate-200 dark:border-terminal-border space-y-1">
                 <div className="flex justify-between font-bold">
-                  <span>1D Timeframe</span>
-                  <span className="text-rose-600">BEARISH (BOS)</span>
+                  <span>{timeframe.toUpperCase()} Active Structure</span>
+                  <span className={vaSnapshot.bullishPct >= 55 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                    {vaSnapshot.bullishPct >= 55 ? 'BULLISH' : vaSnapshot.bearishPct >= 55 ? 'BEARISH' : 'EQUILIBRIUM'}
+                  </span>
                 </div>
-                <p className="text-[10px] text-slate-500">Structural swing low broken at {(activePrice * 0.995).toFixed(priceDecimals)}.</p>
-              </div>
-
-              <div className="p-2.5 rounded border border-slate-200 dark:border-terminal-border space-y-1">
-                <div className="flex justify-between font-bold">
-                  <span>4H Timeframe</span>
-                  <span className="text-rose-600">BEARISH CONTINUATION</span>
-                </div>
-                <p className="text-[10px] text-slate-500">Order blocks holding lower highs intact.</p>
-              </div>
-
-              <div className="p-2.5 rounded border border-slate-200 dark:border-terminal-border space-y-1">
-                <div className="flex justify-between font-bold">
-                  <span>1H Timeframe</span>
-                  <span className="text-amber-600">CONSOLIDATION RANGE</span>
-                </div>
-                <p className="text-[10px] text-slate-500">Range bound between {(activePrice * 0.990).toFixed(priceDecimals)} and {(activePrice * 1.010).toFixed(priceDecimals)}.</p>
+                <p className="text-[10px] text-slate-500">{vaSnapshot.structureSummary} ({vaSnapshot.sweepSummary}).</p>
               </div>
 
               <div className="p-2.5 rounded border border-cyan-500/40 bg-cyan-500/5 space-y-1">
                 <div className="flex justify-between font-bold">
-                  <span className="text-cyan-700 dark:text-cyan-400">15M Timeframe</span>
-                  <span className="text-cyan-600">DEVELOPING REVERSAL</span>
+                  <span className="text-cyan-700 dark:text-cyan-400">Proximity Window Lock</span>
+                  <span className="text-cyan-600 font-mono">{proxSpec.entryDistancePips}p / {proxSpec.primaryWindowPips}p</span>
                 </div>
-                <p className="text-[10px] text-slate-600 dark:text-slate-400">Sell-side sweep confirmed, looking for CHoCH confirmation.</p>
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                  {proxSpec.recalculationMethod.replace(/_/g, ' ')} • Trigger {proxSpec.entryPrice.toFixed(priceDecimals)}
+                </p>
               </div>
+
+              {priorityLogs.slice(0, 2).map((pLog) => (
+                <div key={pLog.id} className="p-2.5 rounded border border-amber-500/50 bg-amber-500/10 space-y-1">
+                  <div className="flex justify-between font-bold text-[10px]">
+                    <span className="text-amber-600 dark:text-amber-400">{pLog.priorityTag}</span>
+                    <span className="font-mono text-slate-700 dark:text-slate-200">{pLog.originalDistancePips}p → {pLog.clampedDistancePips}p</span>
+                  </div>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-300">
+                    Struct {pLog.originalStructuralEntry.toFixed(priceDecimals)} • Trigger {pLog.clampedExecutionEntry.toFixed(priceDecimals)}
+                  </p>
+                </div>
+              ))}
+
+              {expiredDriftLogs.length > 0 && (
+                <div className="p-2 rounded border border-rose-500/40 bg-rose-500/10 text-[10px] text-rose-500 font-mono">
+                  Last Single-Tick Drift Expiry: {expiredDriftLogs[0].driftPips}p &gt; {expiredDriftLogs[0].volatilityDriftThresholdPips}p threshold
+                </div>
+              )}
             </div>
           </div>
         )}

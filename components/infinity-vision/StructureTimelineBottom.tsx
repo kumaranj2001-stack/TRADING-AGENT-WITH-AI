@@ -17,6 +17,7 @@ import { visionSystemLogger, VisionLogEntry } from '@/lib/visionSystemLogger';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { getAssetDecimals, liveChartTelemetryService } from '@/lib/research/LiveChartTelemetryService';
+import { proximityValidationEngine } from '@/lib/proximityValidationEngine';
 
 export interface StructureTimelineBottomProps {
   pair: CurrencyPair;
@@ -242,14 +243,48 @@ export const StructureTimelineBottom: React.FC<StructureTimelineBottomProps> = (
           )}
 
           {activeTab === 'alerts' && (
-            <div className="p-3 text-slate-500 text-xs">
-              No active price alerts triggered in the current 15m candle.
+            <div className="p-3 space-y-1.5 text-xs font-mono">
+              {proximityValidationEngine.getPrioritySetupLogs(pair).length === 0 &&
+              proximityValidationEngine.getExpiredDriftLogs(pair).length === 0 ? (
+                <div className="text-slate-500">
+                  All active {cleanPair} entry credentials operating cleanly inside proximity window.
+                </div>
+              ) : (
+                <>
+                  {proximityValidationEngine.getPrioritySetupLogs(pair).slice(0, 3).map((prio) => (
+                    <div key={prio.id} className="p-2 rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2">
+                      <span className="font-bold">★ {prio.priorityTag} ({prio.direction})</span>
+                      <span>Struct {prio.originalStructuralEntry.toFixed(decimals)} ({prio.originalDistancePips}p) → Clamped {prio.clampedExecutionEntry.toFixed(decimals)} ({prio.clampedDistancePips}p)</span>
+                    </div>
+                  ))}
+                  {proximityValidationEngine.getExpiredDriftLogs(pair).slice(0, 2).map((exp, idx) => (
+                    <div key={`exp-${idx}`} className="p-2 rounded border border-rose-500/40 bg-rose-500/10 text-rose-500">
+                      Single-Tick Drift Expiration: {exp.driftPips}p &gt; {exp.volatilityDriftThresholdPips}p (Entry {exp.anchoredEntryPrice.toFixed(decimals)} vs Live {exp.livePrice.toFixed(decimals)})
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
           )}
 
           {activeTab === 'validation' && (
-            <div className="p-3 text-slate-500 text-xs font-mono">
-              Walk-forward verification pass rate: 71.4% on Grade A+ Setups.
+            <div className="p-3 space-y-1 text-slate-500 text-xs font-mono">
+              {(() => {
+                const sync = proximityValidationEngine.getAtomicSyncState(pair);
+                const spec = proximityValidationEngine.getProximitySpec(pair);
+                return (
+                  <>
+                    <div>
+                      Proximity Constraint Cap: {spec.primaryWindowPips}p • Volatility Drift Threshold: {spec.volatilityDriftThresholdPips}p
+                    </div>
+                    {sync && (
+                      <div className="text-cyan-600 dark:text-cyan-400 font-bold">
+                        Atomic Chart-Deck Sync #{sync.syncSeq}: {sync.direction} @ {sync.entryPrice.toFixed(decimals)} ({sync.entryDistancePips}p • {sync.recalculationMethod})
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
 

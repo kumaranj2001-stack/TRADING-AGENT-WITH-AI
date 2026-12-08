@@ -6,6 +6,11 @@
  */
 
 import { Candle } from '../types';
+import {
+  proximityValidationEngine,
+  ProximityRecalculationMethod,
+  PriorityConfirmationKind,
+} from '../proximityValidationEngine';
 
 export type VisionStrategyId =
   | 'ict'
@@ -47,8 +52,17 @@ export interface VisionStrategySetup {
   geometry?: StrategyPatternGeometry;
   isLocked?: boolean;
   lockedAt?: number;
-  lockStatus?: 'ARMED' | 'ACTIVE_LOCKED' | 'EXITED_TP' | 'EXITED_SL';
+  lockStatus?: 'ARMED' | 'ACTIVE_LOCKED' | 'EXITED_TP' | 'EXITED_SL' | 'EXPIRED_DRIFT';
   exitReason?: string;
+  recalculationMethod?: ProximityRecalculationMethod;
+  isClamped?: boolean;
+  entryDistancePips?: number;
+  primaryWindowPips?: number;
+  isPriorityHighGrade?: boolean;
+  priorityTag?: string;
+  confirmationKind?: PriorityConfirmationKind;
+  originalStructuralEntry?: number;
+  originalDistancePips?: number;
 }
 
 const lockedVisionSetups = new Map<string, VisionStrategySetup>();
@@ -137,6 +151,15 @@ export interface EntryZoneSetup {
   timestamp: number;
   statusTag: 'ACTIVE_SWEEP' | 'CONFIRMED_OB' | 'SWING_ARMED';
   rationale: string;
+  recalculationMethod?: ProximityRecalculationMethod;
+  isClamped?: boolean;
+  entryDistancePips?: number;
+  primaryWindowPips?: number;
+  isPriorityHighGrade?: boolean;
+  priorityTag?: string;
+  confirmationKind?: PriorityConfirmationKind;
+  originalStructuralEntry?: number;
+  originalDistancePips?: number;
 }
 
 export interface HistoricalStrategyStats {
@@ -187,6 +210,7 @@ export interface VisionStrategyEvaluationSummary {
   totalTodayByStrategy: Record<VisionStrategyId, number>;
   allQualifiedSetups: VisionStrategySetup[];
   filteredSetups: VisionStrategySetup[];
+  prioritySetups: VisionStrategySetup[];
   primarySetup: VisionStrategySetup | null;
   entryZonesByCategory: Record<EntryZoneCategory, EntryZoneSetup[]>;
   historicalStats: HistoricalStrategyStats;
@@ -1380,6 +1404,45 @@ export function evaluateEntryZoneModules(params: {
     rationale: `Golden Pocket macro ${swingDir} retracement at ${goldenEntry.toFixed(priceDecimals)} anchored behind structural swing invalidation (${swingSl.toFixed(priceDecimals)}) targeting ${swingTp1.toFixed(priceDecimals)} & extended ${swingTp2.toFixed(priceDecimals)}.`,
   });
 
+  for (const catKey of ['daily_sweep', 'smc_entries', 'long_term_swing'] as EntryZoneCategory[]) {
+    empty[catKey] = empty[catKey].map((ez) => {
+      const prox = proximityValidationEngine.validateAndClampCredential({
+        symbol,
+        direction: ez.direction,
+        proposedEntry: ez.entryTrigger,
+        proposedStopLoss: ez.tightStopLoss,
+        proposedTakeProfit1: ez.holdTarget1,
+        proposedTakeProfit2: ez.holdTarget2,
+        livePrice: latest.close,
+        grade: ez.grade,
+        candles,
+        atr,
+        structureEvent: `${ez.structuralAnchorLabel} ${ez.rationale}`,
+        retracementConfirmed: catKey === 'long_term_swing' || ez.rationale.toUpperCase().includes('RETRACE'),
+        chochConfirmed: ez.sweepDetected || catKey === 'smc_entries',
+        sourceModule: `VISION_ZONE_${catKey.toUpperCase()}`,
+        timeframe: params.timeframe,
+      });
+      return {
+        ...ez,
+        entryTrigger: prox.entryPrice,
+        tightStopLoss: prox.stopLoss,
+        holdTarget1: prox.takeProfit1,
+        holdTarget2: prox.takeProfit2,
+        riskReward: prox.riskRewardRatio,
+        recalculationMethod: prox.recalculationMethod,
+        isClamped: prox.isClamped,
+        entryDistancePips: prox.entryDistancePips,
+        primaryWindowPips: prox.primaryWindowPips,
+        isPriorityHighGrade: prox.isPriorityHighGrade,
+        priorityTag: prox.priorityTag,
+        confirmationKind: prox.confirmationKind,
+        originalStructuralEntry: prox.originalStructuralEntry,
+        originalDistancePips: prox.originalDistancePips,
+      };
+    });
+  }
+
   return empty;
 }
 
@@ -1413,7 +1476,7 @@ export function evaluateLiveScenarioProjection(params: {
   const ictBest = condition === 'FVG_RETRACEMENT' ? evaluateIctStrategy(safeCandles, swings, atr, priceDecimals, { direction: 'BULL', strength: 75 })[0] : undefined;
   const smcBest = condition === 'ORDER_BLOCK_REJECTION' ? evaluateSmcStrategy(safeCandles, swings, atr, priceDecimals, { direction: 'BULL', strength: 75 })[0] : undefined;
 
-  const entryPrice = roundPrice(
+  const rawScenarioEntry = roundPrice(
     condition === 'FVG_RETRACEMENT' && ictBest
       ? ictBest.entryPrice
       : condition === 'ORDER_BLOCK_REJECTION' && smcBest
@@ -1421,6 +1484,20 @@ export function evaluateLiveScenarioProjection(params: {
         : livePrice,
     priceDecimals
   );
+
+  const scenarioProx = proximityValidationEngine.validateAndClampCredential({
+    symbol,
+    direction,
+    proposedEntry: rawScenarioEntry,
+    livePrice,
+    grade: 'A',
+    candles: safeCandles,
+    atr,
+    structureEvent: `${condition} ${condition === 'FVG_RETRACEMENT' ? 'RETRACEMENT' : 'CHOCH'}`,
+    sourceModule: 'VISION_SCENARIO_SIMULATOR',
+    timeframe,
+  });
+  const entryPrice = scenarioProx.entryPrice;
 
   // Anchor Stop Loss & Take Profit directly at structural Swing High / Low
   const structuralStopLoss = roundPrice(
@@ -1564,21 +1641,58 @@ export function evaluateVisionStrategies(params: {
   const swings = detectSwings(evalCandles, 2);
   const macro = computeMacroTrendBias(evalCandles);
 
-  const ictSetups = evaluateIctStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
-    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
-  );
-  const smcSetups = evaluateSmcStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
-    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
-  );
-  const paSetups = evaluatePriceActionStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
-    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
-  );
-  const ewSetups = evaluateElliottWaveStrategy(evalCandles, swings, atr, priceDecimals, macro).map((s) =>
-    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
-  );
-  const fusionSetups = evaluateFusionStrategy([...ictSetups, ...smcSetups, ...paSetups, ...ewSetups], atr, priceDecimals, evalCandles).map((s) =>
-    applyRrModeToSetup(s, rrTargetMode, priceDecimals)
-  );
+  const liveCloseRef = evalCandles[evalCandles.length - 1]?.close ?? 0;
+  const applyProximityConstraint = (s: VisionStrategySetup): VisionStrategySetup => {
+    if (dataScope !== 'LIVE' || liveCloseRef <= 0) return s;
+    const prox = proximityValidationEngine.validateAndClampCredential({
+      symbol,
+      direction: s.direction,
+      proposedEntry: s.entryPrice,
+      proposedStopLoss: s.stopLoss,
+      proposedTakeProfit1: s.target1,
+      proposedTakeProfit2: s.target2,
+      livePrice: liveCloseRef,
+      grade: s.grade,
+      candles: evalCandles,
+      atr,
+      structureEvent: `${s.title} ${s.rationale} ${s.factors.join(' ')}`,
+      sourceModule: `VISION_STRATEGY_${s.strategyId.toUpperCase()}`,
+      timeframe,
+    });
+    return {
+      ...s,
+      entryPrice: prox.entryPrice,
+      stopLoss: prox.stopLoss,
+      target1: prox.takeProfit1,
+      target2: prox.takeProfit2,
+      riskReward: prox.riskRewardRatio,
+      recalculationMethod: prox.recalculationMethod,
+      isClamped: prox.isClamped,
+      entryDistancePips: prox.entryDistancePips,
+      primaryWindowPips: prox.primaryWindowPips,
+      isPriorityHighGrade: prox.isPriorityHighGrade,
+      priorityTag: prox.priorityTag,
+      confirmationKind: prox.confirmationKind,
+      originalStructuralEntry: prox.originalStructuralEntry,
+      originalDistancePips: prox.originalDistancePips,
+    };
+  };
+
+  const ictSetups = evaluateIctStrategy(evalCandles, swings, atr, priceDecimals, macro)
+    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+    .map(applyProximityConstraint);
+  const smcSetups = evaluateSmcStrategy(evalCandles, swings, atr, priceDecimals, macro)
+    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+    .map(applyProximityConstraint);
+  const paSetups = evaluatePriceActionStrategy(evalCandles, swings, atr, priceDecimals, macro)
+    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+    .map(applyProximityConstraint);
+  const ewSetups = evaluateElliottWaveStrategy(evalCandles, swings, atr, priceDecimals, macro)
+    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+    .map(applyProximityConstraint);
+  const fusionSetups = evaluateFusionStrategy([...ictSetups, ...smcSetups, ...paSetups, ...ewSetups], atr, priceDecimals, evalCandles)
+    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+    .map(applyProximityConstraint);
 
   const byStrategy: Record<VisionStrategyId, VisionStrategySetup[]> = {
     ict: ictSetups,
@@ -1618,8 +1732,21 @@ export function evaluateVisionStrategies(params: {
           existingLocked.direction === 'BUY'
             ? liveHigh >= existingLocked.target2 || liveClose >= existingLocked.target2
             : liveLow <= existingLocked.target2 || liveClose <= existingLocked.target2;
+        const isFilledOnBar =
+          existingLocked.direction === 'BUY'
+            ? liveLow <= existingLocked.entryPrice
+            : liveHigh >= existingLocked.entryPrice;
+        const driftExpiry =
+          !isFilledOnBar && liveClose > 0
+            ? proximityValidationEngine.evaluateSingleTickDrift({
+                symbol,
+                anchoredEntryPrice: existingLocked.entryPrice,
+                livePrice: liveClose,
+                atr,
+              })
+            : { expired: false };
 
-        if (slHit || tpHit) {
+        if (slHit || tpHit || driftExpiry.expired) {
           lockedVisionSetups.delete(lockKey);
           continue;
         } else {
@@ -1683,6 +1810,7 @@ export function evaluateVisionStrategies(params: {
   const allQualifiedSetups = [...byStrategy.ict, ...byStrategy.smc, ...byStrategy.price_action, ...byStrategy.elliott_wave, ...byStrategy.fusion].sort(
     (a, b) => b.score - a.score
   );
+  const prioritySetups = allQualifiedSetups.filter((s) => Boolean(s.isPriorityHighGrade));
 
   // Retrospective hit-rate calculation on past setups inside candles window
   let resolvedCount = 0;
@@ -1739,6 +1867,7 @@ export function evaluateVisionStrategies(params: {
     totalTodayByStrategy,
     allQualifiedSetups,
     filteredSetups,
+    prioritySetups,
     primarySetup: filteredSetups[0] || null,
     entryZonesByCategory,
     historicalStats,

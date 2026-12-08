@@ -254,14 +254,14 @@ export const MarketDnaSidebar: React.FC<MarketDnaSidebarProps> = ({
                           <span className="text-slate-700 dark:text-slate-300">{z.name}</span>
                         </span>
                         <span className="font-bold text-slate-900 dark:text-white">
-                          {z.min.toFixed(decimals)} - {z.max.toFixed(decimals)}
+                          {z.id === 'entry' ? z.min.toFixed(decimals) : `${z.min.toFixed(decimals)} - ${z.max.toFixed(decimals)}`}
                         </span>
                       </div>
                     );
                   })}
                 </div>
                 <p className="text-[9px] text-slate-400 italic pt-1">
-                  Zones calibrated strictly to live {pair} spot ({activePrice.toFixed(decimals)}) and active ATR ({vaSnapshot.atr14.toFixed(decimals)}).
+                  Zones calibrated strictly to live {pair} spot ({activePrice.toFixed(decimals)}), ATR ({vaSnapshot.atr14.toFixed(decimals)}), and {vaSnapshot.proximity.entryDistancePips}p / {vaSnapshot.proximity.primaryWindowPips}p cap{vaSnapshot.proximity.priorityTag ? ` • ${vaSnapshot.proximity.priorityTag}` : ''}.
                 </p>
               </div>
             </div>

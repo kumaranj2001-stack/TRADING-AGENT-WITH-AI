@@ -873,6 +873,9 @@ export class SwarmCoordinator {
       livePrice: currentPrice,
       direction: calcDirection,
       minBandPips: 10,
+      grade: confluenceGrade,
+      candles: marketCandles,
+      structureEvent: technical.smartMoneyConcepts?.structure,
     });
 
     const minRequiredRR = Math.max(3.0, this.riskManager ? 3.0 : 3.0);

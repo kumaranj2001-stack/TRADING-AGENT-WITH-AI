@@ -9,6 +9,7 @@ import { Candle } from '../types';
 import { ResearchReportSnapshot } from './types';
 import { getAssetDecimals, liveChartTelemetryService } from './LiveChartTelemetryService';
 import { calculateATR, calculateEMA, calculateRSI } from '../indicators';
+import { proximityValidationEngine, ProximityCredentialResult } from '../proximityValidationEngine';
 
 export interface LiveLiquidityWall {
   id: string;
@@ -54,6 +55,7 @@ export interface LiveVisionAtlasSnapshot {
   lastConfirmedTime: string;
   liquidityWalls: LiveLiquidityWall[];
   zones: LiveReactionZone[];
+  proximity: ProximityCredentialResult;
   quantum: {
     horizonCandles: number;
     horizonLabel: string;
@@ -225,14 +227,27 @@ export function computeLiveVisionAtlasSnapshot(params: {
     ? `Entry Trigger ${params.report.technical.tradePlan.entryZone.min.toFixed(dec)} | SL ${params.report.technical.tradePlan.stopLoss.price.toFixed(dec)} | T1 ${params.report.technical.tradePlan.target1.price.toFixed(dec)}`
     : `Spot ${livePrice.toFixed(dec)} vs EMA20 ${ema20.toFixed(dec)} • RSI-14 ${rsi14} • ATR ${atr14.toFixed(dec)}`;
 
-  // Liquidity Heatmap Walls grounded in live price & swing levels
+  // Liquidity Heatmap Walls grounded in live price & clamped through centralized proximity engine
+  const clampWall = (p: number) =>
+    proximityValidationEngine.clampStructuralPrice({
+      symbol: sym,
+      price: p,
+      livePrice,
+      candles,
+    }).price;
+  const bslWallPx = clampWall(Math.max(swingHigh, livePrice + atr14 * 1.9));
+  const obSupplyPx = clampWall(livePrice + atr14 * 1.05);
+  const eqMidPx = clampWall((swingHigh + swingLow) / 2);
+  const obDemandPx = clampWall(Math.max(livePrice * 0.5, livePrice - atr14 * 1.05));
+  const sslWallPx = clampWall(Math.min(swingLow, Math.max(livePrice * 0.5, livePrice - atr14 * 1.9)));
+
   const liquidityWalls: LiveLiquidityWall[] = [
     {
       id: 'bsl-major',
       label: 'BSL Major High',
       kind: 'BSL',
-      price: roundP(Math.max(swingHigh, livePrice + atr14 * 1.9)),
-      distancePct: Number((((Math.max(swingHigh, livePrice + atr14 * 1.9) - livePrice) / livePrice) * 100).toFixed(2)),
+      price: bslWallPx,
+      distancePct: Number((((bslWallPx - livePrice) / livePrice) * 100).toFixed(2)),
       strengthLabel: 'EXTREME',
       strengthPct: 92,
     },
@@ -240,8 +255,8 @@ export function computeLiveVisionAtlasSnapshot(params: {
       id: 'ob-supply',
       label: 'Supply Order Block',
       kind: 'OB_SUPPLY',
-      price: roundP(livePrice + atr14 * 1.05),
-      distancePct: Number((((atr14 * 1.05) / livePrice) * 100).toFixed(2)),
+      price: obSupplyPx,
+      distancePct: Number((((obSupplyPx - livePrice) / livePrice) * 100).toFixed(2)),
       strengthLabel: 'HIGH',
       strengthPct: 78,
     },
@@ -249,8 +264,8 @@ export function computeLiveVisionAtlasSnapshot(params: {
       id: 'eq-mid',
       label: 'Fair Value Equilibrium',
       kind: 'EQ_PIVOT',
-      price: roundP((swingHigh + swingLow) / 2),
-      distancePct: Number(((((swingHigh + swingLow) / 2 - livePrice) / livePrice) * 100).toFixed(2)),
+      price: eqMidPx,
+      distancePct: Number((((eqMidPx - livePrice) / livePrice) * 100).toFixed(2)),
       strengthLabel: 'MODERATE',
       strengthPct: 64,
     },
@@ -258,8 +273,8 @@ export function computeLiveVisionAtlasSnapshot(params: {
       id: 'ob-demand',
       label: 'Demand Order Block',
       kind: 'OB_DEMAND',
-      price: roundP(Math.max(livePrice * 0.5, livePrice - atr14 * 1.05)),
-      distancePct: Number((((-atr14 * 1.05) / livePrice) * 100).toFixed(2)),
+      price: obDemandPx,
+      distancePct: Number((((obDemandPx - livePrice) / livePrice) * 100).toFixed(2)),
       strengthLabel: 'HIGH',
       strengthPct: 81,
     },
@@ -267,23 +282,42 @@ export function computeLiveVisionAtlasSnapshot(params: {
       id: 'ssl-major',
       label: 'SSL Swept Floor',
       kind: 'SSL',
-      price: roundP(Math.min(swingLow, Math.max(livePrice * 0.5, livePrice - atr14 * 1.9))),
-      distancePct: Number((((Math.min(swingLow, livePrice - atr14 * 1.9) - livePrice) / livePrice) * 100).toFixed(2)),
+      price: sslWallPx,
+      distancePct: Number((((sslWallPx - livePrice) / livePrice) * 100).toFixed(2)),
       strengthLabel: 'EXTREME',
       strengthPct: 89,
     },
   ];
 
-  // Four Vision Atlas Reaction Zones anchored around live spot / trade plan
-  const dangerMin = roundP(livePrice + atr14 * 1.6);
-  const dangerMax = roundP(livePrice + atr14 * 2.8);
-  const cautionMin = roundP(livePrice + atr14 * 0.65);
+  // Four Vision Atlas Reaction Zones anchored & clamped around live spot / trade plan
+  const rawEntryTrigger = params.report?.technical.tradePlan.entryZone.min ?? livePrice;
+  const activeDir: 'BUY' | 'SELL' | 'HOLD' =
+    bullishPct >= 54 ? 'BUY' : bearishPct >= 54 ? 'SELL' : 'HOLD';
+  const proximity = proximityValidationEngine.validateAndClampCredential({
+    symbol: sym,
+    direction: activeDir,
+    proposedEntry: rawEntryTrigger,
+    proposedStopLoss: params.report?.technical.tradePlan.stopLoss.price,
+    proposedTakeProfit1: params.report?.technical.tradePlan.target1.price,
+    proposedTakeProfit2: params.report?.technical.tradePlan.target2.price,
+    livePrice,
+    grade: params.report?.grade || (convictionGap >= 16 ? 'A+' : convictionGap >= 7 ? 'A' : 'B'),
+    candles,
+    atr: atr14,
+    structureEvent: `${structureSummary} ${sweepSummary}`,
+    sourceModule: 'VISION_ATLAS_LIVE_ANALYTICS',
+    timeframe: tf.toUpperCase(),
+  });
+
+  const exactTrigger = proximity.entryPrice;
+  const dangerMin = clampWall(livePrice + atr14 * 1.6);
+  const dangerMax = clampWall(livePrice + atr14 * 2.8);
+  const cautionMin = clampWall(livePrice + atr14 * 0.65);
   const cautionMax = dangerMin;
-  const exactTrigger = roundP(params.report?.technical.tradePlan.entryZone.min ?? livePrice);
   const entryMin = exactTrigger;
   const entryMax = exactTrigger;
-  const safeMin = roundP(Math.max(livePrice * 0.5, livePrice - atr14 * 2.2));
-  const safeMax = roundP(Math.max(safeMin, exactTrigger));
+  const safeMin = clampWall(Math.max(livePrice * 0.5, livePrice - atr14 * 2.2));
+  const safeMax = roundP(Math.min(exactTrigger, Math.max(safeMin, exactTrigger)));
 
   const zones: LiveReactionZone[] = [
     { id: 'danger', name: 'Danger Zone', min: dangerMin, max: dangerMax, active: livePrice >= dangerMin, tone: 'rose' },
@@ -335,6 +369,7 @@ export function computeLiveVisionAtlasSnapshot(params: {
     lastConfirmedTime,
     liquidityWalls,
     zones,
+    proximity,
     quantum: {
       horizonCandles,
       horizonLabel: formatHorizonDuration(horizonCandles, tf),

@@ -46,6 +46,10 @@ export interface WorkerStreamSnapshot {
     stopLoss: number;
     takeProfit: number;
     riskReward: number;
+    entryDistancePips?: number;
+    primaryWindowPips?: number;
+    isClamped?: boolean;
+    priorityTag?: string | null;
   };
   quantumVision: {
     bullishPct: number;

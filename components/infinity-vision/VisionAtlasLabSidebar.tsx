@@ -17,6 +17,7 @@ import {
 import { Candle, CurrencyPair } from '@/lib/types';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
+import { proximityValidationEngine } from '@/lib/proximityValidationEngine';
 import {
   evaluateLiveScenarioProjection,
   SCENARIO_SIMULATOR_CONDITIONS,
@@ -238,11 +239,32 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
                       <span className="text-slate-700 dark:text-slate-300">{z.name}</span>
                     </span>
                     <span className="font-bold text-slate-900 dark:text-white">
-                      {z.min.toFixed(decimals)} - {z.max.toFixed(decimals)}
+                      {z.id === 'entry' ? z.min.toFixed(decimals) : `${z.min.toFixed(decimals)} - ${z.max.toFixed(decimals)}`}
                     </span>
                   </div>
                 );
               })}
+            </div>
+            <div className="mt-2 p-2 rounded border border-cyan-500/30 bg-cyan-500/5 space-y-1 font-mono text-[10px]">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-cyan-600 dark:text-cyan-400">PROXIMITY VALIDATOR</span>
+                <span className="font-bold text-slate-800 dark:text-slate-100">
+                  {vaSnapshot.proximity.entryDistancePips}p / {vaSnapshot.proximity.primaryWindowPips}p CAP
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[9px] text-slate-500 dark:text-slate-400">
+                <span>{vaSnapshot.proximity.recalculationMethod.replace(/_/g, ' ')}</span>
+                <span>{vaSnapshot.proximity.priorityTag || 'STANDARD LOCK'}</span>
+              </div>
+              {proximityValidationEngine.getPrioritySetupLogs(pair).slice(0, 2).map((prio) => (
+                <div key={prio.id} className="mt-1 p-1.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-[9px]">
+                  <div className="flex justify-between font-bold">
+                    <span>★ {prio.priorityTag}</span>
+                    <span>{prio.originalDistancePips}p → {prio.clampedDistancePips}p</span>
+                  </div>
+                  <div className="truncate opacity-90">{prio.rationale}</div>
+                </div>
+              ))}
             </div>
             <p className="text-[9px] text-slate-400 italic pt-1 font-sans">
               Entry areas, invalidation and targets appear only when a sweep, a structure confirmation and enough history agree.

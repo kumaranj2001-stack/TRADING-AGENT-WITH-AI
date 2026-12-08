@@ -18,6 +18,7 @@ import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { visionSystemLogger } from '@/lib/visionSystemLogger';
+import { proximityValidationEngine } from '@/lib/proximityValidationEngine';
 import { VisionAtlasWebSocketClient } from '@/lib/visionAtlasWebSocket';
 import { StreamWorkerBridge, WorkerStreamSnapshot } from '@/lib/streaming/StreamWorkerBridge';
 import { ResearchReportSnapshot } from '@/lib/research/types';
@@ -522,6 +523,34 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       entryZone,
       cautionZone,
       dangerZone,
+    });
+
+    const primarySetup = strategySummary.primarySetup;
+    const proxSpec = proximityValidationEngine.getProximitySpec(selectedPair, atr);
+    proximityValidationEngine.publishAtomicSyncState({
+      symbol: selectedPair,
+      timeframe: selectedTf,
+      direction: primarySetup?.direction || liveVa.proximity.direction,
+      grade: primarySetup?.grade || (liveVa.bullishPct >= 62 || liveVa.bearishPct >= 62 ? 'A+' : 'A'),
+      livePrice,
+      entryPrice: primarySetup?.entryPrice ?? liveVa.proximity.entryPrice,
+      stopLoss: primarySetup?.stopLoss ?? liveVa.proximity.stopLoss,
+      takeProfit1: primarySetup?.target1 ?? liveVa.proximity.takeProfit1,
+      takeProfit2: primarySetup?.target2 ?? liveVa.proximity.takeProfit2,
+      riskReward: primarySetup?.riskReward ?? liveVa.proximity.riskRewardRatio,
+      entryDistancePips: primarySetup?.entryDistancePips ?? liveVa.proximity.entryDistancePips,
+      primaryWindowPips: primarySetup?.primaryWindowPips ?? proxSpec.primaryWindowPips,
+      recalculationMethod: primarySetup?.recalculationMethod ?? liveVa.proximity.recalculationMethod,
+      isClamped: primarySetup?.isClamped ?? liveVa.proximity.isClamped,
+      isPriorityHighGrade: primarySetup?.isPriorityHighGrade ?? liveVa.proximity.isPriorityHighGrade,
+      priorityTag: primarySetup?.priorityTag ?? liveVa.proximity.priorityTag,
+      confirmationKind: primarySetup?.confirmationKind ?? liveVa.proximity.confirmationKind,
+      originalStructuralEntry: primarySetup?.originalStructuralEntry ?? liveVa.proximity.originalStructuralEntry,
+      originalDistancePips: primarySetup?.originalDistancePips ?? liveVa.proximity.originalDistancePips,
+      driftStatus: 'VALID',
+      driftPips: liveVa.proximity.entryDistancePips,
+      volatilityThresholdPips: proxSpec.volatilityDriftThresholdPips,
+      sourceModule: 'INFINITY_VISION_WORKSPACE',
     });
   }, [selectedPair, selectedTf, Math.floor(livePrice * 10), activeRightSidebarMode, horizonCandles, liveCandles.length]);
 

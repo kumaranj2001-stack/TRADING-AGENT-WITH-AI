@@ -11,6 +11,7 @@ import { PIP_VALUES, computeInstrumentMarginUsd } from './marketData';
 import { diagnosticReasoningEngine } from './diagnosticReasoningEngine';
 import { automatedSignalValidationModule } from './automatedSignalValidationModule';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
+import { proximityValidationEngine } from './proximityValidationEngine';
 
 export class PreExecutionVerificationEngine {
   private static instance: PreExecutionVerificationEngine;
@@ -165,11 +166,18 @@ export class PreExecutionVerificationEngine {
       };
     }
 
-    // Enforce Hard Risk, Threshold & Contradiction Vetoes (never force DISPATCH_ORDER when vetoed)
+    const singleTickDrift = proximityValidationEngine.evaluateSingleTickDrift({
+      symbol: pair,
+      anchoredEntryPrice: signalPrice,
+      livePrice: quotePrice > 0 ? quotePrice : liveFillPrice,
+    });
+
+    // Enforce Hard Risk, Threshold, Single-Tick Volatility Drift & Contradiction Vetoes
     if (
       signal.authorized === false ||
       signal.status === 'VETOED' ||
       signal.orderType === 'NONE' ||
+      (!priceLockedZeroSlippage && singleTickDrift.expired) ||
       !riskWorkflowVerified ||
       !contradictionCheckPassed ||
       !failureConstraintCheck.passed
@@ -200,7 +208,9 @@ export class PreExecutionVerificationEngine {
         },
         failureConstraintCheck,
         action: 'ABORT_AND_RECALIBRATE',
-        abortReason: !riskWorkflowVerified
+        abortReason: (!priceLockedZeroSlippage && singleTickDrift.expired)
+          ? singleTickDrift.reason
+          : !riskWorkflowVerified
           ? `Minimum confidence (68%) or Risk Manager workflow veto triggered on ${pair}.`
           : !contradictionCheckPassed
           ? contradictionDirective

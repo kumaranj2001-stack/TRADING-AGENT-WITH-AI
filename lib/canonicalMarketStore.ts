@@ -1,5 +1,6 @@
 import { Candle, ConfluenceGrade, CurrencyPair, MarketSegment, TimeFrame } from './types';
 import { BASE_PRICES, PIP_VALUES, getMarketSegmentForSymbol as getMarketSegment, getSymbolDecimals } from './marketData';
+import { proximityValidationEngine } from './proximityValidationEngine';
 
 export interface CanonicalQuoteRecord {
   symbol: CurrencyPair;
@@ -342,6 +343,28 @@ class CanonicalMarketStore {
     };
 
     this.quotes.set(this.quoteKey(input.symbol, exchange, tf), record);
+
+    // Single-Tick Volatility Drift Invalidation: expire active pending signal credentials within 1 tick cycle
+    const sigKey = this.signalKey(input.symbol, tf);
+    const activeSig = this.signals.get(sigKey);
+    if (activeSig && !activeSig.haltedByCircuitBreaker && activeSig.direction !== 'HOLD' && activeSig.entry > 0 && mid > 0) {
+      const driftCheck = proximityValidationEngine.evaluateSingleTickDrift({
+        symbol: input.symbol,
+        anchoredEntryPrice: activeSig.entry,
+        livePrice: mid,
+      });
+      if (driftCheck.expired) {
+        this.signals.set(sigKey, {
+          ...activeSig,
+          direction: 'HOLD',
+          lotSize: 0,
+          timestamp: ts,
+          invalidationReason: driftCheck.reason,
+        });
+        this.notify({ type: 'SIGNAL', symbol: input.symbol });
+      }
+    }
+
     this.notify({ type: 'QUOTE', symbol: input.symbol });
     return record;
   }
@@ -386,12 +409,38 @@ class CanonicalMarketStore {
   }
 
   public publishSignal(signal: CanonicalSignalObject): CanonicalSignalObject {
+    const liveQuote = this.getQuote(signal.symbol, signal.timeframe);
+    const isFreshQuote = Boolean(
+      liveQuote &&
+        !liveQuote.circuitBreakerTripped &&
+        liveQuote.mid > 0 &&
+        Date.now() - liveQuote.timestamp <= 15000
+    );
+    const liveSpot = isFreshQuote && liveQuote ? liveQuote.mid : signal.entry;
+    const prox =
+      !signal.haltedByCircuitBreaker && signal.direction !== 'HOLD' && liveSpot > 0
+        ? proximityValidationEngine.validateAndClampCredential({
+            symbol: signal.symbol,
+            direction: signal.direction,
+            proposedEntry: signal.entry,
+            proposedStopLoss: signal.stopLoss,
+            proposedTakeProfit1: signal.takeProfit,
+            livePrice: liveSpot,
+            bid: isFreshQuote ? liveQuote?.bid : undefined,
+            ask: isFreshQuote ? liveQuote?.ask : undefined,
+            grade: signal.grade,
+            candles: liveQuote?.candles,
+            sourceModule: 'CANONICAL_STORE',
+            timeframe: signal.timeframe,
+          })
+        : null;
+
     const validated = validateDirectionalInvariants({
       symbol: signal.symbol,
       direction: signal.haltedByCircuitBreaker ? 'HOLD' : signal.direction,
-      entry: signal.entry,
-      stopLoss: signal.stopLoss,
-      takeProfit: signal.takeProfit,
+      entry: prox ? prox.entryPrice : signal.entry,
+      stopLoss: prox ? prox.stopLoss : signal.stopLoss,
+      takeProfit: prox ? prox.takeProfit1 : signal.takeProfit,
     });
     const immutableSignal: CanonicalSignalObject = {
       ...signal,
@@ -405,6 +454,34 @@ class CanonicalMarketStore {
       invalidationReason: signal.invalidationReason || validated.correctionReason,
     };
     this.signals.set(this.signalKey(immutableSignal.symbol, immutableSignal.timeframe), immutableSignal);
+    if (prox && liveSpot > 0) {
+      const proxSpec = proximityValidationEngine.getProximitySpec(immutableSignal.symbol);
+      proximityValidationEngine.publishAtomicSyncState({
+        symbol: immutableSignal.symbol,
+        timeframe: immutableSignal.timeframe,
+        direction: immutableSignal.direction,
+        grade: immutableSignal.grade,
+        livePrice: liveSpot,
+        entryPrice: immutableSignal.entry,
+        stopLoss: immutableSignal.stopLoss,
+        takeProfit1: immutableSignal.takeProfit,
+        takeProfit2: prox.takeProfit2,
+        riskReward: immutableSignal.rrRatio,
+        entryDistancePips: prox.entryDistancePips,
+        primaryWindowPips: prox.primaryWindowPips,
+        recalculationMethod: prox.recalculationMethod,
+        isClamped: prox.isClamped,
+        isPriorityHighGrade: prox.isPriorityHighGrade,
+        priorityTag: prox.priorityTag,
+        confirmationKind: prox.confirmationKind,
+        originalStructuralEntry: prox.originalStructuralEntry,
+        originalDistancePips: prox.originalDistancePips,
+        driftStatus: 'VALID',
+        driftPips: prox.entryDistancePips,
+        volatilityThresholdPips: proxSpec.volatilityDriftThresholdPips,
+        sourceModule: 'CANONICAL_STORE',
+      });
+    }
     this.notify({ type: 'SIGNAL', symbol: immutableSignal.symbol });
     return immutableSignal;
   }

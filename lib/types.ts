@@ -2211,6 +2211,13 @@ export interface EntryProximityFilterResult {
   zeroLossExposureEliminated: boolean; // True: 1:1 breakeven ratchet + dynamic structural stop
   breakevenStopArmed: boolean; // Automated breakeven trigger armed
   dynamicTrailingRunnerActive: boolean; // Dynamic ATR/structural trailing stop active
+  recalculationMethod?: 'PRIMARY_WITHIN_WINDOW' | 'LTF_MICROSTRUCTURE_RECALC' | 'CLAMPED_STRUCTURAL_INFLECTION';
+  isClamped?: boolean;
+  isPriorityHighGrade?: boolean;
+  priorityTag?: string;
+  confirmationKind?: 'CHOCH' | 'RETRACEMENT' | 'CHOCH_AND_RETRACEMENT';
+  originalStructuralEntry?: number;
+  originalDistancePips?: number;
   expansionTargets?: {
     tp1: number;
     tp2: number;

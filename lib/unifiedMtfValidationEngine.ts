@@ -1,6 +1,7 @@
 import { calculateEMA, calculateMACD, calculateRSI } from './indicators';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
+import { proximityValidationEngine } from './proximityValidationEngine';
 import { BASE_PRICES, getSymbolDecimals } from './marketData';
 import type {
   Candle,
@@ -251,9 +252,27 @@ export class UnifiedMtfValidationEngine {
         strictExecutableLock: true,
         minRiskRewardRatio: 3.0,
       });
-      lockedStopLoss = constrained.stopLoss;
-      lockedTakeProfit = constrained.takeProfit1;
-      riskRewardRatio = constrained.riskRewardRatio;
+      const mtfProx = proximityValidationEngine.validateAndClampCredential({
+        symbol,
+        direction: unifiedDirection,
+        proposedEntry: constrained.entryPrice,
+        proposedStopLoss: constrained.stopLoss,
+        proposedTakeProfit1: constrained.takeProfit1,
+        proposedTakeProfit2: constrained.takeProfit2,
+        livePrice: authoritativeSpot,
+        bid: lockedBid,
+        ask: lockedAsk,
+        grade: dominantCount >= 5 ? 'A+' : 'A',
+        candles: basePrimary,
+        ltfCandles: LiveMarketFeedManager.hasCanonicalFeed(symbol, '1m')
+          ? LiveMarketFeedManager.getCanonicalCandles(symbol, '1m')
+          : basePrimary.slice(-Math.min(14, basePrimary.length)),
+        sourceModule: 'UNIFIED_MTF_GATEKEEPER',
+        timeframe: primaryTimeframe,
+      });
+      lockedStopLoss = mtfProx.stopLoss;
+      lockedTakeProfit = mtfProx.takeProfit1;
+      riskRewardRatio = mtfProx.riskRewardRatio;
     }
 
     const rationale = !conflictDetected

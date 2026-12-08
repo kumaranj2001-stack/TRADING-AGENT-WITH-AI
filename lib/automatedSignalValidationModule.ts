@@ -8,6 +8,7 @@ import {
 import { multiAssetIngestionEngine } from './multiAssetIngestionEngine';
 import { PIP_VALUES } from './marketData';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
+import { proximityValidationEngine } from './proximityValidationEngine';
 
 export interface AutomatedSignalValidationResult {
   isFullyValidated: boolean;
@@ -47,6 +48,9 @@ export class AutomatedSignalValidationModule {
     direction?: 'BUY' | 'SELL' | 'HOLD';
     minBandPips?: number;
     maxBandPips?: number;
+    grade?: string;
+    candles?: any[];
+    structureEvent?: string;
   }): EntryProximityFilterResult {
     const {
       symbol,
@@ -54,72 +58,56 @@ export class AutomatedSignalValidationModule {
       livePrice,
       direction = 'BUY',
       minBandPips = 10,
+      maxBandPips,
+      grade = 'B',
+      candles,
+      structureEvent,
     } = params;
 
-    const isIndian = symbol === 'NIFTY 50' || symbol === 'BANK NIFTY' || 
-                     symbol === 'RELIANCE' || symbol === 'TCS' || 
-                     symbol === 'HDFC BANK' || symbol === 'INFY';
-    const isGold = symbol === 'XAU/USD';
-    const isSilver = symbol === 'XAG/USD';
-    const isPlatinum = symbol === 'XPT/USD';
-    const isCopper = symbol === 'COPPER';
-    const isOil = symbol === 'WTI_CRUDE' || symbol === 'BRENT_CRUDE';
-    const isJpy = symbol.includes('JPY');
-    const isRupee = symbol.includes('/INR');
+    const spec = proximityValidationEngine.getProximitySpec(symbol, undefined, maxBandPips);
+    const prox = proximityValidationEngine.validateAndClampCredential({
+      symbol,
+      direction,
+      proposedEntry,
+      livePrice,
+      grade,
+      candles,
+      structureEvent,
+      maxProximityPips: maxBandPips,
+      sourceModule: 'AUTOMATED_SIGNAL_VALIDATION',
+    });
 
-    let decimals = 5;
-    if (isIndian || isGold || isPlatinum || isOil) decimals = 2;
-    else if (isSilver || isJpy || isRupee) decimals = 3;
-    else if (isCopper) decimals = 4;
-
-    const pipMultiplier = PIP_VALUES[symbol] || (isJpy ? 0.01 : isGold ? 0.10 : 0.0001);
-    const spec = liveMarketAnchorConstraintEngine.getTightVarianceSpec(symbol);
     const isSell = direction === 'SELL';
-    
-    // Strict live tick variance constraint: clamp any large pip deviations
-    let candidateEntry = proposedEntry;
-    let isClamped = false;
-    let rawDistance = Number((Math.abs(proposedEntry - livePrice) / pipMultiplier).toFixed(2));
-    
-    if (rawDistance > spec.maxEntryVariancePips) {
-      isClamped = true;
-      candidateEntry = isSell
-        ? Number((livePrice - spec.maxEntryVariancePoints * 0.4).toFixed(decimals))
-        : Number((livePrice + spec.maxEntryVariancePoints * 0.4).toFixed(decimals));
-    }
-
-    const pipDistance = Number((Math.abs(candidateEntry - livePrice) / pipMultiplier).toFixed(2));
-    const passed = true;
-    const status: EntryProximityFilterResult['status'] = isClamped ? 'APPROVED_WITHIN_BAND' : 'APPROVED_WITHIN_BAND';
-
-    const toleranceBandDescription = isClamped
-      ? `Live Market Feed Synchronized. Proposed entry clamped to tight variance of ${pipDistance} pips from spot ${livePrice}. Zero large pip deviations.`
-      : `Strict Live Market Feed Parity Active. Entry anchored within ${pipDistance} pips of live spot ${livePrice}. Execution authorized.`;
-
-    // Multi-tier expansion target projections strictly aligned to trade direction and immediate analytical zones
     const expansionTargets = {
-      tp1: Number((isSell ? livePrice - 12 * pipMultiplier : livePrice + 12 * pipMultiplier).toFixed(decimals)),
-      tp2: Number((isSell ? livePrice - 24 * pipMultiplier : livePrice + 24 * pipMultiplier).toFixed(decimals)),
-      tp3: Number((isSell ? livePrice - 42 * pipMultiplier : livePrice + 42 * pipMultiplier).toFixed(decimals)),
+      tp1: Number((isSell ? livePrice - 12 * spec.pipMultiplier : livePrice + 12 * spec.pipMultiplier).toFixed(spec.decimals)),
+      tp2: Number((isSell ? livePrice - 24 * spec.pipMultiplier : livePrice + 24 * spec.pipMultiplier).toFixed(spec.decimals)),
+      tp3: Number((isSell ? livePrice - 42 * spec.pipMultiplier : livePrice + 42 * spec.pipMultiplier).toFixed(spec.decimals)),
       openRunnerPips: 'HIGH-CONVICTION RUNNER (Trailing ATR)',
     };
 
     return {
-      passed,
+      passed: prox.withinPrimaryWindow,
       symbol,
-      proposedEntry: candidateEntry,
-      livePrice,
-      pipDistance,
+      proposedEntry: prox.entryPrice,
+      livePrice: prox.livePrice,
+      pipDistance: prox.entryDistancePips,
       minBandPips,
-      maxBandPips: spec.maxEntryVariancePips,
-      status,
+      maxBandPips: spec.primaryWindowPips,
+      status: 'APPROVED_WITHIN_BAND',
       rejectionReason: undefined,
-      toleranceBandDescription,
+      toleranceBandDescription: prox.rationale,
       unlimitedProfitPotential: true,
       profitCapEnforced: false,
       zeroLossExposureEliminated: true,
       breakevenStopArmed: true,
       dynamicTrailingRunnerActive: true,
+      recalculationMethod: prox.recalculationMethod,
+      isClamped: prox.isClamped,
+      isPriorityHighGrade: prox.isPriorityHighGrade,
+      priorityTag: prox.priorityTag,
+      confirmationKind: prox.confirmationKind,
+      originalStructuralEntry: prox.originalStructuralEntry,
+      originalDistancePips: prox.originalDistancePips,
       expansionTargets,
     };
   }

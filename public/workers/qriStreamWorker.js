@@ -198,7 +198,22 @@
 
     var swingLow = candleBuffer.length > 0 ? Math.min.apply(null, candleBuffer.slice(-14).map(function (c) { return c.low; })) : liveMid - atr14;
     var swingHigh = candleBuffer.length > 0 ? Math.max.apply(null, candleBuffer.slice(-14).map(function (c) { return c.high; })) : liveMid + atr14;
-    var triggerPrice = direction === 'SELL' ? liveBid : liveAsk;
+    var symUpper = (packet.symbol || symbol || 'EUR/USD').toUpperCase();
+    var isGoldW = symUpper.indexOf('XAU') >= 0;
+    var isJpyW = symUpper.indexOf('JPY') >= 0;
+    var isIdxW = symUpper.indexOf('NIFTY') >= 0;
+    var isBtcW = symUpper.indexOf('BTC') >= 0;
+    var pipMultW = isGoldW ? 0.10 : isJpyW ? 0.01 : isIdxW || isBtcW ? 1.0 : 0.0001;
+    var maxProxPipsW = isGoldW ? 15.0 : isIdxW ? 20.0 : isBtcW ? 12.0 : 3.5;
+    var maxSpanW = maxProxPipsW * pipMultW;
+
+    var rawTrigger = direction === 'SELL' ? liveBid : liveAsk;
+    var trigDistW = Math.abs(rawTrigger - liveMid);
+    var workerClamped = trigDistW > maxSpanW;
+    var triggerPrice = workerClamped
+      ? (rawTrigger < liveMid ? liveMid - maxSpanW * 0.9 : liveMid + maxSpanW * 0.9)
+      : rawTrigger;
+    var entryDistancePipsW = Number((Math.abs(triggerPrice - liveMid) / pipMultW).toFixed(2));
     var sweepPad = Math.max(atr14 * 0.45, Math.abs(liveAsk - liveBid) * 2.5);
     var slDist = direction === 'BUY'
       ? Math.max(atr14 * 1.65, triggerPrice - (swingLow - sweepPad))
@@ -209,6 +224,11 @@
     // 100-Point Full Matrix Composite Score dynamically responsive to live tick confluence
     var directionalAlignment = Math.abs(bullishPct - 50) * 2; // 0..84
     var fullMatrixScore = Number(Math.max(35, Math.min(98, 42 + directionalAlignment * 0.65)).toFixed(1));
+
+    var isChochOrSweep = smc.marketStructure === 'CHOCH_REVERSAL' || smc.liquiditySweep.detected;
+    var workerPriorityTag = (fullMatrixScore >= 80 && isChochOrSweep)
+      ? ('PRIORITY ' + (fullMatrixScore >= 90 ? 'A+' : 'A') + ' • ' + (smc.marketStructure === 'CHOCH_REVERSAL' ? 'CHoCH' : 'RETRACEMENT'))
+      : null;
 
     return {
       type: 'WORKER_STATE_UPDATE',
@@ -241,6 +261,10 @@
         stopLoss: stopLoss,
         takeProfit: takeProfit,
         riskReward: 3.1,
+        entryDistancePips: entryDistancePipsW,
+        primaryWindowPips: maxProxPipsW,
+        isClamped: workerClamped,
+        priorityTag: workerPriorityTag,
       },
       quantumVision: {
         bullishPct: bullishPct,

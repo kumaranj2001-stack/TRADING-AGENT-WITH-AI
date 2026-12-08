@@ -418,9 +418,11 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
             ctx.fillText(pillText, px + 6, py + 12);
           };
 
+          const prioBadge = primary.isPriorityHighGrade && primary.priorityTag ? ` • ${primary.priorityTag}` : '';
+          const proxTag = typeof primary.entryDistancePips === 'number' ? ` [${primary.entryDistancePips}p${primary.isClamped ? ' CLAMPED' : ''}]` : '';
           drawSingleLevel(
             primary.entryPrice,
-            `${primary.direction} ENTRY (${primary.grade})${primary.isLocked ? ' • LOCKED' : ''}`,
+            `${primary.direction} ENTRY (${primary.grade})${proxTag}${primary.isLocked ? ' • LOCKED' : ''}`,
             '#06b6d4',
             'rgba(8, 145, 178, 0.92)',
             false
@@ -455,7 +457,9 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
           const filterTag = strat.qualityFilter === 'A+' ? 'A+ ONLY' : strat.qualityFilter === 'A+_A' ? 'A+ & A' : 'A+ / A / B';
           const modeLabel = strat.unifiedMode ? 'UNIFIED FUSION' : primary.strategyLabel.toUpperCase();
           const lockTag = primary.isLocked ? ' • 🔒 ENTRY LOCKED' : '';
-          const hud = `${modeLabel} [${filterTag}]${lockTag} • ${primary.direction} @ ${primary.entryPrice.toFixed(dec)} • SL ${primary.stopLoss.toFixed(dec)} • R:R 1:${primary.riskReward}`;
+          const hudPrio = primary.isPriorityHighGrade && primary.priorityTag ? ` • ${primary.priorityTag}` : '';
+          const hudDist = typeof primary.entryDistancePips === 'number' ? ` • ${primary.entryDistancePips}p` : '';
+          const hud = `${modeLabel} [${filterTag}]${lockTag}${hudPrio} • ${primary.direction} @ ${primary.entryPrice.toFixed(dec)}${hudDist} • SL ${primary.stopLoss.toFixed(dec)} • R:R 1:${primary.riskReward}`;
           ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
           const hw = Math.min(chartArea.right - chartArea.left - 16, ctx.measureText(hud).width + 16);
           ctx.fillStyle = 'rgba(9, 13, 22, 0.86)';
@@ -494,7 +498,13 @@ export function createVisionAtlasOverlayPlugin(): Plugin {
           };
 
           drawEzLine(ez.sweepLevel, `SWEEP (${ez.categoryLabel.toUpperCase()})`, '#a855f7', 'rgba(126, 34, 206, 0.88)', true);
-          drawEzLine(ez.entryTrigger, `${ez.direction} ENTRY TRIGGER`, '#22d3ee', 'rgba(14, 116, 144, 0.92)', false);
+          drawEzLine(
+            ez.entryTrigger,
+            `${ez.direction} ENTRY TRIGGER${ez.isPriorityHighGrade && ez.priorityTag ? ` • ${ez.priorityTag}` : ''}`,
+            '#22d3ee',
+            'rgba(14, 116, 144, 0.92)',
+            false
+          );
           drawEzLine(ez.tightStopLoss, 'TIGHT EZ SL', '#fb7185', 'rgba(159, 18, 57, 0.90)', true);
           drawEzLine(ez.holdTarget1, `HOLD TP1 (1:${ez.riskReward})`, '#34d399', 'rgba(6, 95, 70, 0.90)', true);
         }

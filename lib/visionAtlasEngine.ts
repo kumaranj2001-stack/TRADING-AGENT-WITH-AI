@@ -24,6 +24,7 @@ import { unifiedMtfValidationEngine } from './unifiedMtfValidationEngine';
 import { BASE_PRICES } from './marketData';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
+import { proximityValidationEngine } from './proximityValidationEngine';
 import { computeTechnicalIndicators, calculateEMA, calculateRSI, calculateATR } from './indicators';
 import { realTimeNewsEngine } from './newsEngine';
 import { TECHNICAL_KNOWLEDGE_BASE } from './knowledge/technicalKnowledge';
@@ -213,7 +214,10 @@ export class VisionAtlasLabEngine {
       atr,
       orderBlocks,
       multiFactorConfluence.grade,
-      multiFactorConfluence.compositeScore
+      multiFactorConfluence.compositeScore,
+      safeCandles,
+      smcStructure,
+      timeframe
     );
 
     // 13. Seven Procedural Synthetic Candle Scenarios (Filtered for High Grade A+ and A setups)
@@ -939,7 +943,10 @@ export class VisionAtlasLabEngine {
     atr: number,
     orderBlocks: SMCOrderBlock[],
     grade: ConfluenceGrade = 'A',
-    compositeScore: number = 75
+    compositeScore: number = 75,
+    candles: Candle[] = [],
+    smcStructure: string = '',
+    timeframe: string = '1h'
   ) {
     const decimals = symbol.includes('JPY') ? 3 : 5;
     const isBuy = bias === 'BULLISH';
@@ -963,11 +970,25 @@ export class VisionAtlasLabEngine {
       ? (demandOb ? demandOb.distal - atr * 0.2 : livePrice - atr * 1.0)
       : (supplyOb ? supplyOb.distal + atr * 0.2 : livePrice + atr * 1.0);
 
+    const proxChecked = proximityValidationEngine.validateAndClampCredential({
+      symbol,
+      direction: isBuy ? 'BUY' : bias === 'BEARISH' ? 'SELL' : 'HOLD',
+      proposedEntry: livePrice,
+      proposedStopLoss: initialSl,
+      livePrice,
+      grade,
+      candles,
+      atr,
+      structureEvent: smcStructure,
+      sourceModule: 'VISION_ATLAS_LAB',
+      timeframe,
+    });
+
     const constrained = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
       symbol,
       direction: isBuy ? 'BUY' : 'SELL',
-      proposedEntry: livePrice,
-      proposedStopLoss: initialSl,
+      proposedEntry: proxChecked.entryPrice,
+      proposedStopLoss: proxChecked.stopLoss,
       customSpotPrice: livePrice,
     });
 

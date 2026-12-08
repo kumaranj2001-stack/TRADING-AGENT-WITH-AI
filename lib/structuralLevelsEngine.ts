@@ -1,6 +1,7 @@
 import { getSymbolDecimals, generateCandles, PIP_VALUES } from './marketData';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { orderFlowEngine } from './orderFlowEngine';
+import { proximityValidationEngine } from './proximityValidationEngine';
 import type {
   Candle,
   ConfluenceGrade,
@@ -199,12 +200,29 @@ export function computeStructuralTradePlan(params: {
   const tickBuffer = Math.max(liveSpread * 1.5, avgTrueRange * 0.12);
 
   if (direction === 'BUY') {
-    const recommendedEntry = roundP(ask);
-    const oteLegRange = Math.max(avgTrueRange * 0.8, recommendedEntry - nearestSwingLow);
-    const oteRetrace = roundP(recommendedEntry - oteLegRange * 0.32); // Pullback toward OTE/FVG inside discount
+    const rawEntry = roundP(ask);
+    const oteLegRange = Math.max(avgTrueRange * 0.8, rawEntry - nearestSwingLow);
+    const oteRetrace = roundP(rawEntry - oteLegRange * 0.32); // Pullback toward OTE/FVG inside discount
     const demandAnchor = nearestDemandOb ? Math.min(nearestDemandOb, nearestSwingLow) : Math.min(val, nearestSwingLow);
     const definingSwingOrOb = Math.min(nearestSwingLow, demandAnchor);
     const rawStructuralSl = definingSwingOrOb - tickBuffer;
+
+    const proxBuy = proximityValidationEngine.validateAndClampCredential({
+      symbol,
+      direction: 'BUY',
+      proposedEntry: rawEntry,
+      proposedStopLoss: rawStructuralSl,
+      livePrice: liveSpot,
+      bid,
+      ask,
+      grade: setupGrade,
+      candles: series,
+      atr: avgTrueRange,
+      structureEvent: `DEMAND_OB_SWING_LOW RETRACEMENT ${oteRetrace}`,
+      sourceModule: 'STRUCTURAL_LEVELS_ENGINE',
+      timeframe,
+    });
+    const recommendedEntry = proxBuy.entryPrice;
 
     // Clamp only if structural pivot is practically identical to entry or abnormally distant multi-week low
     const dist = recommendedEntry - rawStructuralSl;
@@ -282,12 +300,29 @@ export function computeStructuralTradePlan(params: {
   }
 
   // SELL Structural Plan (exact mirror)
-  const recommendedEntry = roundP(bid);
-  const oteLegRange = Math.max(avgTrueRange * 0.8, nearestSwingHigh - recommendedEntry);
-  const oteRetrace = roundP(recommendedEntry + oteLegRange * 0.32);
+  const rawSellEntry = roundP(bid);
+  const oteLegRange = Math.max(avgTrueRange * 0.8, nearestSwingHigh - rawSellEntry);
+  const oteRetrace = roundP(rawSellEntry + oteLegRange * 0.32);
   const supplyAnchor = nearestSupplyOb ? Math.max(nearestSupplyOb, nearestSwingHigh) : Math.max(vah, nearestSwingHigh);
   const definingSwingOrOb = Math.max(nearestSwingHigh, supplyAnchor);
   const rawStructuralSl = definingSwingOrOb + tickBuffer;
+
+  const proxSell = proximityValidationEngine.validateAndClampCredential({
+    symbol,
+    direction: 'SELL',
+    proposedEntry: rawSellEntry,
+    proposedStopLoss: rawStructuralSl,
+    livePrice: liveSpot,
+    bid,
+    ask,
+    grade: setupGrade,
+    candles: series,
+    atr: avgTrueRange,
+    structureEvent: `SUPPLY_OB_SWING_HIGH RETRACEMENT ${oteRetrace}`,
+    sourceModule: 'STRUCTURAL_LEVELS_ENGINE',
+    timeframe,
+  });
+  const recommendedEntry = proxSell.entryPrice;
 
   const dist = rawStructuralSl - recommendedEntry;
   const finalRisk = Math.min(maxRiskCap, Math.max(minRiskFloor, dist));

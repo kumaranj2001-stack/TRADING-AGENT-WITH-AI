@@ -726,6 +726,15 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
               <span>•</span>
               <span>Proposed Entry: <strong className="font-bold">{consensus.executionSignal.entry}</strong></span>
               <span>•</span>
+              <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
+                {consensus.entryProximityFilter.pipDistance}p / {consensus.entryProximityFilter.maxBandPips}p ({consensus.entryProximityFilter.recalculationMethod?.replace(/_/g, ' ') || 'PROXIMITY LOCK'})
+              </span>
+              {consensus.entryProximityFilter.priorityTag && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                  ★ {consensus.entryProximityFilter.priorityTag}
+                </span>
+              )}
+              <span>•</span>
               <span className="text-emerald-400 font-bold">1:1 Trailing Breakeven: ARMED</span>
             </div>
           </div>
