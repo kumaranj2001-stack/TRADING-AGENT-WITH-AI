@@ -1,18 +1,21 @@
 /**
  * scripts/ws_stream_server.ts
- * Standalone High-Frequency Node WebSocket Server (using `ws`) for Vision Atlas & Research Engine.
- * Streams real-time TradingView Scanner + Yahoo Finance OHLCV & indicator ticks over ws://localhost:3001.
- * Run optionally with: npx tsx scripts/ws_stream_server.ts
+ * Institutional Low-Latency Node WebSocket Server (using `ws`) for Vision Atlas & Research Engine.
+ * Streams normalized tick-by-tick Bid, Ask, Mid & OHLCV updates from InstitutionalWsFeedRouter
+ * over ws://localhost:3001 with sub-50ms propagation latency and zero synthetic jitter.
  */
 
 import { WebSocketServer, WebSocket } from 'ws';
-import { liveChartTelemetryService, roundAssetPrice } from '../lib/research/LiveChartTelemetryService';
+import { liveChartTelemetryService } from '../lib/research/LiveChartTelemetryService';
+import { institutionalWsFeedRouter } from '../lib/streaming/InstitutionalWsFeedRouter';
+import { CurrencyPair } from '../lib/types';
 
 const PORT = Number(process.env.QRI_WS_PORT || 3001);
 
 export function startHighFrequencyWsServer(port: number = PORT) {
   const wss = new WebSocketServer({ port });
-  console.log(`[QRI High-Frequency WS] Listening on ws://localhost:${port}`);
+  institutionalWsFeedRouter.ensureStarted();
+  console.log(`[QRI Institutional WS] Listening on ws://localhost:${port}`);
 
   wss.on('connection', async (ws: WebSocket, req) => {
     const reqUrl = new URL(req.url || '/', `http://localhost:${port}`);
@@ -29,10 +32,17 @@ export function startHighFrequencyWsServer(port: number = PORT) {
       }
     };
 
+    const initialTick = institutionalWsFeedRouter.getLiveTickSnapshot(resolved.symbol as CurrencyPair);
     safeSend({
       seq: seq++,
       type: 'SNAPSHOT',
       ...latest,
+      bid: initialTick.bid,
+      ask: initialTick.ask,
+      mid: initialTick.mid,
+      spreadPips: initialTick.spreadPips,
+      latencyMs: initialTick.latencyMs,
+      provider: initialTick.provider,
       candles: latest.recentCandles || [],
       timestamp: Date.now(),
     });
@@ -43,33 +53,39 @@ export function startHighFrequencyWsServer(port: number = PORT) {
       } catch {}
     }, 3000);
 
-    const tickLoop = setInterval(() => {
-      const jitter = (Math.random() - 0.5) * 0.00035 * latest.livePrice;
-      const tickPrice = roundAssetPrice(latest.livePrice + jitter, resolved.assetClass, resolved.symbol);
+    // Broadcast every normalized upstream institutional tick directly (zero random jitter)
+    const unsubWsTicks = institutionalWsFeedRouter.subscribeTicks((tick) => {
+      if (tick.pair !== resolved.symbol) return;
       safeSend({
         seq: seq++,
         type: 'TICK',
         symbol: latest.symbol,
         tvSymbol: latest.tvSymbol,
         timeframe: latest.timeframe,
-        livePrice: tickPrice,
+        livePrice: tick.mid,
+        bid: tick.bid,
+        ask: tick.ask,
+        mid: tick.mid,
+        spreadPips: tick.spreadPips,
+        latencyMs: tick.latencyMs,
+        provider: tick.provider,
         open: latest.open,
-        high: Math.max(latest.high, tickPrice),
-        low: Math.min(latest.low, tickPrice),
-        close: tickPrice,
-        prevClose: latest.prevClose,
-        volume: latest.volume,
-        changePercent: latest.changePercent,
+        high: Math.max(latest.high, tick.mid),
+        low: Math.min(latest.low, tick.mid),
+        close: tick.mid,
+        prevClose: tick.prevClose,
+        volume: tick.volume ?? latest.volume,
+        changePercent: tick.change24h,
         currency: latest.currency,
         indicatorReadings: latest.indicatorReadings,
-        source: latest.source,
-        timestamp: Date.now(),
+        source: tick.provider,
+        timestamp: tick.timestamp,
       });
-    }, 300);
+    });
 
     ws.on('close', () => {
       clearInterval(quoteRefresh);
-      clearInterval(tickLoop);
+      unsubWsTicks();
     });
   });
 

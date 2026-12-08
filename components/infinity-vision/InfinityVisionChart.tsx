@@ -74,6 +74,8 @@ export interface InfinityVisionChartProps {
   latencyMs?: number;
   isInterrupted?: boolean;
   indicatorSettings?: Record<string, boolean>;
+  workerEma20Series?: number[];
+  workerEma50Series?: number[];
   strategyOverlay?: VisionStrategyChartOverlayState;
   isWorkspaceFullscreen?: boolean;
   onToggleWorkspaceFullscreen?: () => void;
@@ -98,6 +100,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   latencyMs = 0,
   isInterrupted = false,
   indicatorSettings = {},
+  workerEma20Series,
+  workerEma50Series,
   strategyOverlay,
   isWorkspaceFullscreen = false,
   onToggleWorkspaceFullscreen,
@@ -260,8 +264,21 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       (chart.data.datasets[0] as any).borderColor = chartType === 'Line' ? '#06b6d4' : 'transparent';
 
       if (isEmaActive) {
-        chart.data.datasets[1].data = calculateEMA(closes, 20);
-        chart.data.datasets[2].data = calculateEMA(closes, Math.min(50, closes.length));
+        const endIdx = Math.max(16, safeCandles.length - clampedPanOffset);
+        const startIdx = Math.max(0, endIdx - visibleCount);
+        const tail20Offset = workerEma20Series ? Math.max(0, workerEma20Series.length - safeCandles.length) : 0;
+        const tail50Offset = workerEma50Series ? Math.max(0, workerEma50Series.length - safeCandles.length) : 0;
+        const workerSlice20 = workerEma20Series
+          ? workerEma20Series.slice(tail20Offset + startIdx, tail20Offset + endIdx)
+          : [];
+        const workerSlice50 = workerEma50Series
+          ? workerEma50Series.slice(tail50Offset + startIdx, tail50Offset + endIdx)
+          : [];
+
+        chart.data.datasets[1].data =
+          workerSlice20.length === visibleCandles.length ? workerSlice20 : calculateEMA(closes, 20);
+        chart.data.datasets[2].data =
+          workerSlice50.length === visibleCandles.length ? workerSlice50 : calculateEMA(closes, Math.min(50, closes.length));
       } else {
         chart.data.datasets[1].data = [];
         chart.data.datasets[2].data = [];
@@ -324,9 +341,13 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     },
     [
       visibleCandles,
+      safeCandles.length,
+      visibleCount,
       clampedPanOffset,
       chartType,
       isEmaActive,
+      workerEma20Series,
+      workerEma50Series,
       pair,
       timeframe,
       priceDecimals,

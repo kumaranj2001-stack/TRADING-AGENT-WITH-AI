@@ -3124,6 +3124,10 @@ export interface VisionAtlasPayload {
   // Real-Time Telemetry Grid
   telemetry: {
     currentPrice: number;
+    bid?: number;
+    ask?: number;
+    mid?: number;
+    spreadPips?: number;
     directionalBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
     trendStrengthPercent: number;
     smcStructure: 'BOS_BULLISH' | 'BOS_BEARISH' | 'CHOCH_REVERSAL' | 'RANGE_CONSOLIDATION';

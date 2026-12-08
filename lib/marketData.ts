@@ -160,6 +160,35 @@ export const TRADINGVIEW_SCANNER_MAP: Record<CurrencyPair, string> = {
   'NVDA': 'NASDAQ:NVDA',
 };
 
+export const YAHOO_TICKER_MAP: Record<CurrencyPair, string> = {
+  'EUR/USD': 'EURUSD=X',
+  'GBP/USD': 'GBPUSD=X',
+  'USD/JPY': 'USDJPY=X',
+  'AUD/USD': 'AUDUSD=X',
+  'USD/CAD': 'USDCAD=X',
+  'USD/CHF': 'USDCHF=X',
+  'NZD/USD': 'NZDUSD=X',
+  'EUR/GBP': 'EURGBP=X',
+  'XAU/USD': 'GC=F',
+  'XAG/USD': 'SI=F',
+  'XPT/USD': 'PL=F',
+  'COPPER': 'HG=F',
+  'WTI_CRUDE': 'CL=F',
+  'BRENT_CRUDE': 'BZ=F',
+  'USD/INR': 'USDINR=X',
+  'EUR/INR': 'EURINR=X',
+  'GBP/INR': 'GBPINR=X',
+  'NIFTY 50': '^NSEI',
+  'BANK NIFTY': '^NSEBANK',
+  'RELIANCE': 'RELIANCE.NS',
+  'TCS': 'TCS.NS',
+  'HDFC BANK': 'HDFCBANK.NS',
+  'INFY': 'INFY.NS',
+  'BTC/USD': 'BTC-USD',
+  'ETH/USD': 'ETH-USD',
+  'NVDA': 'NVDA',
+};
+
 export function isIndianSymbol(symbol: string): boolean {
   const s = (symbol || '').toUpperCase().trim();
   return (

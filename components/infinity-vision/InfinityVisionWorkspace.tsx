@@ -19,6 +19,7 @@ import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstrai
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { visionSystemLogger } from '@/lib/visionSystemLogger';
 import { VisionAtlasWebSocketClient } from '@/lib/visionAtlasWebSocket';
+import { StreamWorkerBridge, WorkerStreamSnapshot } from '@/lib/streaming/StreamWorkerBridge';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
 import { BrowserStorageManager } from '@/lib/browserStorage';
@@ -98,6 +99,10 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const [livePrice, setLivePrice] = useState<number>(() => {
     return LiveMarketFeedManager.getCanonicalPrice(initialPair) || liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(initialPair);
   });
+  const [liveBid, setLiveBid] = useState<number>(() => LiveMarketFeedManager.getCanonicalBidAsk(initialPair).bid);
+  const [liveAsk, setLiveAsk] = useState<number>(() => LiveMarketFeedManager.getCanonicalBidAsk(initialPair).ask);
+  const [workerEma20Series, setWorkerEma20Series] = useState<number[]>([]);
+  const [workerEma50Series, setWorkerEma50Series] = useState<number[]>([]);
   const [liveChangePercent, setLiveChangePercent] = useState<number>(-0.06);
   const [liveTimestamp, setLiveTimestamp] = useState<number>(Date.now());
   const [liveLatencyMs, setLiveLatencyMs] = useState<number>(12);
@@ -371,10 +376,28 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       if (Number.isFinite(packet.price) && packet.price > 0) {
         setLivePrice(packet.price);
       }
+      if (Number.isFinite(packet.bid) && packet.bid > 0 && Number.isFinite(packet.ask) && packet.ask >= packet.bid) {
+        setLiveBid(packet.bid);
+        setLiveAsk(packet.ask);
+      }
       setLiveChangePercent(packet.change24h);
       setLiveTimestamp(packet.timestamp);
       setLiveLatencyMs(packet.latencyMs);
       setIsInterrupted(false);
+    });
+
+    const workerBridge = StreamWorkerBridge.getInstance(selectedPair, selectedTf);
+    const unsubWorker = workerBridge.subscribe((snap: WorkerStreamSnapshot) => {
+      if (snap.indicators?.ema20Series?.length > 0) {
+        setWorkerEma20Series(snap.indicators.ema20Series);
+      }
+      if (snap.indicators?.ema50Series?.length > 0) {
+        setWorkerEma50Series(snap.indicators.ema50Series);
+      }
+      if (snap.bid > 0 && snap.ask >= snap.bid) {
+        setLiveBid(snap.bid);
+        setLiveAsk(snap.ask);
+      }
     });
 
     const unsubStatus = wsClient.subscribeStatus((status, provider, latencyMs) => {
@@ -387,6 +410,11 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       if (event.pair === selectedPair) {
         setLiveCandles(event.candles);
         setLivePrice(event.livePrice);
+        const ba = LiveMarketFeedManager.getCanonicalBidAsk(selectedPair);
+        if (ba.bid > 0 && ba.ask >= ba.bid) {
+          setLiveBid(ba.bid);
+          setLiveAsk(ba.ask);
+        }
         setLiveChangePercent(event.change24h);
         setLiveTimestamp(event.timestamp);
         if (event.latencyMs) {
@@ -405,6 +433,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
 
     return () => {
       unsubTicks();
+      unsubWorker();
       unsubStatus();
       unsubscribe();
       unsubTel();
@@ -434,10 +463,13 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   else if (isSilver || isJpy || isRupee) decimalCount = 3;
   else if (isCopper) decimalCount = 4;
 
-  const spreadPts = isGold ? 17 : isIndianIndex ? 5 : isJpy ? 8 : isSilver ? 3 : 2;
-  const spreadValue = spreadPts * (isGold ? 0.05 : isIndianIndex ? 0.05 : isJpy ? 0.001 : 0.0001);
-  const bidPrice = Number((livePrice - spreadValue).toFixed(decimalCount));
-  const askPrice = Number((livePrice + spreadValue).toFixed(decimalCount));
+  const canonicalBa = LiveMarketFeedManager.getCanonicalBidAsk(selectedPair);
+  const useStreamQuote =
+    liveBid > 0 && liveAsk >= liveBid && Math.abs(livePrice - (liveBid + liveAsk) / 2) < Math.max(0.01, livePrice * 0.01);
+  const bidPrice = Number((useStreamQuote ? liveBid : canonicalBa.bid).toFixed(decimalCount));
+  const askPrice = Number((useStreamQuote ? liveAsk : canonicalBa.ask).toFixed(decimalCount));
+  const spreadPipUnit = isGold ? 0.05 : isIndianIndex ? 0.05 : isJpy ? 0.001 : 0.0001;
+  const spreadPts = Math.max(0, Math.round((askPrice - bidPrice) / spreadPipUnit));
 
   const lastCandle = useMemo(() => {
     if (liveCandles && liveCandles.length > 0) {
@@ -746,6 +778,8 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             latencyMs={liveLatencyMs}
             isInterrupted={isInterrupted}
             indicatorSettings={indicatorSettings}
+            workerEma20Series={workerEma20Series}
+            workerEma50Series={workerEma50Series}
             strategyOverlay={strategyOverlayState}
             isWorkspaceFullscreen={isWorkspaceFullscreen}
             onToggleWorkspaceFullscreen={() => setIsWorkspaceFullscreen((prev) => !prev)}

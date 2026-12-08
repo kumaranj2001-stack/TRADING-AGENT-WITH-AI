@@ -5,6 +5,7 @@ import { BASE_PRICES, PIP_VALUES } from './marketData';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
 import { MarketSessionManager } from './marketSessionManager';
+import { StreamWorkerBridge, WorkerStreamSnapshot } from './streaming/StreamWorkerBridge';
 
 export interface VisionAtlasTickPacket {
   pair: CurrencyPair;
@@ -66,9 +67,14 @@ export class VisionAtlasWebSocketClient {
   private ws: WebSocket | null = null;
   private eventSource: EventSource | null = null;
   private unsubscribeCanonicalFeed: (() => void) | null = null;
+  private workerBridge: StreamWorkerBridge | null = null;
+  private unsubscribeWorker: (() => void) | null = null;
 
   private currentCandles: Candle[] = [];
   private currentPrice: number = 0;
+  private currentBid: number = 0;
+  private currentAsk: number = 0;
+  private currentSpread: number = 0;
 
   private constructor(pair: CurrencyPair = 'XAU/USD', timeframe: TimeFrame = '1h') {
     this.pair = pair;
@@ -150,13 +156,51 @@ export class VisionAtlasWebSocketClient {
   private initDedicatedFeed() {
     if (typeof window === 'undefined') return;
 
-    // Connect to server-side SSE / WSS bridge with auto-fallback
+    if (this.unsubscribeWorker) {
+      this.unsubscribeWorker();
+      this.unsubscribeWorker = null;
+    }
+
+    const streamUrl = `/api/vision-atlas/stream?symbol=${encodeURIComponent(this.pair)}&timeframe=${this.timeframe}`;
+
+    // Primary off-main-thread Web Worker stream ingestion (JSON parsing, OHLCV, indicators & SMC)
+    if (typeof Worker !== 'undefined') {
+      try {
+        this.workerBridge = StreamWorkerBridge.getInstance(this.pair, this.timeframe);
+        this.unsubscribeWorker = this.workerBridge.subscribe((snap: WorkerStreamSnapshot) => {
+          if (this.isDestroyed) return;
+          if (snap.mid > 0 && Number.isFinite(snap.mid)) {
+            this.lastTickTimestamp = snap.timestamp || Date.now();
+            this.latencyMs = snap.latencyMs > 0 ? snap.latencyMs : this.latencyMs;
+            this.currentPrice = snap.mid;
+            if (snap.bid > 0 && snap.ask >= snap.bid) {
+              this.currentBid = snap.bid;
+              this.currentAsk = snap.ask;
+              this.currentSpread = Number((snap.ask - snap.bid).toFixed(this.pair.includes('JPY') ? 3 : 5));
+            }
+            if (snap.candles && snap.candles.length > 0) {
+              this.currentCandles = snap.candles;
+            }
+            this.currentProvider = snap.workerOffloaded ? 'SSOT_CANONICAL_STREAM' : 'OANDA_V20_STREAMING';
+            this.updateStatus('LIVE_STREAMING');
+            const packet = this.buildTickPacket(snap.mid, false);
+            this.dispatchTick(packet);
+          }
+        });
+        this.workerBridge.connect(this.currentCandles, streamUrl);
+        this.updateStatus('LIVE_STREAMING');
+        return;
+      } catch {
+        // Fallback to direct EventSource below when Worker instantiation fails
+      }
+    }
+
+    // Fallback: direct EventSource only when Web Workers are unavailable
     try {
       if (this.eventSource) {
         this.eventSource.close();
       }
 
-      const streamUrl = `/api/vision-atlas/stream?symbol=${encodeURIComponent(this.pair)}&timeframe=${this.timeframe}`;
       this.eventSource = new EventSource(streamUrl);
 
       this.eventSource.onopen = () => {
@@ -176,6 +220,11 @@ export class VisionAtlasWebSocketClient {
             if (data.telemetry?.latencyMs) {
               this.latencyMs = data.telemetry.latencyMs;
             }
+            if (data.tick.bid > 0 && data.tick.ask >= data.tick.bid) {
+              this.currentBid = data.tick.bid;
+              this.currentAsk = data.tick.ask;
+              this.currentSpread = Number((data.tick.ask - data.tick.bid).toFixed(this.pair.includes('JPY') ? 3 : 5));
+            }
             if (data.tick.price && Number.isFinite(data.tick.price)) {
               this.currentPrice = data.tick.price;
               const packet = this.buildTickPacket(data.tick.price, false);
@@ -183,6 +232,10 @@ export class VisionAtlasWebSocketClient {
             }
           } else if (data.type === 'SNAPSHOT' && data.payload) {
             this.lastTickTimestamp = Date.now();
+            if (data.bid > 0 && data.ask >= data.bid) {
+              this.currentBid = data.bid;
+              this.currentAsk = data.ask;
+            }
             this.updateStatus('LIVE_STREAMING');
           }
         } catch (err) {
@@ -191,7 +244,6 @@ export class VisionAtlasWebSocketClient {
       };
 
       this.eventSource.onerror = () => {
-        // Multi-provider graceful failover without dropping the stream or reverting to static images
         if (this.eventSource) {
           try { this.eventSource.close(); } catch {}
           this.eventSource = null;
@@ -273,10 +325,11 @@ export class VisionAtlasWebSocketClient {
     if (isIndianIndex || isGold || this.pair === 'WTI_CRUDE' || this.pair === 'BRENT_CRUDE') decimalCount = 2;
     else if (isSilver || isJpy || this.pair.includes('/INR')) decimalCount = 3;
 
-    const spreadPts = isGold ? 17 : isIndianIndex ? 5 : isJpy ? 8 : 2;
-    const spreadValue = spreadPts * (isGold ? 0.05 : isIndianIndex ? 0.05 : isJpy ? 0.001 : 0.0001);
-    const bid = Number((price - spreadValue).toFixed(decimalCount));
-    const ask = Number((price + spreadValue).toFixed(decimalCount));
+    const canonicalBa = LiveMarketFeedManager.getCanonicalBidAsk(this.pair);
+    const useLiveWsQuotes = this.currentBid > 0 && this.currentAsk >= this.currentBid && Math.abs(this.currentPrice - price) < Math.max(0.0001, price * 0.01);
+    const bid = Number((useLiveWsQuotes ? this.currentBid : canonicalBa.bid).toFixed(decimalCount));
+    const ask = Number((useLiveWsQuotes ? this.currentAsk : canonicalBa.ask).toFixed(decimalCount));
+    const spreadValue = Math.max(0, ask - bid);
 
     const latestCandle = this.currentCandles.length > 0 
       ? this.currentCandles[this.currentCandles.length - 1]
@@ -343,6 +396,10 @@ export class VisionAtlasWebSocketClient {
     if (this.eventSource) {
       try { this.eventSource.close(); } catch {}
       this.eventSource = null;
+    }
+    if (this.unsubscribeWorker) {
+      this.unsubscribeWorker();
+      this.unsubscribeWorker = null;
     }
     if (this.unsubscribeCanonicalFeed) {
       this.unsubscribeCanonicalFeed();

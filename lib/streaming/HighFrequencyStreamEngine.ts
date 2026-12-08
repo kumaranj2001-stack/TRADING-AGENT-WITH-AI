@@ -12,6 +12,7 @@
 
 import { ChartIndicatorReadings, ChartLiveContext, ChartOHLCVBar, ChartPriceScaleMetadata } from '../research/types';
 import { getAssetDecimals, liveChartTelemetryService } from '../research/LiveChartTelemetryService';
+import { StreamWorkerBridge, WorkerStreamSnapshot } from './StreamWorkerBridge';
 
 export interface HighFrequencyTickPacket {
   seq: number;
@@ -20,6 +21,10 @@ export interface HighFrequencyTickPacket {
   tvSymbol: string;
   timeframe: string;
   livePrice: number;
+  bid?: number;
+  ask?: number;
+  mid?: number;
+  workerOffloaded?: boolean;
   open: number;
   high: number;
   low: number;
@@ -66,6 +71,8 @@ export class HighFrequencyStreamClient {
 
   private ws: WebSocket | null = null;
   private es: EventSource | null = null;
+  private workerBridge: StreamWorkerBridge | null = null;
+  private workerUnsub: (() => void) | null = null;
   private reconnectTimer: any = null;
   private heartbeatTimer: any = null;
   private isDestroyed: boolean = false;
@@ -125,11 +132,66 @@ export class HighFrequencyStreamClient {
     if (this.isDestroyed || typeof window === 'undefined') return;
     this.emitStatus('CONNECTING', this.transport, this.latencyMs);
 
+    const frozenParam = HighFrequencyStreamClient.globalFrozen ? '&frozen=1' : '';
+    const researchSseUrl = `/api/research/stream?symbol=${encodeURIComponent(this.symbol)}&timeframe=${encodeURIComponent(this.timeframe)}${frozenParam}`;
+
+    if (typeof Worker !== 'undefined') {
+      try {
+        this.workerBridge = StreamWorkerBridge.getInstance(this.symbol, this.timeframe);
+        if (this.workerUnsub) this.workerUnsub();
+        this.workerUnsub = this.workerBridge.subscribe((snap: WorkerStreamSnapshot) => {
+          if (this.isDestroyed || snap.mid <= 0) return;
+          const tail = snap.candles[snap.candles.length - 1];
+          const prev = snap.candles.length > 1 ? snap.candles[snap.candles.length - 2] : tail;
+          const changePct = prev && prev.close > 0 ? Number((((snap.mid - prev.close) / prev.close) * 100).toFixed(2)) : 0;
+          this.handleIncomingPacket(
+            {
+              seq: snap.seq || this.lastSeq + 1,
+              type: 'TICK',
+              symbol: snap.symbol,
+              timeframe: snap.timeframe,
+              livePrice: snap.mid,
+              bid: snap.bid,
+              ask: snap.ask,
+              mid: snap.mid,
+              workerOffloaded: snap.workerOffloaded,
+              open: tail?.open ?? snap.mid,
+              high: tail?.high ?? snap.mid,
+              low: tail?.low ?? snap.mid,
+              close: snap.mid,
+              prevClose: prev?.close ?? snap.mid,
+              volume: tail?.volume ?? 0,
+              changePercent: changePct,
+              candles: snap.candles,
+              indicatorReadings: {
+                ema20: snap.indicators.ema20,
+                ema50: snap.indicators.ema50,
+                ema200: snap.indicators.ema200,
+                rsi14: snap.indicators.rsi14,
+                atr14: snap.indicators.atr14,
+                macd: {
+                  macdLine: snap.indicators.macdLine,
+                  signalLine: snap.indicators.macdSignal,
+                  histogram: snap.indicators.macdHist,
+                },
+              },
+              latencyMs: snap.latencyMs,
+              source: 'INSTITUTIONAL_WEBSOCKET',
+              timestamp: snap.timestamp,
+            },
+            process.env.NEXT_PUBLIC_QRI_WS_URL ? 'WEBSOCKET' : 'SSE_HIGH_FREQ'
+          );
+        });
+        this.workerBridge.connect([], researchSseUrl);
+        this.startHeartbeat();
+        return;
+      } catch {}
+    }
+
     const wsUrl = process.env.NEXT_PUBLIC_QRI_WS_URL;
     if (wsUrl) {
       this.tryWebSocketConnect(wsUrl);
     } else {
-      // Primary SSE High-Frequency stream when standalone ws:// bridge isn't separately configured
       this.connectSseStream();
     }
     this.startHeartbeat();
@@ -286,6 +348,10 @@ export class HighFrequencyStreamClient {
       tvSymbol: raw.tvSymbol || resolvedSym.tvSymbol,
       timeframe: raw.timeframe || this.timeframe,
       livePrice: raw.livePrice,
+      bid: typeof raw.bid === 'number' && raw.bid > 0 ? raw.bid : undefined,
+      ask: typeof raw.ask === 'number' && raw.ask > 0 ? raw.ask : undefined,
+      mid: typeof raw.mid === 'number' && raw.mid > 0 ? raw.mid : raw.livePrice,
+      workerOffloaded: Boolean(raw.workerOffloaded),
       open: raw.open ?? mergedCandles[mergedCandles.length - 1]?.open ?? raw.livePrice,
       high: raw.high ?? mergedCandles[mergedCandles.length - 1]?.high ?? raw.livePrice,
       low: raw.low ?? mergedCandles[mergedCandles.length - 1]?.low ?? raw.livePrice,
@@ -299,7 +365,7 @@ export class HighFrequencyStreamClient {
       priceScale: computedPriceScale,
       latencyMs: measuredLatency,
       transport: sourceTransport,
-      source: raw.source || 'TRADINGVIEW_SCANNER',
+      source: raw.source || 'INSTITUTIONAL_WEBSOCKET',
       timestamp: Date.now(),
     };
 
@@ -350,6 +416,10 @@ export class HighFrequencyStreamClient {
   }
 
   private cleanupTransports() {
+    if (this.workerUnsub) {
+      this.workerUnsub();
+      this.workerUnsub = null;
+    }
     if (this.ws) {
       try {
         this.ws.close();

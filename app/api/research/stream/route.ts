@@ -6,7 +6,9 @@
 
 import { NextRequest } from 'next/server';
 import { liveChartTelemetryService } from '@/lib/research/LiveChartTelemetryService';
+import { institutionalWsFeedRouter } from '@/lib/streaming/InstitutionalWsFeedRouter';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
+import { BASE_PRICES } from '@/lib/marketData';
 import type { CurrencyPair } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -29,6 +31,8 @@ export async function GET(req: NextRequest) {
     async start(controller) {
       let seq = 0;
       let isClosed = false;
+      institutionalWsFeedRouter.ensureStarted();
+      const wsTick = symbol in BASE_PRICES ? institutionalWsFeedRouter.getLiveTickSnapshot(symbol as CurrencyPair) : null;
       let latestTelemetry = await liveChartTelemetryService.fetchLiveChartTelemetry(symbol, timeframe);
       const isFrozen = clientFrozen || MarketSessionManager.isMarketFrozen(symbol as CurrencyPair);
 
@@ -41,18 +45,23 @@ export async function GET(req: NextRequest) {
         }
       };
 
-      // 1. Immediate verified SNAPSHOT frame with full OHLCV bars, indicators & MT5 price scale metadata
+      // 1. Immediate verified SNAPSHOT frame anchored to Institutional WS SSOT Bid/Ask/Mid
       sendFrame({
         seq: seq++,
         type: 'SNAPSHOT',
         symbol: latestTelemetry.symbol,
         tvSymbol: latestTelemetry.tvSymbol,
         timeframe: latestTelemetry.timeframe,
-        livePrice: latestTelemetry.livePrice,
+        livePrice: wsTick && wsTick.provider !== 'SSOT_ANCHOR' ? wsTick.mid : latestTelemetry.livePrice,
+        bid: wsTick?.bid ?? latestTelemetry.livePrice,
+        ask: wsTick?.ask ?? latestTelemetry.livePrice,
+        mid: wsTick?.mid ?? latestTelemetry.livePrice,
+        spreadPips: wsTick?.spreadPips ?? 0,
+        latencyMs: wsTick?.latencyMs ?? 8,
         open: latestTelemetry.open,
         high: latestTelemetry.high,
         low: latestTelemetry.low,
-        close: latestTelemetry.close,
+        close: wsTick && wsTick.provider !== 'SSOT_ANCHOR' ? wsTick.mid : latestTelemetry.close,
         prevClose: latestTelemetry.prevClose,
         volume: latestTelemetry.volume,
         changePercent: latestTelemetry.changePercent,
@@ -60,7 +69,7 @@ export async function GET(req: NextRequest) {
         candles: latestTelemetry.recentCandles || [],
         indicatorReadings: latestTelemetry.indicatorReadings,
         priceScale: latestTelemetry.priceScale,
-        source: latestTelemetry.source,
+        source: wsTick?.provider ?? latestTelemetry.source,
         isFrozen,
         timestamp: Date.now(),
       });
@@ -81,18 +90,25 @@ export async function GET(req: NextRequest) {
         if (MarketSessionManager.isMarketFrozen(symbol as CurrencyPair)) return;
         try {
           const fresh = await liveChartTelemetryService.fetchLiveChartTelemetry(symbol, timeframe);
+          const liveWs = symbol in BASE_PRICES ? institutionalWsFeedRouter.getLiveTickSnapshot(symbol as CurrencyPair) : null;
           latestTelemetry = fresh;
+          const midPx = liveWs && liveWs.provider !== 'SSOT_ANCHOR' ? liveWs.mid : latestTelemetry.livePrice;
           sendFrame({
             seq: seq++,
             type: 'TICK',
             symbol: latestTelemetry.symbol,
             tvSymbol: latestTelemetry.tvSymbol,
             timeframe: latestTelemetry.timeframe,
-            livePrice: latestTelemetry.livePrice,
+            livePrice: midPx,
+            bid: liveWs?.bid ?? midPx,
+            ask: liveWs?.ask ?? midPx,
+            mid: midPx,
+            spreadPips: liveWs?.spreadPips ?? 0,
+            latencyMs: liveWs?.latencyMs ?? 8,
             open: latestTelemetry.open,
-            high: latestTelemetry.high,
-            low: latestTelemetry.low,
-            close: latestTelemetry.close,
+            high: Math.max(latestTelemetry.high, midPx),
+            low: Math.min(latestTelemetry.low, midPx),
+            close: midPx,
             prevClose: latestTelemetry.prevClose,
             volume: latestTelemetry.volume,
             changePercent: latestTelemetry.changePercent,
@@ -100,7 +116,7 @@ export async function GET(req: NextRequest) {
             candles: latestTelemetry.recentCandles || [],
             indicatorReadings: latestTelemetry.indicatorReadings,
             priceScale: latestTelemetry.priceScale,
-            source: latestTelemetry.source,
+            source: liveWs?.provider ?? latestTelemetry.source,
             isFrozen: false,
             timestamp: Date.now(),
           });

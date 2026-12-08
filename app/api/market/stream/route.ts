@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { BASE_PRICES, CURRENCY_STRENGTH_INDEX, getActiveTradingSession, getSymbolDecimals, PIP_VALUES } from '@/lib/marketData';
 import { RealMarketDataService } from '@/lib/realMarketDataService';
+import { institutionalWsFeedRouter } from '@/lib/streaming/InstitutionalWsFeedRouter';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { unifiedEventBus } from '@/lib/unifiedEventBus';
@@ -86,6 +87,8 @@ export async function GET(req: NextRequest) {
         const isFrozen = clientFrozen || sessionInfo.isFrozen;
 
         try {
+          institutionalWsFeedRouter.ensureStarted();
+          const wsSnap = institutionalWsFeedRouter.getLiveTickSnapshot(pair);
           const { candles, livePrice, ssotVerified, dataSource } = await RealMarketDataService.fetchRealLiveCandles(
             pair,
             timeframe,
@@ -93,12 +96,13 @@ export async function GET(req: NextRequest) {
           );
           if (closed) return;
 
+          const effectiveMid = wsSnap && wsSnap.provider !== 'SSOT_ANCHOR' && wsSnap.mid > 0 ? wsSnap.mid : livePrice;
           if (isFrozen) {
-            MarketSessionManager.setFrozenPrice(pair, livePrice);
+            MarketSessionManager.setFrozenPrice(pair, effectiveMid);
           }
 
           LiveMarketFeedManager.setCanonicalFeed(pair, timeframe, candles);
-          const rates = await RealMarketDataService.fetchAllLiveRates(pair, livePrice);
+          const rates = await RealMarketDataService.fetchAllLiveRates(pair, effectiveMid);
           if (closed) return;
 
           LiveMarketFeedManager.updateLiveQuotes(rates);
@@ -107,8 +111,8 @@ export async function GET(req: NextRequest) {
           const dec = getSymbolDecimals(pair);
           const pipSize = PIP_VALUES[pair] || (pair.includes('JPY') ? 0.01 : 0.0001);
           const ba = LiveMarketFeedManager.getCanonicalBidAsk(pair);
-          const bid = activeQuote?.bid && activeQuote.bid > 0 ? activeQuote.bid : ba.bid;
-          const ask = activeQuote?.ask && activeQuote.ask > bid ? activeQuote.ask : ba.ask;
+          const bid = wsSnap?.bid && wsSnap.bid > 0 ? wsSnap.bid : (activeQuote?.bid && activeQuote.bid > 0 ? activeQuote.bid : ba.bid);
+          const ask = wsSnap?.ask && wsSnap.ask > bid ? wsSnap.ask : (activeQuote?.ask && activeQuote.ask > bid ? activeQuote.ask : ba.ask);
           const spreadPips = Number((Math.max(0, ask - bid) / pipSize).toFixed(1));
 
           const base = activeQuote?.prevClose || BASE_PRICES[pair] || livePrice;

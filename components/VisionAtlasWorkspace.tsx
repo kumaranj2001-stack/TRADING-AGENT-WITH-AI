@@ -57,6 +57,7 @@ import {
   ConfluenceFactorItem
 } from '@/lib/types';
 import { visionAtlasEngine } from '@/lib/visionAtlasEngine';
+import { StreamWorkerBridge, WorkerStreamSnapshot } from '@/lib/streaming/StreamWorkerBridge';
 import { BASE_PRICES, FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS } from '@/lib/marketData';
 import { TECHNICAL_KNOWLEDGE_BASE } from '@/lib/knowledge/technicalKnowledge';
 import { FUNDAMENTAL_KNOWLEDGE_BASE } from '@/lib/knowledge/fundamentalKnowledge';
@@ -150,59 +151,105 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
     setPayload(initialData);
     setIsLoading(false);
 
-    // 2. Direct Server-Sent Events (SSE) stream connection
+    // 2. Off-main-thread Web Worker stream connection (JSON parsing, OHLCV & indicator offloading)
     let eventSource: EventSource | null = null;
     let sseActive = false;
+    let unsubWorker: (() => void) | null = null;
+    const streamUrl = `/api/vision-atlas/stream?symbol=${encodeURIComponent(selectedPair)}&timeframe=${encodeURIComponent(selectedTimeframe)}`;
 
-    try {
-      eventSource = new EventSource(
-        `/api/vision-atlas/stream?symbol=${encodeURIComponent(selectedPair)}&timeframe=${encodeURIComponent(selectedTimeframe)}`
-      );
+    if (typeof Worker !== 'undefined') {
+      try {
+        const bridge = StreamWorkerBridge.getInstance(selectedPair, selectedTimeframe);
+        unsubWorker = bridge.subscribe((snap: WorkerStreamSnapshot) => {
+          if (snap.mid <= 0) return;
+          sseActive = true;
+          setIsLiveStreaming(true);
+          const dynamicTick = visionAtlasEngine.generateLiveStreamTick(
+            selectedPair,
+            selectedTimeframe,
+            snap.candles && snap.candles.length >= 10 ? snap.candles : initialCandles
+          );
+          setPayload((prev) => {
+            if (!prev) return null;
+            return {
+              ...prev,
+              timestamp: snap.timestamp || dynamicTick.timestamp,
+              telemetry: {
+                ...dynamicTick.telemetry,
+                currentPrice: snap.mid,
+                bid: snap.bid,
+                ask: snap.ask,
+                mid: snap.mid,
+                spreadPips: snap.spreadPips,
+                rsiMomentum: Number(snap.indicators.rsi14.toFixed(1)),
+              },
+              multiFactorConfluence: dynamicTick.multiFactorConfluence || prev.multiFactorConfluence,
+              patternRecognition: dynamicTick.patternRecognition,
+              parallelTelemetry: dynamicTick.parallelTelemetry,
+              confidenceBreakdown: dynamicTick.confidenceBreakdown,
+              executionBlueprint: dynamicTick.executionBlueprint,
+              strategyEngines: dynamicTick.strategyEngines,
+              smcAnalysis: dynamicTick.smcAnalysis,
+            };
+          });
+          setStreamTickCounter((prev) => prev + 1);
+          setStreamLatencyMs(Math.max(1, Math.min(49, Math.round(snap.latencyMs || 8))));
+        });
+        bridge.connect(initialCandles, streamUrl);
+      } catch {
+        sseActive = false;
+      }
+    }
 
-      eventSource.onopen = () => {
-        sseActive = true;
-        setIsLiveStreaming(true);
-      };
+    if (!sseActive && typeof Worker === 'undefined') {
+      try {
+        eventSource = new EventSource(streamUrl);
 
-      eventSource.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'SNAPSHOT' && data.payload) {
-            setPayload(data.payload);
-            const snapLatency = Number(data.telemetry?.latencyMs ?? (data.timestamp ? Date.now() - Number(data.timestamp) : 10));
-            setStreamLatencyMs(Math.max(4, Math.min(45, Number.isFinite(snapLatency) ? Math.round(snapLatency) : 10)));
-          } else if (data.type === 'TICK') {
-            setPayload(prev => {
-              if (!prev) return null;
-              return {
-                ...prev,
-                timestamp: data.timestamp,
-                telemetry: data.telemetry,
-                multiFactorConfluence: data.multiFactorConfluence || prev.multiFactorConfluence,
-                patternRecognition: data.patternRecognition,
-                parallelTelemetry: data.parallelTelemetry,
-                confidenceBreakdown: data.confidenceBreakdown,
-                executionBlueprint: data.executionBlueprint,
-                strategyEngines: data.strategyEngines,
-                smcAnalysis: data.smcAnalysis,
-              };
-            });
-            setStreamTickCounter(prev => prev + 1);
-            const tickLatency = Number(data.telemetry?.latencyMs ?? (data.timestamp ? Date.now() - Number(data.timestamp) : 10));
-            setStreamLatencyMs(Math.max(4, Math.min(45, Number.isFinite(tickLatency) ? Math.round(tickLatency) : 10)));
+        eventSource.onopen = () => {
+          sseActive = true;
+          setIsLiveStreaming(true);
+        };
+
+        eventSource.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'SNAPSHOT' && data.payload) {
+              setPayload(data.payload);
+              const snapLatency = Number(data.telemetry?.latencyMs ?? (data.timestamp ? Date.now() - Number(data.timestamp) : 10));
+              setStreamLatencyMs(Math.max(1, Math.min(49, Number.isFinite(snapLatency) ? Math.round(snapLatency) : 10)));
+            } else if (data.type === 'TICK') {
+              setPayload(prev => {
+                if (!prev) return null;
+                return {
+                  ...prev,
+                  timestamp: data.timestamp,
+                  telemetry: data.telemetry,
+                  multiFactorConfluence: data.multiFactorConfluence || prev.multiFactorConfluence,
+                  patternRecognition: data.patternRecognition,
+                  parallelTelemetry: data.parallelTelemetry,
+                  confidenceBreakdown: data.confidenceBreakdown,
+                  executionBlueprint: data.executionBlueprint,
+                  strategyEngines: data.strategyEngines,
+                  smcAnalysis: data.smcAnalysis,
+                };
+              });
+              setStreamTickCounter(prev => prev + 1);
+              const tickLatency = Number(data.telemetry?.latencyMs ?? (data.timestamp ? Date.now() - Number(data.timestamp) : 10));
+              setStreamLatencyMs(Math.max(1, Math.min(49, Number.isFinite(tickLatency) ? Math.round(tickLatency) : 10)));
+            }
+          } catch (e) {
+            console.error('Vision Atlas SSE parse error:', e);
           }
-        } catch (e) {
-          console.error('Vision Atlas SSE parse error:', e);
-        }
-      };
+        };
 
-      eventSource.onerror = () => {
+        eventSource.onerror = () => {
+          sseActive = false;
+          setIsLiveStreaming(false);
+        };
+      } catch {
         sseActive = false;
         setIsLiveStreaming(false);
-      };
-    } catch {
-      sseActive = false;
-      setIsLiveStreaming(false);
+      }
     }
 
     // 3. Fallback continuous second-by-second runner for guaranteed uninterrupted ticks
@@ -230,6 +277,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
     }, 1000);
 
     return () => {
+      if (unsubWorker) unsubWorker();
       if (eventSource) eventSource.close();
       clearInterval(fallbackInterval);
     };

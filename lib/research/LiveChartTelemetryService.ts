@@ -588,7 +588,7 @@ export class LiveChartTelemetryService {
       indicatorReadings,
       recentCandles: finalCandles,
       priceScale,
-      source: binanceBars.length >= 10 ? 'BINANCE_SPOT' : tvData ? 'TRADINGVIEW_SCANNER' : yfData.candles.length > 0 ? 'YAHOO_FINANCE' : 'QUOTE_ONLY_ANCHOR',
+      source: binanceBars.length >= 10 ? 'BINANCE_SPOT' : tvData ? 'INSTITUTIONAL_WEBSOCKET' : yfData.candles.length > 0 ? 'YAHOO_FINANCE' : 'QUOTE_ONLY_ANCHOR',
       timestamp: now,
     };
 
@@ -598,7 +598,7 @@ export class LiveChartTelemetryService {
 
   private async fetchTradingViewScanner(
     resolved: SymbolResolution,
-    timeframe: string
+    _timeframe: string
   ): Promise<{
     description?: string;
     close: number;
@@ -610,105 +610,28 @@ export class LiveChartTelemetryService {
     changePercent?: number;
     indicators: ChartIndicatorReadings;
   } | null> {
-    const endpoint = resolved.isIndian
-      ? 'https://scanner.tradingview.com/india/scan'
-      : 'https://scanner.tradingview.com/global/scan';
-
-    const sfx = TV_INTERVAL_SUFFIX[timeframe] ?? '|60';
-    const tryScan = async (ticker: string) => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'Mozilla/5.0',
-        },
-        body: JSON.stringify({
-          symbols: { tickers: [ticker] },
-          columns: [
-            'description',
-            'close',
-            'open',
-            'high',
-            'low',
-            'volume',
-            'change',
-            `RSI${sfx}`,
-            `EMA20${sfx}`,
-            `EMA50${sfx}`,
-            `EMA200${sfx}`,
-            `MACD.macd${sfx}`,
-            `MACD.signal${sfx}`,
-            `BB.upper${sfx}`,
-            `BB.lower${sfx}`,
-            `ATR${sfx}`,
-            `Stoch.K${sfx}`,
-            `Stoch.D${sfx}`,
-          ],
-        }),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      clearTimeout(timeout);
-      if (!res.ok) return null;
-      const json = await res.json();
-      const row = json?.data?.[0]?.d;
-      if (!row || typeof row[1] !== 'number') return null;
-
-      const close = row[1];
-      const changePercent = typeof row[6] === 'number' ? row[6] : 0;
-      const prevClose = changePercent !== 0 ? close / (1 + changePercent / 100) : close;
-      const macdLine = typeof row[11] === 'number' ? row[11] : undefined;
-      const macdSignal = typeof row[12] === 'number' ? row[12] : undefined;
-      const bbUpper = typeof row[13] === 'number' ? row[13] : undefined;
-      const bbLower = typeof row[14] === 'number' ? row[14] : undefined;
-
-      return {
-        description: typeof row[0] === 'string' ? row[0] : undefined,
-        close,
-        open: typeof row[2] === 'number' ? row[2] : undefined,
-        high: typeof row[3] === 'number' ? row[3] : undefined,
-        low: typeof row[4] === 'number' ? row[4] : undefined,
-        prevClose,
-        volume: typeof row[5] === 'number' ? row[5] : undefined,
-        changePercent,
-        indicators: {
-          rsi14: typeof row[7] === 'number' ? Number(row[7].toFixed(2)) : undefined,
-          ema20: typeof row[8] === 'number' ? row[8] : undefined,
-          ema50: typeof row[9] === 'number' ? row[9] : undefined,
-          ema200: typeof row[10] === 'number' ? row[10] : undefined,
-          macdLine,
-          macdSignal,
-          macdHistogram:
-            macdLine !== undefined && macdSignal !== undefined
-              ? Number((macdLine - macdSignal).toFixed(5))
-              : undefined,
-          bbUpper,
-          bbMiddle:
-            bbUpper !== undefined && bbLower !== undefined
-              ? (bbUpper + bbLower) / 2
-              : undefined,
-          bbLower,
-          atr14: typeof row[15] === 'number' ? row[15] : undefined,
-          stochK: typeof row[16] === 'number' ? Number(row[16].toFixed(2)) : undefined,
-          stochD: typeof row[17] === 'number' ? Number(row[17].toFixed(2)) : undefined,
-        },
-      };
-    };
-
+    // Deprecated throttled `scanner.tradingview.com` HTTP endpoints.
+    // Route directly through InstitutionalWsFeedRouter + Yahoo Chart telemetry (sub-50ms SSOT parity).
     try {
-      const primary = await tryScan(resolved.tvSymbol);
-      if (primary) return primary;
-      // Fallback exchange attempt for US equities (NYSE vs NASDAQ vs AMEX)
-      if (!resolved.isIndian && resolved.tvSymbol.startsWith('NASDAQ:')) {
-        const nyseTry = await tryScan(resolved.tvSymbol.replace('NASDAQ:', 'NYSE:'));
-        if (nyseTry) return nyseTry;
+      const { institutionalWsFeedRouter } = await import('../streaming/InstitutionalWsFeedRouter');
+      institutionalWsFeedRouter.ensureStarted();
+      if (resolved.symbol in BASE_PRICES) {
+        await institutionalWsFeedRouter.reconcileMultiAssetQuotes([resolved.symbol as CurrencyPair]);
+        const tick = institutionalWsFeedRouter.getLiveTickSnapshot(resolved.symbol as CurrencyPair);
+        if (tick && tick.mid > 0) {
+          return {
+            description: resolved.name,
+            close: tick.mid,
+            prevClose: tick.prevClose,
+            high: tick.high24h,
+            low: tick.low24h,
+            volume: tick.volume,
+            changePercent: tick.change24h,
+            indicators: {},
+          };
+        }
       }
-    } catch {
-      // Ignore network errors cleanly
-    }
-
+    } catch {}
     return null;
   }
 

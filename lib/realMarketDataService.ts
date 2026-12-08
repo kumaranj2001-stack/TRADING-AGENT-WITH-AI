@@ -1,35 +1,9 @@
 import { Candle, CurrencyPair, CurrencyStrength, TimeFrame } from './types';
-import { BASE_PRICES, CURRENCY_STRENGTH_INDEX, TRADINGVIEW_SCANNER_MAP, getSymbolDecimals } from './marketData';
+import { BASE_PRICES, CURRENCY_STRENGTH_INDEX, TRADINGVIEW_SCANNER_MAP, YAHOO_TICKER_MAP, getSymbolDecimals } from './marketData';
 import { canonicalMarketStore } from './canonicalMarketStore';
+import { institutionalWsFeedRouter } from './streaming/InstitutionalWsFeedRouter';
 
-export const YAHOO_SYMBOL_MAP: Record<CurrencyPair, string> = {
-  'EUR/USD': 'EURUSD=X',
-  'GBP/USD': 'GBPUSD=X',
-  'USD/JPY': 'USDJPY=X',
-  'AUD/USD': 'AUDUSD=X',
-  'USD/CAD': 'USDCAD=X',
-  'USD/CHF': 'USDCHF=X',
-  'NZD/USD': 'NZDUSD=X',
-  'EUR/GBP': 'EURGBP=X',
-  'XAU/USD': 'GC=F',
-  'XAG/USD': 'SI=F',
-  'XPT/USD': 'PL=F',
-  'COPPER': 'HG=F',
-  'WTI_CRUDE': 'CL=F',
-  'BRENT_CRUDE': 'BZ=F',
-  'USD/INR': 'USDINR=X',
-  'EUR/INR': 'EURINR=X',
-  'GBP/INR': 'GBPINR=X',
-  'NIFTY 50': '^NSEI',
-  'BANK NIFTY': '^NSEBANK',
-  'RELIANCE': 'RELIANCE.NS',
-  'TCS': 'TCS.NS',
-  'HDFC BANK': 'HDFCBANK.NS',
-  'INFY': 'INFY.NS',
-  'BTC/USD': 'BTC-USD',
-  'ETH/USD': 'ETH-USD',
-  'NVDA': 'NVDA',
-};
+export const YAHOO_SYMBOL_MAP: Record<CurrencyPair, string> = YAHOO_TICKER_MAP;
 
 export interface LiveMarketQuote {
   pair: CurrencyPair;
@@ -161,107 +135,16 @@ export class RealMarketDataService {
   }
 
   /**
-   * Authoritative TradingView Global + India Scanner Ingestion
-   * Fetches real-time bid, ask, close, high, low, change directly from TradingView endpoints.
+   * Institutional Multi-Asset Quote Ingestion (Zero TradingView Scanner Throttling).
+   * Deprecated legacy `scanner.tradingview.com` HTTP endpoints; delegates directly to
+   * InstitutionalWsFeedRouter (Binance WSS + Broker ECN/FX WSS + async Yahoo reconciliation).
    */
   public static async fetchTradingViewQuotes(pairs?: CurrencyPair[]): Promise<Map<CurrencyPair, LiveMarketQuote>> {
-    const targetPairs = pairs || (Object.keys(TRADINGVIEW_SCANNER_MAP) as CurrencyPair[]);
-    const globalTickers: string[] = [];
-    const indiaTickers: string[] = [];
-    const tickerToPairMap = new Map<string, CurrencyPair>();
-
-    for (const p of targetPairs) {
-      const ticker = TRADINGVIEW_SCANNER_MAP[p];
-      if (!ticker) continue;
-      tickerToPairMap.set(ticker, p);
-      if (ticker.startsWith('NSE:')) {
-        indiaTickers.push(ticker);
-      } else {
-        globalTickers.push(ticker);
-      }
-    }
-
-    const resultMap = new Map<CurrencyPair, LiveMarketQuote>();
+    const resultMap = await institutionalWsFeedRouter.fetchInstitutionalBatchQuotes(pairs);
     const now = Date.now();
-
-    const scanEndpoint = async (url: string, tickers: string[], src: 'TRADINGVIEW_GLOBAL' | 'TRADINGVIEW_INDIA') => {
-      if (tickers.length === 0) return;
-      try {
-        const reqStartedAt = Date.now();
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          },
-          body: JSON.stringify({
-            symbols: { tickers },
-            columns: ['name', 'close', 'bid', 'ask', 'change', 'high', 'low', 'volume'],
-          }),
-          cache: 'no-store',
-          signal: AbortSignal.timeout(3000),
-        });
-
-        if (res.ok) {
-          const json = await res.json();
-          if (json?.data && Array.isArray(json.data)) {
-            for (const item of json.data) {
-              const sym = item.s;
-              const p = tickerToPairMap.get(sym);
-              if (!p) continue;
-              const d = item.d;
-              if (!d || d.length < 5) continue;
-              const close = typeof d[1] === 'number' && d[1] > 0 ? d[1] : (this.quoteCache.get(p)?.quote.price ?? BASE_PRICES[p]);
-              const bid = typeof d[2] === 'number' && d[2] > 0 ? d[2] : undefined;
-              const ask = typeof d[3] === 'number' && d[3] > 0 ? d[3] : undefined;
-              const change24h = typeof d[4] === 'number' ? Number(d[4].toFixed(2)) : 0;
-              const high24h = typeof d[5] === 'number' && d[5] > 0 ? d[5] : close * 1.005;
-              const low24h = typeof d[6] === 'number' && d[6] > 0 ? d[6] : close * 0.995;
-              const volume = typeof d[7] === 'number' ? d[7] : undefined;
-              const dec = getSymbolDecimals(p);
-              const prevClose = change24h !== 0 ? Number((close / (1 + change24h / 100)).toFixed(dec)) : close;
-
-              const quote: LiveMarketQuote = {
-                pair: p,
-                price: close,
-                bid: bid && ask && ask > bid ? bid : undefined,
-                ask: bid && ask && ask > bid ? ask : undefined,
-                prevClose,
-                change24h,
-                high24h,
-                low24h,
-                volume,
-                source: src,
-                timestamp: now,
-              };
-              resultMap.set(p, quote);
-              this.quoteCache.set(p, { quote, fetchedAt: now });
-
-              if (bid && ask && ask > bid) {
-                canonicalMarketStore.publishQuote({
-                  symbol: p,
-                  timeframe: '1h',
-                  bid,
-                  ask,
-                  mid: close,
-                  timestamp: now,
-                  source: src,
-                  latencyMs: Math.max(1, Date.now() - reqStartedAt),
-                });
-              }
-            }
-          }
-        }
-      } catch (err: any) {
-        console.warn(`[RealMarketDataService] ${src} scan failed:`, err?.message || err);
-      }
-    };
-
-    await Promise.all([
-      scanEndpoint('https://scanner.tradingview.com/global/scan', globalTickers, 'TRADINGVIEW_GLOBAL'),
-      scanEndpoint('https://scanner.tradingview.com/india/scan', indiaTickers, 'TRADINGVIEW_INDIA'),
-    ]);
-
+    resultMap.forEach((quote, pair) => {
+      this.quoteCache.set(pair, { quote, fetchedAt: now });
+    });
     return resultMap;
   }
 
