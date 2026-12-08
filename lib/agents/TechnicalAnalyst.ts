@@ -39,23 +39,23 @@ export class TechnicalAnalystAgent extends BaseAgent {
       score -= 15;
     }
 
-    // 2. Institutional Momentum (trend/SMC gated — purged blind oversold/overbought counter-trend traps)
+    // 2. Institutional Momentum & SMC Liquidity Sweep Gate (purged blind oversold/overbought counter-trend traps)
     let rsiStatus = 'Neutral Momentum (45-55)';
     if (indicators.rsi > 70) {
       if (smc.liquiditySweep.detected && smc.liquiditySweep.type === 'BUY_SIDE_SWEPT') {
-        score -= 15;
+        score -= 18;
         rsiStatus = `Overbought (${indicators.rsi.toFixed(1)}) + Buy-Side Liquidity Sweep Confirmed`;
       } else {
-        score += 5;
-        rsiStatus = `Bullish Expansion (${indicators.rsi.toFixed(1)}) — Awaiting Structural CHoCH before Fade`;
+        score += 12;
+        rsiStatus = `Bullish Expansion (${indicators.rsi.toFixed(1)}) — Trend Momentum Active`;
       }
     } else if (indicators.rsi < 30) {
       if (smc.liquiditySweep.detected && smc.liquiditySweep.type === 'SELL_SIDE_SWEPT') {
-        score += 15;
+        score += 18;
         rsiStatus = `Oversold (${indicators.rsi.toFixed(1)}) + Sell-Side Liquidity Sweep Confirmed`;
       } else {
-        score -= 5;
-        rsiStatus = `Bearish Expansion (${indicators.rsi.toFixed(1)}) — Awaiting Structural CHoCH before Reversal`;
+        score -= 12;
+        rsiStatus = `Bearish Expansion (${indicators.rsi.toFixed(1)}) — Trend Momentum Active`;
       }
     } else if (indicators.rsi >= 55) {
       score += 20;
@@ -76,27 +76,38 @@ export class TechnicalAnalystAgent extends BaseAgent {
     }
 
     // 4. Smart Money Concepts (SMC) & Liquidity Sweeps
+    const hasBullSmc =
+      smc.marketStructure === 'BOS_BULLISH' ||
+      smc.liquiditySweep.type === 'SELL_SIDE_SWEPT' ||
+      smc.fairValueGaps.some((f) => f.type === 'BULLISH_FVG' && !f.mitigated) ||
+      smc.orderBlocks.some((ob) => ob.type === 'BULLISH_OB');
+    const hasBearSmc =
+      smc.marketStructure === 'BOS_BEARISH' ||
+      smc.liquiditySweep.type === 'BUY_SIDE_SWEPT' ||
+      smc.fairValueGaps.some((f) => f.type === 'BEARISH_FVG' && !f.mitigated) ||
+      smc.orderBlocks.some((ob) => ob.type === 'BEARISH_OB');
+
     if (smc.liquiditySweep.detected) {
       if (smc.liquiditySweep.type === 'SELL_SIDE_SWEPT') {
-        score += 20;
+        score += 22;
       } else if (smc.liquiditySweep.type === 'BUY_SIDE_SWEPT') {
-        score -= 20;
+        score -= 22;
       }
     }
 
-    if (smc.marketStructure === 'BOS_BULLISH') score += 15;
-    else if (smc.marketStructure === 'BOS_BEARISH') score -= 15;
+    if (smc.marketStructure === 'BOS_BULLISH') score += 18;
+    else if (smc.marketStructure === 'BOS_BEARISH') score -= 18;
 
-    // 5. Bollinger Bands Volatility
+    // 5. Bollinger Bands Volatility (never counter-fade an active SMC breakout trend)
     let volatilityState = 'Normal Volatility';
     if (indicators.bollingerBands.bandwidth < 0.8) {
-      volatilityState = 'Bollinger Squeeze (Breakout Imminent)';
+      volatilityState = 'Bollinger Squeeze (Awaiting SMC Sweep Breakout)';
     } else if (currentPrice >= indicators.bollingerBands.upper) {
-      score -= 10;
-      volatilityState = 'Upper Band Extension';
+      if (smc.liquiditySweep.type === 'BUY_SIDE_SWEPT') score -= 10;
+      volatilityState = 'Upper Band Expansion';
     } else if (currentPrice <= indicators.bollingerBands.lower) {
-      score += 10;
-      volatilityState = 'Lower Band Support Test';
+      if (smc.liquiditySweep.type === 'SELL_SIDE_SWEPT') score += 10;
+      volatilityState = 'Lower Band Expansion';
     }
 
     // 6. Candlestick Pattern
@@ -105,11 +116,13 @@ export class TechnicalAnalystAgent extends BaseAgent {
 
     score = Math.max(-100, Math.min(100, score));
 
+    // Deterministic False-Breakout Suppression Gate:
+    // Require strong net conviction (>=30) AND verified SMC confluence (BOS/Sweep/OB/FVG)
     let bias: SignalDirection = 'NEUTRAL';
-    if (score >= 45) bias = 'STRONG_BUY';
-    else if (score >= 15) bias = 'BUY';
-    else if (score <= -45) bias = 'STRONG_SELL';
-    else if (score <= -15) bias = 'SELL';
+    if (score >= 48 && hasBullSmc) bias = 'STRONG_BUY';
+    else if (score >= 30 && hasBullSmc) bias = 'BUY';
+    else if (score <= -48 && hasBearSmc) bias = 'STRONG_SELL';
+    else if (score <= -30 && hasBearSmc) bias = 'SELL';
 
     let trend: TechnicalAnalysis['trend'] = 'SIDEWAYS';
     if (score >= 40) trend = 'STRONG_UPTREND';
@@ -172,14 +185,22 @@ export class TechnicalAnalystAgent extends BaseAgent {
     else if (isSilver || isJpy || isRupee) decimals = 3;
     else if (isCopper) decimals = 4;
 
-    const atr = indicators.atr;
-    let suggestedEntry = currentPrice;
-    let suggestedStopLoss = bias.includes('BUY') 
-      ? Number((currentPrice - 1.5 * atr).toFixed(decimals)) 
-      : Number((currentPrice + 1.5 * atr).toFixed(decimals));
-    let suggestedTakeProfit = bias.includes('BUY')
-      ? Number((currentPrice + 3.0 * atr).toFixed(decimals))
-      : Number((currentPrice - 3.0 * atr).toFixed(decimals));
+    const atr = Math.max(indicators.atr || currentPrice * 0.002, currentPrice * 0.0012);
+    const recentLow = Math.min(...candles.slice(-14).map((c) => c.low));
+    const recentHigh = Math.max(...candles.slice(-14).map((c) => c.high));
+    const sweepPad = atr * 0.45;
+    const rawBuySl = Math.min(recentLow - sweepPad, currentPrice - 1.85 * atr);
+    const rawSellSl = Math.max(recentHigh + sweepPad, currentPrice + 1.85 * atr);
+    const suggestedEntry = currentPrice;
+    const slDist = bias.includes('BUY')
+      ? Math.max(1.85 * atr, currentPrice - rawBuySl)
+      : Math.max(1.85 * atr, rawSellSl - currentPrice);
+    const suggestedStopLoss = bias.includes('BUY')
+      ? Number((currentPrice - slDist).toFixed(decimals))
+      : Number((currentPrice + slDist).toFixed(decimals));
+    const suggestedTakeProfit = bias.includes('BUY')
+      ? Number((currentPrice + slDist * 3.1).toFixed(decimals))
+      : Number((currentPrice - slDist * 3.1).toFixed(decimals));
 
     const patternAlignedWithBias =
       (bias.includes('BUY') && pattern.includes('Bullish')) ||

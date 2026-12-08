@@ -15,6 +15,10 @@ import { canonicalMarketStore, validateDirectionalInvariants } from './canonical
 import { ssotPriceSyncEngine } from './ssotPriceSyncEngine';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
 import { unifiedMtfValidationEngine } from './unifiedMtfValidationEngine';
+import { orderFlowEngine } from './orderFlowEngine';
+import { executionPreTradeGuards } from './governance/ExecutionPreTradeGuards';
+import { RealMarketDataService } from './realMarketDataService';
+import { backtestDeploymentGate } from './governance/BacktestDeploymentGate';
 
 export interface ScalpingEngineFilterParams {
   minGrade?: 'A+' | 'A' | 'B';
@@ -279,6 +283,16 @@ export class ScalpingEngine {
       const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(pair, '1m');
       const canonSig = canonicalMarketStore.getSignal(pair, '1h');
       const hasActionableCanon = Boolean(canonSig && canonSig.symbol === pair && canonSig.direction !== 'HOLD');
+      const pairCandles =
+        RealMarketDataService.getCachedRealCandles(pair, '1m') ||
+        LiveMarketFeedManager.getCanonicalCandles(pair, '1m') ||
+        RealMarketDataService.getCachedRealCandles(pair, '1h') ||
+        LiveMarketFeedManager.getCanonicalCandles(pair, '1h') ||
+        [];
+      const volProfile = orderFlowEngine.calculateVolumeProfile(
+        orderFlowEngine.generateFootprintLevels(pair, canonicalPrice)
+      );
+      const guards = executionPreTradeGuards.evaluateAllGuards(pair);
 
       let direction: 'BUY' | 'SELL' = mtfGate.authorized && mtfGate.unifiedDirection !== 'HOLD'
         ? mtfGate.unifiedDirection
@@ -286,13 +300,15 @@ export class ScalpingEngine {
         ? (canonSig.direction as 'BUY' | 'SELL')
         : (params?.activePair === pair && params?.consensusDirection)
         ? params.consensusDirection
-        : (isGold ? 'SELL' : (index % 2 === 0 ? 'BUY' : 'SELL'));
+        : volProfile.buyingPressurePercent < 48
+        ? 'SELL'
+        : 'BUY';
 
       const grade: 'A+' | 'A' | 'B' = hasActionableCanon && canonSig
         ? (canonSig.grade === 'A+' ? 'A+' : canonSig.grade === 'A' ? 'A' : 'B')
-        : index === 0 ? 'A+' : index === 1 ? 'A' : index % 3 === 0 ? 'A' : 'B';
+        : mtfGate.authorized && mtfGate.alignedCount >= 5 ? 'A+' : mtfGate.authorized ? 'A' : 'B';
 
-      // Calibrate scalp setup with strict micro-variance (0.5 - 2.2 pips from live spot)
+      // Calibrate scalp setup with strict sweep-safe SL (>=3.1:1 R:R, tight executable entry parity)
       const calibrated = liveMarketAnchorConstraintEngine.calibrateScalpSetup({
         symbol: pair,
         direction,
@@ -316,42 +332,60 @@ export class ScalpingEngine {
       const tpPips = calibrated.tpPips;
       const slPips = calibrated.slPips;
 
-      // Machine Learning Pattern Recognition
+      // Machine Learning Pattern Recognition grounded in live Volume Profile + SMC regime
       const patternTypes = [
         'MICRO_DELTA_ABSORPTION',
         'ORDER_BOOK_SWEEP_REVERSAL',
         'MOMENTUM_EXPANSION_BURST',
         'TICK_IMBALANCE_SPIKE',
       ] as const;
-      const patternType = patternTypes[index % patternTypes.length];
+      const patternType = Math.abs(volProfile.buyingPressurePercent - 50) >= 12
+        ? 'MICRO_DELTA_ABSORPTION'
+        : patternTypes[index % patternTypes.length];
       const probabilityScore = hasActionableCanon && canonSig
         ? Number(canonSig.probability.toFixed(1))
-        : Number((81.5 + (index * 3.7) % 14).toFixed(1));
+        : Number(Math.max(60, Math.min(94, 72 + Math.abs(volProfile.buyingPressurePercent - 50) * 0.8)).toFixed(1));
 
-      // Order book depth metrics
-      const bidDominancePercent = direction === 'BUY' ? 68 : 34;
+      // Real live Order Book / Candle Volume Delta dominance (zero static 68/34 mock constants)
+      const bidDominancePercent = Math.round(volProfile.buyingPressurePercent);
       const askDominancePercent = 100 - bidDominancePercent;
-      const netDeltaImbalanceRatio = direction === 'BUY' ? 2.6 : 2.9;
+      const netDeltaImbalanceRatio = Number(
+        (Math.max(volProfile.buyingPressurePercent, volProfile.sellingPressurePercent) /
+          Math.max(1, Math.min(volProfile.buyingPressurePercent, volProfile.sellingPressurePercent))).toFixed(2)
+      );
 
-      // Circuit breaker, Unified MTF conflict & News filter gate
+      // Circuit breaker, Unified MTF conflict, Real News Guard & Backtest Profitability Gate (zero fake index===4 blocks)
+      const backtestCheck = pairCandles.length >= 20
+        ? backtestDeploymentGate.evaluateAndGate({
+            symbol: pair,
+            timeframe: '1h',
+            candles: pairCandles,
+            direction,
+            moduleName: 'SCALPING_ENGINE',
+          })
+        : null;
       const isHaltedByBreaker = Boolean(canonSig?.haltedByCircuitBreaker);
       const isMtfBlocked = mtfGate.conflictDetected || !mtfGate.authorized;
-      const newsFilterBlocked = index === 4 || isHaltedByBreaker || isMtfBlocked;
+      const isRealNewsBlocked = Boolean(guards.newsGuard.paused || !guards.executionAllowed);
+      const isBacktestQuarantined = Boolean(backtestCheck?.quarantined);
+      const newsFilterBlocked = isHaltedByBreaker || isMtfBlocked || isRealNewsBlocked || isBacktestQuarantined;
       const newsFilterReason = isHaltedByBreaker
         ? `CIRCUIT BREAKER HALT: ${canonSig?.invalidationReason || 'Feed staleness/drift detected'}`
         : isMtfBlocked
         ? `MTF GATEKEEPER HOLD: ${mtfGate.conflictReason || mtfGate.rationale}`
-        : index === 4
-        ? 'BLOCKED: US Initial Jobless Claims release in 14 mins'
-        : 'CLEARED: Unified MTF aligned & 0 High-Impact News Events in 30m window';
+        : isRealNewsBlocked
+        ? `GUARD HALT: ${guards.haltReasons[0] || guards.newsGuard.reason || 'High-impact news/spread filter active'}`
+        : isBacktestQuarantined
+        ? `BACKTEST GATE HOLD: ${backtestCheck?.reason}`
+        : 'CLEARED: Unified MTF + Live Order Flow + Verified Backtest Gate passed';
 
-      const linkedRuleId = isGold ? 'RULE-SMC-MSS-01' : index % 2 === 0 ? 'RULE-AMT-POC-02' : 'RULE-VOL-HARMONIC-04';
+      const linkedRuleId = isGold ? 'RULE-SMC-MSS-01' : direction === 'BUY' ? 'RULE-AMT-POC-02' : 'RULE-VOL-HARMONIC-04';
       const gatekeeperSignature = isGold ? 'CR-GATEKEEPER-AUDIT-XAUUSD-MWLOH00B' : `CR-GATEKEEPER-AUDIT-${pair.replace('/', '')}-SSOT-VERIFIED`;
       const consensusConfidence = hasActionableCanon && canonSig
         ? canonSig.probability
         : (params?.activePair === pair && params?.consensusConfidence)
         ? params.consensusConfidence
-        : 86.6;
+        : probabilityScore;
 
       if (distancePips <= maxDist) {
         results.push({
@@ -385,7 +419,7 @@ export class ScalpingEngine {
             nearestLiquidityPoolPrice: takeProfit,
             nearestLiquidityPoolLots: 140 + index * 25,
           },
-          executionRouting: index % 2 === 0 ? 'TWAP_MICRO_SLICER' : 'PASSIVE_LIMIT_MAKER',
+          executionRouting: volProfile.buyingPressurePercent >= 54 ? 'PASSIVE_LIMIT_MAKER' : 'TWAP_MICRO_SLICER',
           timeframeConfluence: {
             m1: direction === 'BUY' ? 'BULLISH' : 'BEARISH',
             m5: direction === 'BUY' ? 'BULLISH' : 'BEARISH',

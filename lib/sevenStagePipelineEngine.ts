@@ -40,6 +40,11 @@ import {
   KnowledgeRule,
 } from './types';
 import { BASE_PRICES, PIP_VALUES, getMarketSegmentForSymbol, generateCandles } from './marketData';
+import { RealMarketDataService } from './realMarketDataService';
+import { computeTechnicalIndicators } from './indicators';
+import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
+import { validateDirectionalInvariants } from './canonicalMarketStore';
+import { backtestDeploymentGate } from './governance/BacktestDeploymentGate';
 import { knowledgeEngine } from './knowledge/KnowledgeEngine';
 import { ExhaustiveStrategyCorpusEngine } from './exhaustiveStrategyCorpusEngine';
 import { OrderFlowEngine } from './orderFlowEngine';
@@ -104,9 +109,13 @@ export class SevenStagePipelineEngine {
 
     // Validate candles against symbol baseline price to eliminate cross-instrument pollution
     const expectedBasePrice = BASE_PRICES[symbol] || 1.0;
+    const cachedReal = RealMarketDataService.getCachedRealCandles(symbol, tf);
+    const canonicalCandles = LiveMarketFeedManager.getCanonicalCandles(symbol, tf);
     const rawCandles = params.providedCandles && params.providedCandles.length >= 10
       ? params.providedCandles
-      : LiveMarketFeedManager.getCanonicalCandles(symbol, tf);
+      : (cachedReal && cachedReal.length >= 15)
+        ? cachedReal
+        : canonicalCandles;
 
     const firstCandle = rawCandles.length > 0 ? rawCandles[rawCandles.length - 1].close : 0;
     const isMismatched = Math.abs(firstCandle - expectedBasePrice) / expectedBasePrice > 0.50;
@@ -114,7 +123,6 @@ export class SevenStagePipelineEngine {
     let candles: Candle[];
     if (!rawCandles || rawCandles.length < 10 || isMismatched) {
       candles = generateCandles(symbol, tf, 60);
-      LiveMarketFeedManager.setCanonicalFeed(symbol, tf, candles);
     } else {
       candles = rawCandles;
     }
@@ -762,7 +770,7 @@ export class SevenStagePipelineEngine {
         questioner: 'Sarah Stirling (Risk Manager)',
         respondent: 'Marcus Vance (Buy-Side)',
         argumentTopic: 'Downside Protection against Liquidity Hunt',
-        resolutionVerdict: 'Resolved: Stop Loss anchored dynamically to S1 floor behind institutional liquidity wall (zero fixed buffer).',
+        resolutionVerdict: 'Resolved: Stop Loss anchored beyond structural liquidity floor/ceiling with dynamic ATR + spread sweep protection buffer.',
       },
       {
         round: 2,
@@ -858,23 +866,55 @@ export class SevenStagePipelineEngine {
     const rr = stage5.unifiedIntelligenceDossier.riskRatioControllerParams.enforcedMinRiskRewardRatio;
     const maxLoss = stage5.unifiedIntelligenceDossier.riskRatioControllerParams.absoluteDownsideLossCapUsd;
 
-    // Structural Stop Loss & Take Profit calculations
-    const stopDistancePips = 22.0;
-    const stopDistancePrice = stopDistancePips * pipMultiplier;
-    const targetDistancePrice = stopDistancePrice * rr;
+    // ATR + Sweep-Buffered Structural Stop Loss & Verified >= 3.0R Take Profit
+    const liveCandles =
+      RealMarketDataService.getCachedRealCandles(symbol, stage5.unifiedIntelligenceDossier.strategicConfluence ? '1h' : '1h') ||
+      LiveMarketFeedManager.getCanonicalCandles(symbol, '1h');
+    const ind = liveCandles.length >= 5 ? computeTechnicalIndicators(liveCandles) : null;
+    const tightSpec = liveMarketAnchorConstraintEngine.getTightVarianceSpec(symbol);
+    const atrAbs = ind?.atr && ind.atr > 0 ? ind.atr : Math.max(22 * pipMultiplier, livePrice * 0.0025);
+    const sweepBuffer = Math.max(stage3.exactLiveQuotes.spreadPips * 2.5 * pipMultiplier, atrAbs * 0.45, tightSpec.minStopLossPips * pipMultiplier);
+    const rawStopDist = Math.max(sweepBuffer, atrAbs * 1.65);
+    const clampedStopDist = Math.min(tightSpec.maxStopLossPips * pipMultiplier, rawStopDist);
 
-    const stopLoss = isSell
-      ? Number((livePrice + stopDistancePrice).toFixed(decimals))
-      : Number((livePrice - stopDistancePrice).toFixed(decimals));
+    const rawSl = isSell
+      ? Number((livePrice + clampedStopDist).toFixed(decimals))
+      : Number((livePrice - clampedStopDist).toFixed(decimals));
 
-    const takeProfit = isSell
-      ? Number((livePrice - targetDistancePrice).toFixed(decimals))
-      : Number((livePrice + targetDistancePrice).toFixed(decimals));
+    const rawTp = isSell
+      ? Number((livePrice - clampedStopDist * Math.max(3.05, rr)).toFixed(decimals))
+      : Number((livePrice + clampedStopDist * Math.max(3.05, rr)).toFixed(decimals));
 
-    const resistanceCeiling = Number((livePrice + 32 * pipMultiplier).toFixed(decimals));
-    const s1Floor = Number((livePrice - 32 * pipMultiplier).toFixed(decimals));
+    const inv = validateDirectionalInvariants({
+      symbol,
+      direction,
+      entry: livePrice,
+      stopLoss: rawSl,
+      takeProfit: rawTp,
+      atr: atrAbs,
+    });
+    const stopLoss = inv.stopLoss;
+    const takeProfit = inv.takeProfit;
 
-    const executionAuthorized = !isHold && stage6.adjudicatedConsensus.adjudicatedConfidence >= 68;
+    const swingWindow = liveCandles.length >= 10 ? liveCandles.slice(-14) : [];
+    const resistanceCeiling = swingWindow.length > 0
+      ? Number(Math.max(...swingWindow.map((c) => c.high)).toFixed(decimals))
+      : Number((livePrice + clampedStopDist * 1.4).toFixed(decimals));
+    const s1Floor = swingWindow.length > 0
+      ? Number(Math.min(...swingWindow.map((c) => c.low)).toFixed(decimals))
+      : Number((livePrice - clampedStopDist * 1.4).toFixed(decimals));
+
+    const btVerdict = backtestDeploymentGate.evaluateAndGate({
+      symbol,
+      candles: liveCandles.length >= 20 ? liveCandles : undefined,
+      direction,
+      moduleName: 'SEVEN_STAGE_PIPELINE',
+    });
+    const executionAuthorized =
+      !isHold &&
+      stage5.gatekeeperVerdict !== 'GATEKEEPER_VETO' &&
+      stage6.adjudicatedConsensus.adjudicatedConfidence >= 68 &&
+      btVerdict.authorized;
 
     // Compile stage-by-stage audit trail for complete traceability
     const auditTrail: StageAuditTrailItem[] = [
@@ -972,7 +1012,7 @@ export class SevenStagePipelineEngine {
       },
       structuralInvalidationAnchors: {
         invalidationPriceLevel: isSell ? resistanceCeiling : s1Floor,
-        invalidationDistancePips: 32.0,
+        invalidationDistancePips: Number((Math.abs(livePrice - (isSell ? resistanceCeiling : s1Floor)) / pipMultiplier).toFixed(1)),
         resistanceCeiling,
         s1Floor,
         anchoredLiquidityWall: isSell

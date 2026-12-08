@@ -1,6 +1,6 @@
 import type { TimeFrame } from '../types';
 import type { MacroFundamentalSnapshot } from './types';
-import { classifyInstitutionalAsset, evaluateSafeFormula, resolveInstitutionalAssetContext, seededRange } from './helpers';
+import { classifyInstitutionalAsset, computeRealizedAnnualVolPct, evaluateSafeFormula, getInstitutionalCandles, resolveInstitutionalAssetContext } from './helpers';
 
 const RATIO_UNIVERSE: Array<{ symbol: string; variables: Record<string, number> }> = [
   { symbol: 'NVDA', variables: { MarketCap: 3480, FCF: 64.2, ROIC: 68.5, EBITDA: 81.4, EV: 3455, Debt: 9.8, Revenue: 130.5, EPS: 2.94 } },
@@ -210,23 +210,24 @@ export class FundamentalMacroEngine {
             { institution: 'Citadel Advisors (Multi-Strat)', ownershipPct: 0.96, sharesMillions: 235.1, qoqChangePct: 14.2, filingQuarter: 'Q4-13F' },
           ];
 
+    const volCdsBase = Math.round(computeRealizedAnnualVolPct(getInstitutionalCandles(ctx.symbol, '1h'), 20) * 1.15);
     const cdsSpreads =
       assetClass === 'METALS_COMMODITIES'
         ? [
-            { referenceEntity: `${ctx.symbol} LBMA Lease & Real-Yield Basis`, tenor: '5Y' as const, spreadBps: Math.round(seededRange(`${ctx.symbol}:cds`, 18, 42)), dailyChangeBps: -1.1, implied5YDefaultProbPct: 0.08 },
+            { referenceEntity: `${ctx.symbol} LBMA Lease & Real-Yield Basis`, tenor: '5Y' as const, spreadBps: Math.max(16, Math.min(44, volCdsBase)), dailyChangeBps: -1.1, implied5YDefaultProbPct: 0.08 },
             { referenceEntity: 'USA Sovereign 5Y CDS (Fiat Devaluation Hedge)', tenor: '5Y' as const, spreadBps: 38, dailyChangeBps: 0.6, implied5YDefaultProbPct: 0.63 },
             { referenceEntity: 'US 10Y TIPS Real Yield Basis (bps)', tenor: '5Y' as const, spreadBps: 182, dailyChangeBps: -3.4, implied5YDefaultProbPct: 0.25 },
             { referenceEntity: 'COMEX EFP Exchange-for-Physical Basis', tenor: '5Y' as const, spreadBps: 29, dailyChangeBps: 1.2, implied5YDefaultProbPct: 0.14 },
           ]
         : assetClass === 'FOREX'
         ? [
-            { referenceEntity: `${ctx.symbol} Cross-Currency XCCY Basis`, tenor: '5Y' as const, spreadBps: Math.round(seededRange(`${ctx.symbol}:cds`, 14, 38)), dailyChangeBps: -0.8, implied5YDefaultProbPct: 0.35 },
+            { referenceEntity: `${ctx.symbol} Cross-Currency XCCY Basis`, tenor: '5Y' as const, spreadBps: Math.max(14, Math.min(38, volCdsBase)), dailyChangeBps: -0.8, implied5YDefaultProbPct: 0.35 },
             { referenceEntity: 'USA Sovereign 5Y CDS', tenor: '5Y' as const, spreadBps: 38, dailyChangeBps: 0.6, implied5YDefaultProbPct: 0.63 },
             { referenceEntity: 'Eurozone BTP-Bund 10Y Spread (bps)', tenor: '5Y' as const, spreadBps: 118, dailyChangeBps: -2.1, implied5YDefaultProbPct: 1.22 },
             { referenceEntity: 'Japan Sovereign 5Y CDS', tenor: '5Y' as const, spreadBps: 22, dailyChangeBps: 0.3, implied5YDefaultProbPct: 0.37 },
           ]
         : [
-            { referenceEntity: `${cleanSym} Senior Unsecured`, tenor: '5Y' as const, spreadBps: Math.round(seededRange(`${ctx.symbol}:cds`, 24, 68)), dailyChangeBps: -1.4, implied5YDefaultProbPct: 0.52 },
+            { referenceEntity: `${cleanSym} Senior Unsecured`, tenor: '5Y' as const, spreadBps: Math.max(22, Math.min(68, Math.round(volCdsBase * 1.4))), dailyChangeBps: -1.4, implied5YDefaultProbPct: 0.52 },
             { referenceEntity: 'USA Sovereign 5Y CDS', tenor: '5Y' as const, spreadBps: 38, dailyChangeBps: 0.6, implied5YDefaultProbPct: 0.63 },
             { referenceEntity: 'CDX.NA.IG Investment Grade', tenor: '5Y' as const, spreadBps: 51, dailyChangeBps: -0.9, implied5YDefaultProbPct: 0.85 },
             { referenceEntity: 'iTraxx Europe Crossover HY', tenor: '5Y' as const, spreadBps: 294, dailyChangeBps: -4.2, implied5YDefaultProbPct: 4.82 },

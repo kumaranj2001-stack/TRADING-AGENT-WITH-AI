@@ -1,6 +1,12 @@
 import type { TimeFrame } from '../types';
 import type { OptionsDerivativesSnapshot } from './types';
-import { normalCdf, normalPdf, resolveInstitutionalAssetContext, seededRange } from './helpers';
+import {
+  computeRealizedAnnualVolPct,
+  getInstitutionalCandles,
+  normalCdf,
+  normalPdf,
+  resolveInstitutionalAssetContext,
+} from './helpers';
 
 export class OptionsDerivativesEngine {
   private static instance: OptionsDerivativesEngine;
@@ -73,10 +79,11 @@ export class OptionsDerivativesEngine {
   }): OptionsDerivativesSnapshot {
     const ctx = resolveInstitutionalAssetContext(params?.symbol || 'NVDA', params?.timeframe || '1h');
     const spot = ctx.spotPrice;
+    const candles = getInstitutionalCandles(ctx.symbol, params?.timeframe || '1h');
     const ivShiftPct = params?.potDte ? (params?.ivShiftPct ?? 0) : params?.ivShiftPct ?? 0;
-    const atmIv = Number((seededRange(`${ctx.symbol}:atmiv`, 18, 48)).toFixed(1));
-    const hv30 = Number((atmIv * seededRange(`${ctx.symbol}:hvratio`, 0.78, 0.96)).toFixed(1));
-    const ivRank = Math.round(seededRange(`${ctx.symbol}:ivr`, 28, 86));
+    const hv30 = computeRealizedAnnualVolPct(candles, 21.4);
+    const atmIv = Number(Math.min(95, hv30 * 1.12).toFixed(1));
+    const ivRank = Math.round(Math.max(12, Math.min(95, ((hv30 - 10) / 45) * 80)));
     const ivPercentile = Math.min(99, ivRank + 6);
 
     const strikeStep = spot >= 1000 ? Math.round((spot * 0.01) / 5) * 5 || 10 : spot >= 50 ? 2.5 : spot >= 10 ? 0.5 : 0.005;
@@ -167,9 +174,13 @@ export class OptionsDerivativesEngine {
       dealerGammaPer1PctBillions,
       gammaRegime,
       preMarketStats: {
-        preMarketVwap: Number((spot * 0.9985).toFixed(ctx.decimals)),
-        gapPct: Number(seededRange(`${ctx.symbol}:gap`, -1.4, 2.2).toFixed(2)),
-        preMarketRvol: Number(seededRange(`${ctx.symbol}:pmrv`, 1.15, 2.95).toFixed(2)),
+        preMarketVwap: candles.length > 0 ? Number(((candles[candles.length - 1].high + candles[candles.length - 1].low + candles[candles.length - 1].close) / 3).toFixed(ctx.decimals)) : Number((spot * 0.9985).toFixed(ctx.decimals)),
+        gapPct: candles.length >= 2 && candles[candles.length - 2].close > 0
+          ? Number((((candles[candles.length - 1].open - candles[candles.length - 2].close) / candles[candles.length - 2].close) * 100).toFixed(2))
+          : 0,
+        preMarketRvol: candles.length >= 10
+          ? Number((Math.max(0.5, candles[candles.length - 1].volume / Math.max(1, candles.slice(-10).reduce((s, c) => s + c.volume, 0) / 10))).toFixed(2))
+          : 1.0,
         vwapReclaimRatePct: 68.4,
       },
       volSurface,

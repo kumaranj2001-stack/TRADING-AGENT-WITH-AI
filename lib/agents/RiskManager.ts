@@ -227,54 +227,48 @@ export class RiskManagerAgent extends BaseAgent {
       }
     });
 
-    const atrValue = technical.indicators?.atr || 18.5;
+    const atrValue = technical.indicators?.atr || currentPrice * 0.003;
     const volatilityAtrBufferPips = Number(Math.max(10, atrValue * 0.35).toFixed(1));
-    const volatilityBufferAbs = volatilityAtrBufferPips * pipMultiplier;
+    const spreadPrice = Math.max(pipMultiplier * 0.5, (preTradeGuards.spreadGuard.spreadPips || 0.8) * pipMultiplier);
+    const tightSpec = liveMarketAnchorConstraintEngine.getTightVarianceSpec(pair);
+    // Mandatory Sweep-Protection Buffer prevents immediate stop-outs inside liquidity wicks / bid-ask noise
+    const sweepProtectionBuffer = Math.max(spreadPrice * 2.5, atrValue * 0.45, tightSpec.minStopLossPips * pipMultiplier);
 
     let structuralPoint = currentPrice;
     let stopDistance: number;
     let calculatedStopLoss: number;
 
     if (proposedAction === 'BUY') {
-      // For BUY setups: structural floor is min(keySupport, bidWallPrice)
+      // For BUY setups: structural floor is min(keySupport, bidWallPrice) minus sweepProtectionBuffer
       structuralPoint = (technical.keySupport && technical.keySupport < currentPrice)
         ? Math.min(technical.keySupport, bidWallPrice)
         : bidWallPrice;
-      
-      // Stop Loss anchored dynamically directly to the specific market structure point (Zero fixed 5-pip buffer)
-      calculatedStopLoss = Number(structuralPoint.toFixed(decimals));
-      stopDistance = Number((currentPrice - calculatedStopLoss).toFixed(decimals));
-      if (stopDistance <= 0 || calculatedStopLoss >= currentPrice) {
-        stopDistance = Math.max(8 * pipMultiplier, (technical.keySupport && currentPrice > technical.keySupport ? currentPrice - technical.keySupport : 12 * pipMultiplier));
-        calculatedStopLoss = Number((currentPrice - stopDistance).toFixed(decimals));
-      }
+
+      const bufferedStop = structuralPoint - sweepProtectionBuffer;
+      const rawDist = Math.max(currentPrice - bufferedStop, sweepProtectionBuffer, atrValue * 1.45);
+      stopDistance = Number(rawDist.toFixed(decimals));
+      calculatedStopLoss = Number((currentPrice - stopDistance).toFixed(decimals));
       adjustmentsMade.push(
-        `Dynamic Market Structure Anchoring: Stop Loss anchored directly to structural support level at ${calculatedStopLoss} (Bid Wall: ${bidWallPrice}, Depth: ${bidWallVolume} lots; zero fixed buffer applied).`
+        `Liquidity-Sweep Protected Stop Loss anchored safely below S1/Bid Wall at ${calculatedStopLoss} (+${(sweepProtectionBuffer / pipMultiplier).toFixed(1)}p ATR/spread buffer against premature stop-outs).`
       );
     } else if (proposedAction === 'SELL') {
-      // For SELL setups: structural ceiling is max(keyResistance, askWallPrice)
+      // For SELL setups: structural ceiling is max(keyResistance, askWallPrice) plus sweepProtectionBuffer
       structuralPoint = (technical.keyResistance && technical.keyResistance > currentPrice)
         ? Math.max(technical.keyResistance, askWallPrice)
         : askWallPrice;
-      
-      // Stop Loss anchored dynamically directly to the specific market structure point (Zero fixed 5-pip buffer)
-      calculatedStopLoss = Number(structuralPoint.toFixed(decimals));
-      stopDistance = Number((calculatedStopLoss - currentPrice).toFixed(decimals));
-      if (stopDistance <= 0 || calculatedStopLoss <= currentPrice) {
-        stopDistance = Math.max(8 * pipMultiplier, (technical.keyResistance && technical.keyResistance > currentPrice ? technical.keyResistance - currentPrice : 12 * pipMultiplier));
-        calculatedStopLoss = Number((currentPrice + stopDistance).toFixed(decimals));
-      }
+
+      const bufferedStop = structuralPoint + sweepProtectionBuffer;
+      const rawDist = Math.max(bufferedStop - currentPrice, sweepProtectionBuffer, atrValue * 1.45);
+      stopDistance = Number(rawDist.toFixed(decimals));
+      calculatedStopLoss = Number((currentPrice + stopDistance).toFixed(decimals));
       adjustmentsMade.push(
-        `Dynamic Market Structure Anchoring: Stop Loss anchored directly to structural resistance level at ${calculatedStopLoss} (Ask Wall: ${askWallPrice}, Depth: ${askWallVolume} lots; zero fixed buffer applied).`
+        `Liquidity-Sweep Protected Stop Loss anchored safely above R1/Ask Wall at ${calculatedStopLoss} (+${(sweepProtectionBuffer / pipMultiplier).toFixed(1)}p ATR/spread buffer against premature stop-outs).`
       );
     } else {
-      stopDistance = 15 * pipMultiplier;
+      stopDistance = Math.max(15 * pipMultiplier, sweepProtectionBuffer);
       calculatedStopLoss = Number((currentPrice - stopDistance).toFixed(decimals));
     }
 
-    // Dynamic Take Profit & Analytical Zone Execution Engine:
-    // Positioned reasonably close to entry price aligned strictly with immediate analytical zones (1:1.5 to 1:2.2 R:R)
-    // Eliminates extreme, unreachable targets (120-180+ pips) that rarely trigger to maximize execution fidelity.
     const overallConfidenceScore = Math.round(
       (technical.confidenceScore * 0.40) +
       (fundamental.confidenceScore * 0.35) +
@@ -282,35 +276,28 @@ export class RiskManagerAgent extends BaseAgent {
       (forex.confidenceScore * 0.10)
     );
 
-    const isHighConvictionMacro = overallConfidenceScore >= 80 || 
+    const isHighConvictionMacro = overallConfidenceScore >= 80 ||
       (fundamental.macroRegime && (fundamental.macroRegime.includes('Expansion') || fundamental.macroRegime.includes('Tightening'))) ||
       pair === 'XAU/USD' || pair === 'WTI_CRUDE';
 
-    // Strictly align take profit distance to verified analytical zone (preserving >=1:3 potential when structure permits)
+    // Strictly enforce >= 3.0:1 Risk/Reward aligned to external liquidity targets (eliminates sub-3R entries)
     let targetDistance: number;
+    const minThreeRDist = stopDistance * (isHighConvictionMacro ? 3.2 : 3.05);
     if (proposedAction === 'BUY' && technical.keyResistance && technical.keyResistance > currentPrice) {
       const analyticalZoneDist = technical.keyResistance - currentPrice;
-      if (analyticalZoneDist >= stopDistance * 1.3 && analyticalZoneDist <= stopDistance * 4.5) {
-        targetDistance = Number(analyticalZoneDist.toFixed(decimals));
-      } else {
-        targetDistance = Number((stopDistance * (isHighConvictionMacro ? 3.2 : 3.0)).toFixed(decimals));
-      }
+      targetDistance = Number(Math.max(minThreeRDist, Math.min(analyticalZoneDist, stopDistance * 4.5)).toFixed(decimals));
     } else if (proposedAction === 'SELL' && technical.keySupport && technical.keySupport < currentPrice) {
       const analyticalZoneDist = currentPrice - technical.keySupport;
-      if (analyticalZoneDist >= stopDistance * 1.3 && analyticalZoneDist <= stopDistance * 4.5) {
-        targetDistance = Number(analyticalZoneDist.toFixed(decimals));
-      } else {
-        targetDistance = Number((stopDistance * (isHighConvictionMacro ? 3.2 : 3.0)).toFixed(decimals));
-      }
+      targetDistance = Number(Math.max(minThreeRDist, Math.min(analyticalZoneDist, stopDistance * 4.5)).toFixed(decimals));
     } else {
-      targetDistance = Number((stopDistance * (isHighConvictionMacro ? 3.2 : 3.0)).toFixed(decimals));
+      targetDistance = Number(minThreeRDist.toFixed(decimals));
     }
 
-    // Ensure target distance is reasonably bounded (close proximity to entry, minimum 8 pips)
-    targetDistance = Math.max(8 * pipMultiplier, targetDistance);
+    // Ensure target distance exceeds spread noise cleanly
+    targetDistance = Math.max(18 * pipMultiplier, targetDistance);
 
     adjustmentsMade.push(
-      `Realistic Analytical Zone Target: Target positioned in close proximity to entry at ${(targetDistance / pipMultiplier).toFixed(1)} pips (${(targetDistance / stopDistance).toFixed(1)}:1 R:R) aligned with immediate analytical zone for timely, high-fidelity execution.`
+      `Institutional Structural Target: Target placed at ${(targetDistance / pipMultiplier).toFixed(1)} pips (${(targetDistance / Math.max(pipMultiplier, stopDistance)).toFixed(1)}:1 R:R >= 3.0 minimum).`
     );
 
     // Dynamic Trailing Breakeven Protection Protocol (1:1 Breakeven Ratchet)

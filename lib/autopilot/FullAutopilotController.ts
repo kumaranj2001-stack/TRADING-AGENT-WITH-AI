@@ -5,6 +5,7 @@ import type {
   SwarmConsensusResult,
   UnifiedMtfValidationResult,
 } from '../types';
+import { backtestDeploymentGate } from '../governance/BacktestDeploymentGate';
 
 export function matchesAutopilotGradeFilter(
   grade: ConfluenceGrade,
@@ -118,7 +119,13 @@ export function evaluateFullAutopilotDecision(params: {
     };
   }
 
-  if (direction === 'HOLD' || !sig?.authorized || consensus.chiefReviewerAudit?.status === 'VETOED') {
+  const cachedBacktest = backtestDeploymentGate.getCachedVerdict(consensus.pair, consensus.timeframe);
+  if (
+    direction === 'HOLD' ||
+    !sig?.authorized ||
+    consensus.chiefReviewerAudit?.status === 'VETOED' ||
+    cachedBacktest?.quarantined
+  ) {
     return {
       eligible: false,
       shouldNotifyWhatsApp: false,
@@ -132,7 +139,9 @@ export function evaluateFullAutopilotDecision(params: {
       stopLoss,
       takeProfit,
       riskReward,
-      reason: 'Swarm verdict is HOLD or blocked by risk/gatekeeper audit.',
+      reason: cachedBacktest?.quarantined
+        ? `Quarantined by Backtest Deployment Gate: ${cachedBacktest.reason}`
+        : 'Swarm verdict is HOLD or blocked by risk/gatekeeper audit.',
     };
   }
 

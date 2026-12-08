@@ -21,6 +21,7 @@ import {
   calculateMACD,
   calculateRSI,
 } from '../indicators';
+import { BASE_PRICES } from '../marketData';
 import { Candle, CurrencyPair, TimeFrame } from '../types';
 import { RealMarketDataService } from '../realMarketDataService';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
@@ -60,7 +61,7 @@ const KNOWN_INSTRUMENTS: Record<string, SymbolResolution> = {
   'QQQ': { symbol: 'QQQ', tvSymbol: 'NASDAQ:QQQ', yahooSymbol: 'QQQ', name: 'Invesco QQQ Trust', assetClass: 'EQUITY', benchmark: 'NASDAQ 100', currency: 'USD ($)', isIndian: false, fallbackPrice: 510.00 },
 
   // Metals & Commodities
-  'XAU/USD': { symbol: 'XAU/USD', tvSymbol: 'OANDA:XAUUSD', yahooSymbol: 'GC=F', name: 'Spot Gold / USD (Troy Oz)', assetClass: 'METALS', benchmark: 'Bloomberg Commodity Index / Spot Bullion', currency: 'USD ($)', isIndian: false, fallbackPrice: 3536.84 },
+  'XAU/USD': { symbol: 'XAU/USD', tvSymbol: 'OANDA:XAUUSD', yahooSymbol: 'GC=F', name: 'Spot Gold / USD (Troy Oz)', assetClass: 'METALS', benchmark: 'Bloomberg Commodity Index / Spot Bullion', currency: 'USD ($)', isIndian: false, fallbackPrice: BASE_PRICES['XAU/USD'] },
   'XAG/USD': { symbol: 'XAG/USD', tvSymbol: 'OANDA:XAGUSD', yahooSymbol: 'SI=F', name: 'Spot Silver / USD', assetClass: 'METALS', benchmark: 'Bloomberg Commodity Index / Spot Bullion', currency: 'USD ($)', isIndian: false, fallbackPrice: 41.22 },
   'XPT/USD': { symbol: 'XPT/USD', tvSymbol: 'OANDA:XPTUSD', yahooSymbol: 'PL=F', name: 'Spot Platinum / USD', assetClass: 'METALS', benchmark: 'Bloomberg Commodity Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 1296.60 },
   'COPPER': { symbol: 'COPPER', tvSymbol: 'COMEX:HG1!', yahooSymbol: 'HG=F', name: 'COMEX High Grade Copper / USD', assetClass: 'METALS', benchmark: 'Bloomberg Commodity Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 5.485 },
@@ -78,8 +79,8 @@ const KNOWN_INSTRUMENTS: Record<string, SymbolResolution> = {
   'EUR/GBP': { symbol: 'EUR/GBP', tvSymbol: 'FX:EURGBP', yahooSymbol: 'EURGBP=X', name: 'Euro / British Pound FX Spot', assetClass: 'FOREX', benchmark: 'ECB / BOE Differential', currency: 'GBP (£)', isIndian: false, fallbackPrice: 0.8382 },
 
   // Crypto Spot
-  'BTC/USD': { symbol: 'BTC/USD', tvSymbol: 'COINBASE:BTCUSD', yahooSymbol: 'BTC-USD', name: 'Bitcoin / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 43819.10 },
-  'ETH/USD': { symbol: 'ETH/USD', tvSymbol: 'COINBASE:ETHUSD', yahooSymbol: 'ETH-USD', name: 'Ethereum / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: 2650.00 },
+  'BTC/USD': { symbol: 'BTC/USD', tvSymbol: 'COINBASE:BTCUSD', yahooSymbol: 'BTC-USD', name: 'Bitcoin / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: BASE_PRICES['BTC/USD'] },
+  'ETH/USD': { symbol: 'ETH/USD', tvSymbol: 'COINBASE:ETHUSD', yahooSymbol: 'ETH-USD', name: 'Ethereum / US Dollar Spot', assetClass: 'EQUITY', benchmark: 'Crypto Market Cap Index', currency: 'USD ($)', isIndian: false, fallbackPrice: BASE_PRICES['ETH/USD'] },
 
   // Indian Markets
   'NIFTY 50': { symbol: 'NIFTY 50', tvSymbol: 'NSE:NIFTY', yahooSymbol: '^NSEI', name: 'NSE NIFTY 50 Benchmark Index', assetClass: 'INDIAN_MARKET', benchmark: 'NIFTY 50 Index (NSE)', currency: 'INR (₹)', isIndian: true, fallbackPrice: 25681.90 },

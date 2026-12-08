@@ -52,6 +52,8 @@ import {
 } from '../canonicalMarketStore';
 import { liveMarketAnchorConstraintEngine } from '../liveMarketAnchorConstraintEngine';
 import { executionPreTradeGuards } from '../governance/ExecutionPreTradeGuards';
+import { backtestDeploymentGate } from '../governance/BacktestDeploymentGate';
+import { RealMarketDataService } from '../realMarketDataService';
 import { unifiedEventBus } from '../unifiedEventBus';
 
 export class SwarmCoordinator {
@@ -96,9 +98,13 @@ export class SwarmCoordinator {
   ): Promise<SwarmConsensusResult> {
     const startTime = performance.now();
     const authoritativeSpot = LiveMarketFeedManager.getCanonicalPrice(pair) || liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(pair);
+    const cachedReal = RealMarketDataService.getCachedRealCandles(pair, timeframe);
+    const canonicalCandles = LiveMarketFeedManager.getCanonicalCandles(pair, timeframe);
     const rawCandles = (candles && candles.length > 0)
-      ? candles 
-      : LiveMarketFeedManager.getCanonicalCandles(pair, timeframe);
+      ? candles
+      : (cachedReal && cachedReal.length >= 15)
+        ? cachedReal
+        : canonicalCandles;
     const marketCandles = (rawCandles && rawCandles.length > 0)
       ? rawCandles
       : generateCandles(pair, timeframe, 60);
@@ -188,9 +194,13 @@ export class SwarmCoordinator {
   ): SwarmConsensusResult {
     const startTime = performance.now();
     const authoritativeSpot = LiveMarketFeedManager.getCanonicalPrice(pair) || liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(pair);
+    const cachedReal = RealMarketDataService.getCachedRealCandles(pair, timeframe);
+    const canonicalCandles = LiveMarketFeedManager.getCanonicalCandles(pair, timeframe);
     const rawCandles = (candles && candles.length > 0)
-      ? candles 
-      : LiveMarketFeedManager.getCanonicalCandles(pair, timeframe);
+      ? candles
+      : (cachedReal && cachedReal.length >= 15)
+        ? cachedReal
+        : canonicalCandles;
     const marketCandles = (rawCandles && rawCandles.length > 0)
       ? rawCandles
       : generateCandles(pair, timeframe, 60);
@@ -947,6 +957,15 @@ export class SwarmCoordinator {
       risk.verdict !== 'VETOED'
     );
 
+    const backtestGate = backtestDeploymentGate.evaluateAndGate({
+      symbol: pair,
+      timeframe,
+      candles: marketCandles,
+      direction: activeDirection,
+      moduleName: 'SWARM_COORDINATOR',
+      accountBalance: risk.accountHealth?.equity || 25000,
+    });
+
     const hardGateBlocked = isEntryLocked
       ? false
       : (
@@ -957,13 +976,14 @@ export class SwarmCoordinator {
           !unifiedMtfValidation.authorized ||
           !mtfAligned ||
           !orderFlowConfirmed ||
-          overallConfidence < 48 ||
+          overallConfidence < 62 ||
           finalRiskReward < minRequiredRR ||
           risk.verdict === 'VETOED' ||
           !riskWorkflowCompleted ||
           !riskGovernanceGatekeeper.passed ||
           chiefReviewerAudit.status === 'VETOED' ||
-          !preExecutionFilter.allowed
+          !preExecutionFilter.allowed ||
+          !backtestGate.authorized
         );
 
     const orderType: 'BUY_MARKET' | 'SELL_MARKET' | 'NONE' = hardGateBlocked

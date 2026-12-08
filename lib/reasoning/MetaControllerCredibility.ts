@@ -51,7 +51,12 @@ export class MetaControllerCredibilityEngine {
         role,
         baseWeight: 1.0,
         rollingSampleCount: 150,
-        rollingAccuracyRate: role === 'CHIEF_RISK_MANAGER' ? 0.88 : 0.72 + Math.random() * 0.08,
+        rollingAccuracyRate:
+          role === 'CHIEF_RISK_MANAGER' ? 0.88
+          : role === 'SMART_MONEY_CONCEPTS' ? 0.81
+          : role === 'ORDER_FLOW_LIQUIDITY' ? 0.79
+          : role === 'MACROECONOMICS' ? 0.76
+          : 0.74,
         brierScore: 0.12,
         sharpeContribution: 2.4,
         regimePerformance: {

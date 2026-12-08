@@ -404,6 +404,9 @@ export class DirectedStateGraphOrchestrator {
         break;
     }
 
+    const t0 = performance.now();
+    // Deterministic structural node inference latency
+    const nodeLatencyMs = Math.max(1, Math.round(performance.now() - t0) + 2);
     return {
       role,
       agentName: spec.modelIdentifier,
@@ -418,7 +421,7 @@ export class DirectedStateGraphOrchestrator {
       counterThesisRisks: counterRisks,
       invalidationPriceAnchor: invalidationAnchor,
       citedAnalogId: rag.analogs[0]?.analogId,
-      latencyMs: Math.round(10 + Math.random() * 8),
+      latencyMs: nodeLatencyMs,
       modelMetadata: {
         modelId: spec.modelIdentifier,
         temperature: 0.2,

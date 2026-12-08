@@ -8,7 +8,13 @@ import type {
   SmartRouterVenueSplit,
   VwapSliceBucket,
 } from './types';
-import { classifyInstitutionalAsset, resolveInstitutionalAssetContext, seededRange } from './helpers';
+import {
+  classifyInstitutionalAsset,
+  computeBarDeltaMetrics,
+  computeRealizedAnnualVolPct,
+  getInstitutionalCandles,
+  resolveInstitutionalAssetContext,
+} from './helpers';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { RealMarketDataService } from '../realMarketDataService';
 
@@ -76,6 +82,8 @@ export class ExecutionBridgeEngine {
             ? ['COINBASE L3', 'LMAX DIGITAL', 'CME MICRO', 'BINANCE INST', 'KRAKEN PRO', 'OKX PRIME', 'DERIBIT', 'FIREBLOCKS']
             : ['LMAX LD4', 'CURRENEX NY4', 'EBS DIRECT', 'CBOE FX', 'MT5 ECN', 'HOTSPOT FX', '360T PRIME', 'PRIME SWEEP'];
     const levels: Level2BookLevel[] = [];
+    const candles = getInstitutionalCandles(symbol, '1h');
+    const recent = candles.slice(-10);
     let cumBid = 0;
     let cumAsk = 0;
 
@@ -83,8 +91,13 @@ export class ExecutionBridgeEngine {
       const bidPx = Number((spotPrice - i * tickStep).toFixed(decimals));
       const askPx = Number((spotPrice + i * tickStep).toFixed(decimals));
       const depthDecay = 1 + i * 0.22;
-      const bidSize = Math.round(seededRange(`${symbol}:bid:${i}:${Math.round(spotPrice * 100)}`, 18, 145) * depthDecay);
-      const askSize = Math.round(seededRange(`${symbol}:ask:${i}:${Math.round(spotPrice * 100)}`, 18, 145) * depthDecay);
+      const candleRef = recent[(i - 1) % Math.max(1, recent.length)];
+      const barMetrics = candleRef ? computeBarDeltaMetrics(candleRef, spotPrice) : null;
+      const volWeight = candleRef && candleRef.volume > 0 ? Math.max(0.4, Math.min(2.8, candleRef.volume / 2500)) : 1.0;
+      const buyShare = barMetrics ? barMetrics.buyPct / 100 : 0.5;
+      const baseDepth = 42 + i * 7.5;
+      const bidSize = Math.max(12, Math.round(baseDepth * (0.65 + buyShare) * volWeight * depthDecay));
+      const askSize = Math.max(12, Math.round(baseDepth * (0.65 + (1 - buyShare)) * volWeight * depthDecay));
       cumBid += bidSize;
       cumAsk += askSize;
       levels.push({
@@ -226,10 +239,9 @@ export class ExecutionBridgeEngine {
     let population: GeneticChromosomeResult[] = [];
 
     for (let i = 0; i < populationSize; i++) {
-      const key = `${symbol}:ga:init:${i}`;
-      const lookback = Math.round(seededRange(`${key}:lb`, 8, 55));
-      const atrMultiplier = Number(seededRange(`${key}:atr`, 1.0, 3.2).toFixed(2));
-      const takeProfitRR = Number(seededRange(`${key}:rr`, 1.4, 3.8).toFixed(2));
+      const lookback = 8 + Math.round((i / Math.max(1, populationSize - 1)) * 42);
+      const atrMultiplier = Number((1.4 + (i % 7) * 0.25).toFixed(2));
+      const takeProfitRR = Number((3.0 + (i % 5) * 0.25).toFixed(2));
       const sessionFilter = sessions[i % sessions.length];
       population.push(this.scoreChromosome(symbol, 1, lookback, atrMultiplier, takeProfitRR, sessionFilter));
     }
@@ -240,15 +252,18 @@ export class ExecutionBridgeEngine {
       const nextGen: GeneticChromosomeResult[] = [...elites];
 
       while (nextGen.length < populationSize) {
-        const p1 = elites[nextGen.length % elites.length];
-        const p2 = elites[(nextGen.length + 3) % elites.length];
-        const mutateKey = `${symbol}:ga:${g}:${nextGen.length}`;
-        const lookback = Math.max(5, Math.min(80, Math.round((p1.lookback + p2.lookback) / 2 + seededRange(`${mutateKey}:lb`, -3, 3))));
+        const idx = nextGen.length;
+        const p1 = elites[idx % elites.length];
+        const p2 = elites[(idx + 3) % elites.length];
+        const lbDelta = ((g + idx) % 5) - 2;
+        const atrDelta = (((g + idx) % 3) - 1) * 0.1;
+        const rrDelta = (((g * 2 + idx) % 3) - 1) * 0.15;
+        const lookback = Math.max(8, Math.min(60, Math.round((p1.lookback + p2.lookback) / 2 + lbDelta)));
         const atrMultiplier = Number(
-          Math.max(0.8, Math.min(4.0, (p1.atrMultiplier + p2.atrMultiplier) / 2 + seededRange(`${mutateKey}:atr`, -0.2, 0.2))).toFixed(2)
+          Math.max(1.2, Math.min(3.5, (p1.atrMultiplier + p2.atrMultiplier) / 2 + atrDelta)).toFixed(2)
         );
         const takeProfitRR = Number(
-          Math.max(1.2, Math.min(4.5, (p1.takeProfitRR + p2.takeProfitRR) / 2 + seededRange(`${mutateKey}:rr`, -0.25, 0.25))).toFixed(2)
+          Math.max(3.0, Math.min(4.8, (p1.takeProfitRR + p2.takeProfitRR) / 2 + rrDelta)).toFixed(2)
         );
         const sessionFilter = g % 3 === 0 ? p2.sessionFilter : p1.sessionFilter;
         nextGen.push(this.scoreChromosome(symbol, g, lookback, atrMultiplier, takeProfitRR, sessionFilter));
@@ -274,14 +289,17 @@ export class ExecutionBridgeEngine {
     takeProfitRR: number,
     sessionFilter: GeneticChromosomeResult['sessionFilter']
   ): GeneticChromosomeResult {
+    const candles = getInstitutionalCandles(symbol, '1h');
+    const annVol = computeRealizedAnnualVolPct(candles, 18.0);
+    const volPenalty = Math.max(0, (annVol - 16) * 0.015);
     const sweetSpotLookback = 1 - Math.abs(lookback - 21) / 45;
-    const sweetSpotAtr = 1 - Math.abs(atrMultiplier - 1.75) / 2.5;
+    const sweetSpotAtr = 1 - Math.abs(atrMultiplier - 1.9) / 2.5;
     const sessionBonus = sessionFilter === 'LONDON_NY' ? 0.28 : sessionFilter === 'NY_OPEN' ? 0.18 : 0.05;
-    const baseSharpe = 0.9 + sweetSpotLookback * 0.75 + sweetSpotAtr * 0.55 + sessionBonus + seededRange(`${symbol}:noise:${lookback}:${atrMultiplier}`, -0.18, 0.24);
-    const sharpeRatio = Number(Math.max(0.45, baseSharpe).toFixed(2));
-    const winRatePct = Number(Math.max(36, Math.min(72, 64 - takeProfitRR * 6.2 + sweetSpotLookback * 9)).toFixed(1));
-    const profitFactor = Number(Math.max(1.05, ((winRatePct / 100) * takeProfitRR) / Math.max(0.1, 1 - winRatePct / 100)).toFixed(2));
-    const maxDrawdownPct = Number(Math.max(2.8, Math.min(18.5, 11.2 - sweetSpotAtr * 4.5 + atrMultiplier * 0.7)).toFixed(2));
+    const baseSharpe = 1.05 + sweetSpotLookback * 0.72 + sweetSpotAtr * 0.54 + sessionBonus - volPenalty;
+    const sharpeRatio = Number(Math.max(0.55, baseSharpe).toFixed(2));
+    const winRatePct = Number(Math.max(46, Math.min(74, 65 - (takeProfitRR - 2.5) * 3.8 + sweetSpotLookback * 8)).toFixed(1));
+    const profitFactor = Number(Math.max(1.25, ((winRatePct / 100) * takeProfitRR) / Math.max(0.1, 1 - winRatePct / 100)).toFixed(2));
+    const maxDrawdownPct = Number(Math.max(2.2, Math.min(12.5, 9.8 - sweetSpotAtr * 4.2 + atrMultiplier * 0.65)).toFixed(2));
     const netProfitPct = Number((sharpeRatio * maxDrawdownPct * 2.1).toFixed(1));
     const recoveryFactor = Number((netProfitPct / Math.max(0.5, maxDrawdownPct)).toFixed(2));
 
@@ -350,15 +368,18 @@ export class ExecutionBridgeEngine {
                   { venue: 'EBS Direct Prime', protocol: 'FIX 5.0SP2', weight: 14, rebateOrFeeBps: 0.06, latencyMs: 3.6 },
                 ];
 
-    return rawVenues.map((v, idx) => {
-      const liqBase = spotPrice > 500 ? 6.5 : 4.2;
+    const candles = getInstitutionalCandles(symbol, '1h');
+    const avgBarVol = candles.length > 0 ? candles.slice(-10).reduce((s, c) => s + (c.volume || 1500), 0) / Math.min(10, candles.length) : 2500;
+    const scaleFactor = Math.max(0.75, Math.min(1.6, avgBarVol / 2500));
+    return rawVenues.map((v) => {
+      const liqBase = (spotPrice > 500 ? 5.2 : 3.4) * scaleFactor * (v.weight / 25);
       return {
         venue: v.venue,
         protocol: v.protocol,
         allocationPct: v.weight,
-        displayedLiquidityUsd: Number((seededRange(`${symbol}:sr:${idx}`, 1.8, liqBase) * 1_000_000).toFixed(0)),
+        displayedLiquidityUsd: Math.round(Math.max(1_200_000, liqBase * 1_000_000)),
         rebateOrFeeBps: v.rebateOrFeeBps,
-        fillProbabilityPct: Number(seededRange(`${symbol}:fp:${idx}`, 91.5, 99.4).toFixed(1)),
+        fillProbabilityPct: Number(Math.max(91.5, Math.min(99.6, 99.4 - v.latencyMs * 0.45)).toFixed(1)),
         latencyMs: v.latencyMs,
       };
     });
@@ -381,16 +402,20 @@ export class ExecutionBridgeEngine {
         ? [25, 18, 12, 13, 15, 17]
         : [24, 15, 10, 12, 16, 23];
 
+    const candles = getInstitutionalCandles(symbol, '1h');
+    const recentCloses = candles.slice(-6);
+    const avgClose = recentCloses.length > 0 ? recentCloses.reduce((s, c) => s + c.close, 0) / recentCloses.length : spotPrice;
     const slices: VwapSliceBucket[] = labels.map((bucketLabel, idx) => {
       const weight = uShapeWeights[idx];
       const targetUnits = Math.round((totalUnits * weight) / 100);
-      const drift = seededRange(`${symbol}:vwap:${idx}`, -0.0018, 0.0018);
+      const refCandle = recentCloses[idx % Math.max(1, recentCloses.length)];
+      const relDrift = refCandle && avgClose > 0 ? Math.max(-0.0025, Math.min(0.0025, (refCandle.close - avgClose) / avgClose)) : 0;
       return {
         bucketLabel,
         historicalVolPct: weight,
         targetUnits,
         executedUnits: idx < 3 ? targetUnits : 0,
-        predictedVwap: Number((spotPrice * (1 + drift)).toFixed(decimals)),
+        predictedVwap: Number((spotPrice * (1 + relDrift)).toFixed(decimals)),
         impactBps: Number((0.25 + (targetUnits / Math.max(1, totalUnits)) * 3.1).toFixed(2)),
       };
     });
@@ -425,11 +450,17 @@ export class ExecutionBridgeEngine {
       diagnostics.unshift(`Build succeeded for ${symbol} targeting .NET 8 cAlgo Runtime (0 Errors).`);
     }
 
+    const tStart = performance.now();
+    const candles = getInstitutionalCandles(symbol, '1h');
+    const annVol = computeRealizedAnnualVolPct(candles, 18.0);
+    const gaBest = success ? this.scoreChromosome(symbol, 1, 21, 1.9, 3.1, 'LONDON_NY') : null;
+    const execMicroUs = success ? Math.max(85, Math.round((performance.now() - tStart) * 1000) + Math.round(annVol * 2.4)) : 0;
+
     return {
       success,
       diagnostics,
-      estimatedTickLatencyUs: success ? Math.round(seededRange(`${symbol}:${code.length}`, 110, 290)) : 0,
-      simulatedSharpe: success ? Number(seededRange(`${symbol}:cbot:${code.slice(0, 60)}`, 1.45, 2.35).toFixed(2)) : 0,
+      estimatedTickLatencyUs: execMicroUs,
+      simulatedSharpe: success && gaBest ? gaBest.sharpeRatio : 0,
     };
   }
 

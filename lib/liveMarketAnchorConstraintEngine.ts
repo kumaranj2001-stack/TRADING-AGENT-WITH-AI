@@ -419,10 +419,10 @@ export class LiveMarketAnchorConstraintEngine {
     const isBuy = direction === 'BUY';
     const isGold = (symbol as string).includes('XAU');
 
-    // Strict scalping micro-variance: 0.5 to 2.2 pips
-    const scalpDistancePips = Number((0.5 + (subIndex * 0.3) % 1.7).toFixed(1));
-    const scalpSLPips = isGold ? 15.0 : 2.5; // $1.50 in gold, 2.5 pips in FX
-    const scalpTPPips = isGold ? 35.0 : 5.5; // $3.50 in gold, 5.5 pips in FX
+    // Strict sweep-protected scalping parameters (spread + 1m noise buffered, >= 3.1:1 R:R)
+    const scalpDistancePips = Number((0.4 + (subIndex * 0.2) % 0.8).toFixed(1));
+    const scalpSLPips = isGold ? 35.0 : 8.5; // $3.50 sweep buffer in gold, 8.5 pips in FX
+    const scalpTPPips = isGold ? 110.0 : 26.5; // >= 3.1:1 verified target ratio
 
     const entryPrice = isBuy
       ? Number((spot + (scalpDistancePips * 0.1) * spec.pipMultiplier).toFixed(spec.decimals))

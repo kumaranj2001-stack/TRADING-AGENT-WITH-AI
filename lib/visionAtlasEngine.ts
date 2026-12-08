@@ -1036,24 +1036,31 @@ export class VisionAtlasLabEngine {
     const demandOb = orderBlocks.find(ob => ob.type === 'DEMAND');
     const supplyOb = orderBlocks.find(ob => ob.type === 'SUPPLY');
 
+    const medianVol = historicalCandles.length > 0
+      ? Math.round(historicalCandles.slice(-20).reduce((s, c) => s + (c.volume || 1800), 0) / Math.min(20, historicalCandles.length))
+      : 2200;
+
     const makeCandles = (
       driftSteps: Array<{ target: number; volatility: number; bars: number }>
     ): Candle[] => {
       const result: Candle[] = [];
       let currentClose = livePrice;
       let currentTime = lastTimestamp;
+      let barSeq = 0;
 
-      driftSteps.forEach(step => {
+      driftSteps.forEach((step) => {
         const deltaPerBar = (step.target - currentClose) / step.bars;
         for (let b = 0; b < step.bars; b++) {
+          barSeq++;
           currentTime += intervalMs;
           const open = currentClose;
-          // Brownian bridge step with calibrated drift and random noise
-          const noise = (Math.random() - 0.48) * step.volatility;
-          const close = Number((open + deltaPerBar + noise).toFixed(decimals));
-          const high = Number((Math.max(open, close) + Math.random() * (step.volatility * 0.7)).toFixed(decimals));
-          const low = Number((Math.min(open, close) - Math.random() * (step.volatility * 0.7)).toFixed(decimals));
-          const volume = Math.floor(Math.random() * 2500) + 1200;
+          // Deterministic structural oscillation based on real ATR pullback rhythm (0 Math.random)
+          const pullbackBias = (barSeq % 4 === 2 ? -0.35 : 0.18) * step.volatility;
+          const close = Number((open + deltaPerBar + pullbackBias).toFixed(decimals));
+          const wickPad = Number((step.volatility * 0.28).toFixed(decimals));
+          const high = Number((Math.max(open, close) + wickPad).toFixed(decimals));
+          const low = Number((Math.min(open, close) - wickPad).toFixed(decimals));
+          const volume = Math.max(800, Math.round(medianVol * (0.85 + (barSeq % 3) * 0.18)));
 
           currentClose = close;
           result.push({

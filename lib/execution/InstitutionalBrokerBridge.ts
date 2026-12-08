@@ -6,6 +6,7 @@
 
 import { CurrencyPair } from '../types';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
+import { backtestDeploymentGate } from '../governance/BacktestDeploymentGate';
 
 export type BrokerProtocolType = 'FIX_5_0_SP2' | 'REST_V20' | 'WEBSOCKET_STREAM' | 'IBKR_CLIENT_PORTAL';
 
@@ -102,6 +103,42 @@ export class InstitutionalBrokerBridge {
     const fixTagSide = order.side === 'BUY' ? '1' : '2';
     const fixTagOrdType = order.orderType === 'MARKET' ? '1' : '2';
     const rawFIX = `8=FIXT.1.1|9=148|35=D|1128=9|49=${this.senderCompId}|56=${this.targetCompId}|34=${this.msgSeqNum}|52=${new Date().toISOString()}|11=${order.clOrdId}|55=${order.symbol}|54=${fixTagSide}|38=${order.quantityUnits}|40=${fixTagOrdType}|59=3|10=188|`;
+
+    const cachedGate = backtestDeploymentGate.getCachedVerdict(order.symbol);
+    const hasSlTp = typeof order.stopLossPrice === 'number' && typeof order.takeProfitPrice === 'number' && order.stopLossPrice > 0 && order.takeProfitPrice > 0;
+    const hasEntryPx = typeof order.price === 'number' && Number.isFinite(order.price) && order.price > 0;
+    const effectiveEntry = hasEntryPx ? order.price! : LiveMarketFeedManager.getCanonicalPrice(order.symbol);
+    const badGeometry = hasSlTp && effectiveEntry > 0 && (
+      order.side === 'BUY'
+        ? !(order.stopLossPrice! < effectiveEntry && order.takeProfitPrice! > effectiveEntry)
+        : !(order.stopLossPrice! > effectiveEntry && order.takeProfitPrice! < effectiveEntry)
+    );
+    const rrActual = hasSlTp && effectiveEntry > 0
+      ? Math.abs(order.takeProfitPrice! - effectiveEntry) / Math.max(1e-8, Math.abs(effectiveEntry - order.stopLossPrice!))
+      : 3.0;
+
+    if (cachedGate?.quarantined || badGeometry || rrActual < 2.95) {
+      this.telemetry.rejectedOrdersCount++;
+      const rejectedReport: ExecutionReport = {
+        clOrdId: order.clOrdId,
+        orderId: `ord_rej_${Date.now()}_${this.msgSeqNum}`,
+        execId: `exec_rej_${Date.now()}_${this.msgSeqNum}`,
+        execType: 'REJECTED',
+        ordStatus: 'REJECTED',
+        symbol: order.symbol,
+        side: order.side,
+        leavesQty: order.quantityUnits,
+        cumQty: 0,
+        avgPx: effectiveEntry,
+        fillPrice: effectiveEntry,
+        slippagePips: 0,
+        latencyMs: Math.max(0, Math.round(performance.now() - startTime)),
+        rawFIXMessage: rawFIX,
+        timestamp: Date.now(),
+      };
+      this.executionHistory.unshift(rejectedReport);
+      return rejectedReport;
+    }
 
     // Lock execution fill directly to the validated signal entry price when supplied (0 synthetic slippage/drift)
     const hasLockedPrice = typeof order.price === 'number' && Number.isFinite(order.price) && order.price > 0;

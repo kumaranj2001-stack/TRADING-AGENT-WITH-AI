@@ -45,8 +45,8 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'HDFC BANK': 846.00,
   'INFY': 1098.00,
   // Crypto & US Equities
-  'BTC/USD': 43819.10,
-  'ETH/USD': 2650.00,
+  'BTC/USD': 46845.79,
+  'ETH/USD': 1429.38,
   'NVDA': 142.10,
 };
 

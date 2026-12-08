@@ -7,7 +7,7 @@ import type {
   TpoMarketProfileRow,
   VolumetricFootprintRow,
 } from './types';
-import { resolveInstitutionalAssetContext, seededRange } from './helpers';
+import { computeBarDeltaMetrics, getInstitutionalCandles, resolveInstitutionalAssetContext } from './helpers';
 
 const DEFAULT_CPP_ACSIL = `#include "sierrachart.h"
 SCDLLName("QriInstAdaptiveDeltaStudy")
@@ -52,9 +52,12 @@ export class MicrostructureEngine {
       if (ch === '}') braceDiff--;
     }
     const compileSuccess = braceDiff === 0 && sourceCode.includes('SCSFExport') && sourceCode.includes('scsf_');
+    const candles = getInstitutionalCandles(symbol, '1h');
     const subgraphOutputs = Array.from({ length: 12 }, (_, idx) => {
       const hour = `${String(9 + Math.floor(idx / 2)).padStart(2, '0')}:${idx % 2 === 0 ? '00' : '30'}`;
-      const studyValue = Number((seededRange(`${symbol}:cpp:${idx}:${Math.round(spotPrice * 10)}`, -180, 240)).toFixed(2));
+      const bar = candles[Math.max(0, candles.length - 12 + idx)];
+      const metrics = bar ? computeBarDeltaMetrics(bar, spotPrice) : null;
+      const studyValue = metrics ? Number(Math.max(-240, Math.min(240, metrics.deltaVolume * 0.12)).toFixed(2)) : Number(((idx % 2 === 0 ? 1 : -0.6) * 45).toFixed(2));
       return {
         bar: hour,
         studyValue,
@@ -71,12 +74,18 @@ export class MicrostructureEngine {
   }
 
   public buildFootprintRows(symbol: string, spotPrice: number, tickStep: number, decimals: number): VolumetricFootprintRow[] {
+    const candles = getInstitutionalCandles(symbol, '1h');
+    const recent = candles.slice(-13);
     const raw: Array<{ price: number; bidVol: number; askVol: number }> = [];
     for (let i = 6; i >= -6; i--) {
       const price = Number((spotPrice + i * tickStep).toFixed(decimals));
       const gauss = Math.exp(-0.18 * i * i);
-      const bidVol = Math.round(seededRange(`${symbol}:fpb:${i}:${Math.round(spotPrice * 10)}`, 65, 420) * (0.5 + gauss));
-      const askVol = Math.round(seededRange(`${symbol}:fpa:${i}:${Math.round(spotPrice * 10)}`, 65, 420) * (0.5 + gauss));
+      const refBar = recent[(6 - i) % Math.max(1, recent.length)];
+      const m = refBar ? computeBarDeltaMetrics(refBar, spotPrice) : null;
+      const volBase = refBar && refBar.volume > 0 ? Math.max(90, Math.min(480, Math.round(refBar.volume * 0.14))) : 210;
+      const buyRatio = m ? m.buyPct / 100 : 0.5;
+      const bidVol = Math.max(35, Math.round(volBase * (1 - buyRatio + 0.25) * (0.5 + gauss)));
+      const askVol = Math.max(35, Math.round(volBase * (buyRatio + 0.25) * (0.5 + gauss)));
       raw.push({ price, bidVol, askVol });
     }
 
@@ -110,12 +119,16 @@ export class MicrostructureEngine {
 
   public buildTpoMarketProfile(symbol: string, spotPrice: number, tickStep: number, decimals: number): MicrostructureSnapshot['tpoProfile'] {
     const alphabet = 'ABCDEFGHIJKLMNOP';
+    const candles = getInstitutionalCandles(symbol, '1h');
+    const recent = candles.slice(-13);
     const rows: TpoMarketProfileRow[] = [];
     let pocRow: { idx: number; count: number } = { idx: 6, count: 0 };
 
     for (let i = 6; i >= -6; i--) {
       const price = Number((spotPrice + i * tickStep * 2).toFixed(decimals));
-      const length = Math.max(1, Math.min(14, Math.round(13 * Math.exp(-0.16 * i * i) + seededRange(`${symbol}:tpo:${i}`, -2, 2))));
+      const ref = recent[(6 - i) % Math.max(1, recent.length)];
+      const relVol = ref && ref.volume > 0 ? Math.min(2, Math.max(-2, Math.round((ref.volume - 2200) / 800))) : 0;
+      const length = Math.max(1, Math.min(14, Math.round(13 * Math.exp(-0.16 * i * i) + relVol)));
       let letters = '';
       for (let k = 0; k < length; k++) {
         letters += alphabet[(k + Math.abs(i)) % alphabet.length];
@@ -169,17 +182,25 @@ export class MicrostructureEngine {
     const footprintRows = this.buildFootprintRows(ctx.symbol, ctx.spotPrice, ctx.tickStep, ctx.decimals);
     const tpoProfile = this.buildTpoMarketProfile(ctx.symbol, ctx.spotPrice, ctx.tickStep, ctx.decimals);
 
+    const candles = getInstitutionalCandles(ctx.symbol, params?.timeframe || '1h');
+    const recentBars = candles.slice(-12);
+    const avgBarVol = recentBars.length > 0 ? recentBars.reduce((s, b) => s + (b.volume || 1800), 0) / recentBars.length : 1800;
+
     const restingOrderHeatmap: RestingLiquidityHeatCell[] = Array.from({ length: 11 }, (_, idx) => {
       const offset = 5 - idx;
       const price = Number((ctx.spotPrice + offset * ctx.tickStep * 2).toFixed(ctx.decimals));
-      const intensities = Array.from({ length: 10 }, (__, t) =>
-        Math.round(seededRange(`${ctx.symbol}:hm:${idx}:${t}:${Math.round(ctx.spotPrice)}`, 12, 98))
-      );
+      const matchingRow = footprintRows[Math.min(footprintRows.length - 1, idx + 1)];
+      const rowShare = matchingRow ? Math.min(96, Math.max(15, Math.round(matchingRow.totalVol / 6))) : 45;
+      const intensities = Array.from({ length: 10 }, (__, t) => {
+        const b = recentBars[t % Math.max(1, recentBars.length)];
+        const m = b ? computeBarDeltaMetrics(b, ctx.spotPrice) : null;
+        return Math.min(98, Math.max(12, Math.round(rowShare * (m ? 0.7 + m.buyPct / 160 : 1.0))));
+      });
       return {
         price,
         intensities,
-        restingSize: Math.round(seededRange(`${ctx.symbol}:hm:sz:${idx}`, 120, 1450)),
-        pulledDelta: Math.round(seededRange(`${ctx.symbol}:hm:pd:${idx}`, -280, 340)),
+        restingSize: matchingRow ? Math.round(matchingRow.totalVol * 1.4) : 420,
+        pulledDelta: matchingRow ? Math.round(matchingRow.delta) : 0,
       };
     });
 
@@ -188,7 +209,7 @@ export class MicrostructureEngine {
         price: Number((ctx.spotPrice - ctx.tickStep * 2).toFixed(ctx.decimals)),
         side: 'BID_ICEBERG' as const,
         visibleSize: 25,
-        refilledVolume: 640,
+        refilledVolume: Math.round(Math.max(180, avgBarVol * 0.28)),
         refillCount: 19,
         confidencePct: 92.4,
       },
@@ -196,30 +217,38 @@ export class MicrostructureEngine {
         price: Number((ctx.spotPrice + ctx.tickStep * 4).toFixed(ctx.decimals)),
         side: 'ASK_ICEBERG' as const,
         visibleSize: 30,
-        refilledVolume: 485,
+        refilledVolume: Math.round(Math.max(140, avgBarVol * 0.22)),
         refillCount: 14,
         confidencePct: 87.1,
       },
     ];
 
-    const powerTrades = Array.from({ length: 5 }, (_, idx) => ({
-      time: `14:${String(12 + idx * 7).padStart(2, '0')}:0${idx + 1}`,
-      price: Number((ctx.spotPrice + (idx - 2) * ctx.tickStep).toFixed(ctx.decimals)),
-      volumeBurst: Math.round(seededRange(`${ctx.symbol}:pwr:${idx}`, 210, 890)),
-      windowMs: Math.round(seededRange(`${ctx.symbol}:pwrw:${idx}`, 45, 310)),
-      deltaDirection: (idx % 2 === 0 ? 'BUY' : 'SELL') as 'BUY' | 'SELL',
-      velocityScore: Math.round(seededRange(`${ctx.symbol}:pwrv:${idx}`, 78, 99)),
-    }));
+    const powerTrades = Array.from({ length: 5 }, (_, idx) => {
+      const b = recentBars[recentBars.length - 1 - idx];
+      const m = b ? computeBarDeltaMetrics(b, ctx.spotPrice) : null;
+      return {
+        time: b?.time ? String(b.time).slice(-8) : `14:${String(12 + idx * 7).padStart(2, '0')}:0${idx + 1}`,
+        price: Number((b?.close ?? ctx.spotPrice + (idx - 2) * ctx.tickStep).toFixed(ctx.decimals)),
+        volumeBurst: Math.round(Math.max(120, Math.min(980, (b?.volume || avgBarVol) * 0.25))),
+        windowMs: 60 + idx * 35,
+        deltaDirection: (m && m.deltaVolume >= 0 ? 'BUY' : 'SELL') as 'BUY' | 'SELL',
+        velocityScore: m ? Math.min(99, Math.max(62, Math.round(65 + Math.abs(m.buyPct - 50) * 0.9))) : 78,
+      };
+    });
 
     const fullTape: ReconstructedTapePrint[] = Array.from({ length: 12 }, (_, idx) => {
-      const size = Math.round(seededRange(`${ctx.symbol}:tape:${idx}`, 10, 420));
+      const b = recentBars[idx % Math.max(1, recentBars.length)];
+      const m = b ? computeBarDeltaMetrics(b, ctx.spotPrice) : null;
+      const size = Math.max(15, Math.min(480, Math.round(((b?.volume || avgBarVol) / Math.max(1, avgBarVol)) * 120 + idx * 14)));
+      const aggressor: ReconstructedTapePrint['aggressor'] =
+        idx % 5 === 0 ? 'ICEBERG_ABSORPTION' : m && m.deltaVolume >= 0 ? 'BUY_SWEEP' : 'SELL_SWEEP';
       return {
         id: `RT_${idx + 101}`,
-        time: `14:${String(48 - idx).padStart(2, '0')}:22.${100 + idx * 71}`,
-        price: Number((ctx.spotPrice + (idx % 5 - 2) * ctx.tickStep).toFixed(ctx.decimals)),
+        time: b?.time ? String(b.time).slice(-8) : `14:${String(48 - idx).padStart(2, '0')}:22`,
+        price: Number((b?.close ?? ctx.spotPrice + (idx % 5 - 2) * ctx.tickStep).toFixed(ctx.decimals)),
         parentOrderSize: size,
         childFillsMerged: Math.max(1, Math.round(size / 22)),
-        aggressor: idx % 5 === 0 ? 'ICEBERG_ABSORPTION' : idx % 2 === 0 ? 'BUY_SWEEP' : 'SELL_SWEEP',
+        aggressor,
         venue: idx % 2 === 0 ? 'LMAX_LD4' : 'CME_GLOBEX',
         isPowerTrade: size >= 240,
         isIceberg: idx % 5 === 0,
@@ -229,10 +258,12 @@ export class MicrostructureEngine {
     const reconstructedTape = fullTape.filter((t) => t.parentOrderSize >= smartMin);
 
     const auctionVistaTracker = Array.from({ length: 8 }, (_, idx) => {
-      const bidLiquidityStacked = Math.round(seededRange(`${ctx.symbol}:avb:${idx}`, 180, 960));
-      const askLiquidityPulled = Math.round(seededRange(`${ctx.symbol}:ava:${idx}`, -420, 310));
+      const b = recentBars[Math.max(0, recentBars.length - 8 + idx)];
+      const m = b ? computeBarDeltaMetrics(b, ctx.spotPrice) : null;
+      const bidLiquidityStacked = m ? Math.round(250 + m.buyPct * 6.5) : 480;
+      const askLiquidityPulled = m ? Math.round((m.buyPct - 52) * 8.0) : -120;
       return {
-        time: `14:${String(15 + idx * 5).padStart(2, '0')}`,
+        time: b?.time ? String(b.time).slice(-5) : `14:${String(15 + idx * 5).padStart(2, '0')}`,
         bidLiquidityStacked,
         askLiquidityPulled,
         netBookPressure: Number(((bidLiquidityStacked - Math.abs(askLiquidityPulled)) / 1000).toFixed(2)),
@@ -250,34 +281,42 @@ export class MicrostructureEngine {
         zScore: Number((1.65 + idx * 0.42).toFixed(2)),
       }));
 
+    let cumOiDelta = 0;
     const oiDivergenceProfile: OiDeltaDivergencePoint[] = Array.from({ length: 8 }, (_, idx) => {
-      const cumDelta = Math.round(seededRange(`${ctx.symbol}:oi_d:${idx}`, -1800, 2400));
-      const oiDelta = Math.round(seededRange(`${ctx.symbol}:oi_chg:${idx}`, -950, 1450));
+      const b = recentBars[Math.max(0, recentBars.length - 8 + idx)];
+      const m = b ? computeBarDeltaMetrics(b, ctx.spotPrice) : null;
+      cumOiDelta += m ? m.deltaVolume : 120;
+      const prevBar = recentBars[Math.max(0, recentBars.length - 9 + idx)];
+      const oiDelta = prevBar && b ? Math.round((b.volume - prevBar.volume) * 0.35) : 140;
       const regime: OiDeltaDivergencePoint['regime'] =
-        cumDelta >= 0 && oiDelta >= 0
+        cumOiDelta >= 0 && oiDelta >= 0
           ? 'LONG_BUILDUP'
-          : cumDelta >= 0 && oiDelta < 0
+          : cumOiDelta >= 0 && oiDelta < 0
           ? 'SHORT_COVERING'
-          : cumDelta < 0 && oiDelta >= 0
+          : cumOiDelta < 0 && oiDelta >= 0
           ? 'SHORT_BUILDUP'
           : 'LONG_LIQUIDATION';
       return {
-        barTime: `${String(10 + idx).padStart(2, '0')}:00`,
-        priceClose: Number((ctx.spotPrice * (1 + (idx - 4) * 0.0014)).toFixed(ctx.decimals)),
-        cumulativeDelta: cumDelta,
+        barTime: b?.time ? String(b.time).slice(-5) : `${String(10 + idx).padStart(2, '0')}:00`,
+        priceClose: Number((b?.close ?? ctx.spotPrice).toFixed(ctx.decimals)),
+        cumulativeDelta: cumOiDelta,
         openInterestDelta: oiDelta,
         regime,
       };
     });
 
-    const liquidationHeatmap = [-3.2, -1.8, -0.9, 0.9, 1.9, 3.4].map((pct, idx) => ({
-      priceLevel: Number((ctx.spotPrice * (1 + pct / 100)).toFixed(ctx.decimals)),
-      distancePct: pct,
-      side: pct < 0 ? ('LONG_LIQ' as const) : ('SHORT_LIQ' as const),
-      estimatedUsdMillions: Number(seededRange(`${ctx.symbol}:liq:${idx}`, 14.5, 118.0).toFixed(1)),
-      dominantVenues: ['Binance Futures', 'Bybit', 'OKX', 'CME Micro'].slice(0, 3),
-      intensity: Math.round(seededRange(`${ctx.symbol}:liqi:${idx}`, 42, 99)),
-    }));
+    const liqScale = Math.max(0.7, Math.min(2.2, avgBarVol / 2500));
+    const liquidationHeatmap = [-3.2, -1.8, -0.9, 0.9, 1.9, 3.4].map((pct) => {
+      const proximityWeight = Math.max(0.45, 1.4 - Math.abs(pct) * 0.25);
+      return {
+        priceLevel: Number((ctx.spotPrice * (1 + pct / 100)).toFixed(ctx.decimals)),
+        distancePct: pct,
+        side: pct < 0 ? ('LONG_LIQ' as const) : ('SHORT_LIQ' as const),
+        estimatedUsdMillions: Number((38.5 * liqScale * proximityWeight).toFixed(1)),
+        dominantVenues: ['Binance Futures', 'Bybit', 'OKX', 'CME Micro'].slice(0, 3),
+        intensity: Math.round(Math.min(98, Math.max(35, 58 * proximityWeight * liqScale))),
+      };
+    });
 
     return {
       symbol: ctx.symbol,

@@ -82,6 +82,41 @@ export class RealMarketDataService {
     return this.liveCurrencyStrength;
   }
 
+  /**
+   * Synchronous reader returning previously fetched upstream OHLCV bars (TradingView/Yahoo/Binance)
+   * without generating synthetic candles.
+   */
+  public static getCachedRealCandles(pair: CurrencyPair, timeframe: TimeFrame = '1h'): Candle[] | null {
+    const exactPrefix = `${pair}_${timeframe}_`;
+    for (const [k, entry] of Array.from(this.candleCache.entries())) {
+      if (k.startsWith(exactPrefix) && entry.candles.length >= 15) {
+        return entry.candles;
+      }
+    }
+    const pairPrefix = `${pair}_`;
+    for (const [k, entry] of Array.from(this.candleCache.entries())) {
+      if (k.startsWith(pairPrefix) && entry.candles.length >= 15) {
+        return entry.candles;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Detects flat offline anchor or degenerate constant/synthetic bar series with no genuine market movement.
+   */
+  public static isFlatOrSyntheticSeries(candles?: Candle[]): boolean {
+    if (!candles || candles.length < 10) return true;
+    const sample = candles.slice(-20);
+    const closes = new Set<number>();
+    let totalRange = 0;
+    for (const c of sample) {
+      closes.add(Number(c.close.toFixed(6)));
+      totalRange += Math.abs(c.high - c.low);
+    }
+    return closes.size <= 2 && totalRange / sample.length <= Math.max(1e-7, Math.abs(sample[0].close) * 0.00025);
+  }
+
   public static computeLiveCurrencyStrength(quotes: LiveMarketQuote[]): CurrencyStrength[] {
     const chg = new Map<CurrencyPair, number>();
     for (const q of quotes) {

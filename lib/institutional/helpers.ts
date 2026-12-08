@@ -1,22 +1,9 @@
 import { BASE_PRICES, PIP_VALUES } from '../marketData';
 import { liveMarketAnchorConstraintEngine } from '../liveMarketAnchorConstraintEngine';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
+import { RealMarketDataService } from '../realMarketDataService';
 import { liveChartTelemetryService } from '../research/LiveChartTelemetryService';
-import type { CurrencyPair, TimeFrame } from '../types';
-
-/**
- * Deterministic seeded PRNG helper so institutional simulations and UI tables
- * stay reproducible across server reloads while adapting smoothly to live price changes.
- */
-export function seededUnit(seedKey: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < seedKey.length; i++) {
-    hash ^= seedKey.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const normalized = (hash >>> 0) / 4294967295;
-  return Number.isFinite(normalized) ? normalized : 0.5;
-}
+import type { Candle, CurrencyPair, TimeFrame } from '../types';
 
 export type InstitutionalAssetClass =
   | 'METALS_COMMODITIES'
@@ -24,6 +11,69 @@ export type InstitutionalAssetClass =
   | 'CRYPTO'
   | 'INDIAN_EQUITY_INDEX'
   | 'US_EQUITY';
+
+/**
+ * Retrieves real canonical or cached historical OHLCV candles for institutional engines.
+ * Never fabricates seeded random waves or mock bars.
+ */
+export function getInstitutionalCandles(
+  rawSymbol: string = 'XAU/USD',
+  timeframe: TimeFrame = '1h'
+): Candle[] {
+  const sym = (rawSymbol || 'XAU/USD').trim().toUpperCase() as CurrencyPair;
+  const cachedReal = RealMarketDataService.getCachedRealCandles(sym, timeframe);
+  if (cachedReal && cachedReal.length >= 15) {
+    return cachedReal;
+  }
+  const canonical = LiveMarketFeedManager.getCanonicalCandles(sym, timeframe);
+  if (canonical && canonical.length >= 10) {
+    return canonical;
+  }
+  return [];
+}
+
+/**
+ * Computes annualized realized volatility (%) directly from log-returns of live OHLCV candles.
+ */
+export function computeRealizedAnnualVolPct(candles: Candle[], defaultVolPct = 18.5): number {
+  if (!candles || candles.length < 5) return defaultVolPct;
+  const returns: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const prev = candles[i - 1].close;
+    const curr = candles[i].close;
+    if (prev > 0 && curr > 0) {
+      returns.push(Math.log(curr / prev));
+    }
+  }
+  if (returns.length < 2) return defaultVolPct;
+  const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
+  const variance = returns.reduce((s, r) => s + (r - mean) ** 2, 0) / Math.max(1, returns.length - 1);
+  const stdPerBar = Math.sqrt(Math.max(0, variance));
+  // 252 * 6.5 (~hourly annualization factor across active sessions)
+  const annualizedPct = stdPerBar * Math.sqrt(252 * 6.5) * 100;
+  return Number(Math.max(8.5, Math.min(92.0, annualizedPct > 1 ? annualizedPct : defaultVolPct)).toFixed(1));
+}
+
+/**
+ * Computes deterministic intra-bar buying/selling pressure and volume delta directly from candle geometry.
+ */
+export function computeBarDeltaMetrics(candle: Candle, spotFallback = 1): {
+  buyPct: number;
+  sellPct: number;
+  deltaVolume: number;
+  vwapPrice: number;
+  volatilityPct: number;
+} {
+  const range = Math.max(Math.abs(candle.high - candle.low), Math.abs(candle.close || spotFallback) * 0.00025);
+  const buyRatio = Math.max(0.12, Math.min(0.88, (candle.close - candle.low) / range));
+  const buyPct = Number((buyRatio * 100).toFixed(1));
+  const sellPct = Number((100 - buyPct).toFixed(1));
+  const vol = candle.volume && candle.volume > 0 ? candle.volume : 1250;
+  const deltaVolume = Math.round(vol * (buyRatio - (1 - buyRatio)));
+  const vwapPrice = (candle.high + candle.low + candle.close) / 3;
+  const volatilityPct = Number(((range / Math.max(1e-8, candle.close || spotFallback)) * 100).toFixed(3));
+  return { buyPct, sellPct, deltaVolume, vwapPrice, volatilityPct };
+}
 
 /**
  * Classifies any symbol accurately so institutional modules never template Spot Gold or FX
@@ -60,10 +110,6 @@ export function classifyInstitutionalAsset(rawSymbol: string): InstitutionalAsse
   return 'US_EQUITY';
 }
 
-export function seededRange(seedKey: string, min: number, max: number): number {
-  return min + seededUnit(seedKey) * (max - min);
-}
-
 /**
  * Resolves any ticker (Forex, Metals, Indian equities, US Equities, Crypto) into
  * synchronized live spot price, precision decimals, and tick increment without disturbing
@@ -96,15 +142,15 @@ export function resolveInstitutionalAssetContext(
     spotPrice = cachedTel.livePrice;
   }
 
-  const fallbackDefaults: Record<string, number> = {
+  const defaultsMap: Record<string, number> = {
     NVDA: BASE_PRICES['NVDA'] || 142.1,
     TSLA: 262.4,
     AAPL: 229.8,
     MSFT: 428.5,
-    'BTC/USD': BASE_PRICES['BTC/USD'] || 43819.1,
-    BTC: BASE_PRICES['BTC/USD'] || 43819.1,
-    'ETH/USD': BASE_PRICES['ETH/USD'] || 2650,
-    ETH: BASE_PRICES['ETH/USD'] || 2650,
+    'BTC/USD': BASE_PRICES['BTC/USD'],
+    BTC: BASE_PRICES['BTC/USD'],
+    'ETH/USD': BASE_PRICES['ETH/USD'],
+    ETH: BASE_PRICES['ETH/USD'],
     'SOL/USD': 165.4,
     SOL: 165.4,
     SPY: 598.4,
@@ -112,7 +158,7 @@ export function resolveInstitutionalAssetContext(
   };
 
   if (!spotPrice || spotPrice <= 0) {
-    spotPrice = fallbackDefaults[trimmed] || BASE_PRICES[trimmed as CurrencyPair] || 150.0;
+    spotPrice = defaultsMap[trimmed] || BASE_PRICES[trimmed as CurrencyPair] || 150.0;
   }
 
   let decimals = 2;

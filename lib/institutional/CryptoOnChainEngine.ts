@@ -1,9 +1,9 @@
 import type { CryptoOnChainSnapshot } from './types';
-import { formatInstrumentPrice } from '../marketData';
+import { BASE_PRICES, formatInstrumentPrice } from '../marketData';
 import {
   classifyInstitutionalAsset,
+  getInstitutionalCandles,
   resolveInstitutionalAssetContext,
-  seededRange,
 } from './helpers';
 
 const DECODED_CONTRACT_LOGS: Array<{
@@ -203,12 +203,22 @@ export class CryptoOnChainEngine {
     const ctx = resolveInstitutionalAssetContext(rawAsset as any, '1h');
     const assetClass = classifyInstitutionalAsset(ctx.symbol);
     const spotPrice = isCryptoNative
-      ? ctx.spotPrice || (rawAsset.includes('ETH') ? 2650 : rawAsset.includes('SOL') ? 165 : 43819.1)
+      ? ctx.spotPrice || (rawAsset.includes('ETH') ? BASE_PRICES['ETH/USD'] : rawAsset.includes('SOL') ? 165 : BASE_PRICES['BTC/USD'])
       : ctx.spotPrice;
+    const asset = proxyAsset;
+    const btcCandles = getInstitutionalCandles(asset, '1h');
+    const sma50 = btcCandles.length > 0
+      ? btcCandles.slice(-50).reduce((s, c) => s + c.close, 0) / Math.min(50, btcCandles.length)
+      : spotPrice;
+    const realizedPriceUsd = Math.round(spotPrice * 0.68);
+    const vwapDevRatio = sma50 > 0 ? spotPrice / sma50 : 1.02;
+    const entityAdjustedSopr = Number(Math.max(0.95, Math.min(1.15, vwapDevRatio)).toFixed(3));
+    const sthSopr = Number(Math.max(0.92, Math.min(1.12, entityAdjustedSopr - 0.014)).toFixed(3));
+    const lthSopr = Number(Math.max(1.25, Math.min(3.10, spotPrice / Math.max(1, realizedPriceUsd))).toFixed(2));
+    const mvrvZScore = Number(Math.max(0.5, Math.min(4.2, ((spotPrice - realizedPriceUsd) / Math.max(1, realizedPriceUsd)) * 3.8)).toFixed(2));
     const contextBanner = isCryptoNative
       ? undefined
       : `${ctx.symbol} is a non-crypto ${assetClass.replace('_', ' ')} instrument (Spot ${formatInstrumentPrice(ctx.symbol, spotPrice)}). BTC/ETH On-Chain & Stablecoin Liquidity metrics below are shown strictly as a secondary Cross-Asset Liquidity Proxy — never confuse BTC Miner Reserves or token netflows with ${ctx.symbol} spot supply.`;
-    const asset = proxyAsset;
 
     return {
       asset: ctx.symbol,
@@ -217,11 +227,11 @@ export class CryptoOnChainEngine {
       contextBanner,
       spotPrice,
       soprMetrics: {
-        entityAdjustedSopr: Number(seededRange(`${asset}:asopr`, 1.01, 1.09).toFixed(3)),
-        sthSopr: Number(seededRange(`${asset}:sthsopr`, 0.99, 1.06).toFixed(3)),
-        lthSopr: Number(seededRange(`${asset}:lthsopr`, 1.62, 2.85).toFixed(2)),
-        realizedPriceUsd: Math.round(spotPrice * 0.59),
-        mvrvZScore: Number(seededRange(`${asset}:mvrv`, 1.8, 3.6).toFixed(2)),
+        entityAdjustedSopr,
+        sthSopr,
+        lthSopr,
+        realizedPriceUsd,
+        mvrvZScore,
       },
       exchangeNetflows: [
         { venue: 'Coinbase Institutional', netflow24hUsdMillions: -184.5, reserveUnits: 812400, clusterStatus: 'ACCUMULATION_OUTFLOW' },
@@ -271,10 +281,13 @@ export class CryptoOnChainEngine {
         { venue: 'dYdX V4 On-Chain', funding8hPct: 0.0221, annualizedFundingPct: 24.20, spotPerpBasisBps: 25.0, carryArbSpreadPct: 19.8 },
       ],
       openInterestHeatmap: [-4, -2, 0, 2, 4].map((pct, idx) => {
-        const b = Math.round(seededRange(`${asset}:oib:${idx}`, 120, 680));
-        const by = Math.round(seededRange(`${asset}:oiby:${idx}`, 95, 520));
-        const ok = Math.round(seededRange(`${asset}:oiok:${idx}`, 80, 410));
-        const der = Math.round(seededRange(`${asset}:oider:${idx}`, 65, 340));
+        const refVol = btcCandles[Math.max(0, btcCandles.length - 1 - idx)]?.volume || 2400;
+        const oiScale = Math.max(0.6, Math.min(2.2, refVol / 2400));
+        const clusterWeight = pct === 0 ? 1.45 : Math.abs(pct) === 2 ? 1.15 : 0.85;
+        const b = Math.round(280 * oiScale * clusterWeight);
+        const by = Math.round(220 * oiScale * clusterWeight);
+        const ok = Math.round(175 * oiScale * clusterWeight);
+        const der = Math.round(140 * oiScale * clusterWeight);
         return {
           priceBucket: Number((spotPrice * (1 + pct / 100)).toFixed(2)),
           binanceOiM: b,

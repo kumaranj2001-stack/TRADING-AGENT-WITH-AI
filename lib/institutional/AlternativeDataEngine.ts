@@ -1,6 +1,6 @@
 import type { TimeFrame } from '../types';
 import type { AlternativeDataSnapshot } from './types';
-import { classifyInstitutionalAsset, resolveInstitutionalAssetContext, seededRange } from './helpers';
+import { classifyInstitutionalAsset, computeRealizedAnnualVolPct, getInstitutionalCandles, resolveInstitutionalAssetContext } from './helpers';
 
 export class AlternativeDataEngine {
   private static instance: AlternativeDataEngine;
@@ -18,11 +18,14 @@ export class AlternativeDataEngine {
     const ctx = resolveInstitutionalAssetContext(params?.symbol || 'XAU/USD', params?.timeframe || '1h');
     const assetClass = classifyInstitutionalAsset(ctx.symbol);
 
+    const candles = getInstitutionalCandles(ctx.symbol, params?.timeframe || '1h');
+    const realizedVol = computeRealizedAnnualVolPct(candles, 22.0);
+    const geoScore = Math.max(30, Math.min(88, Math.round(78 - realizedVol * 0.45)));
     const esgGeopoliticalNlp: AlternativeDataSnapshot['esgGeopoliticalNlp'] = [
       { pillar: 'ENVIRONMENTAL', score: 78, controversyVelocity: -4.2, keyDriver: assetClass === 'METALS_COMMODITIES' ? 'LBMA responsible sourcing & low-carbon bullion refining' : 'Grid decarbonization PPA & renewable procurement contracts' },
       { pillar: 'SOCIAL', score: 71, controversyVelocity: 1.8, keyDriver: assetClass === 'FOREX' ? 'Real wage growth & labor participation trends' : 'Technical talent retention & STEM workforce expansion' },
       { pillar: 'GOVERNANCE', score: 84, controversyVelocity: -1.1, keyDriver: assetClass === 'METALS_COMMODITIES' || assetClass === 'FOREX' ? 'Central bank policy credibility & reserve audit transparency' : 'Independent audit committee & capital return discipline' },
-      { pillar: 'GEOPOLITICAL', score: Math.round(seededRange(`${ctx.symbol}:geo`, 42, 74)), controversyVelocity: 12.4, keyDriver: 'Export-control tariff risk, maritime shipping diversion & central bank reserve shifts' },
+      { pillar: 'GEOPOLITICAL', score: geoScore, controversyVelocity: Number((realizedVol * 0.35).toFixed(1)), keyDriver: 'Export-control tariff risk, maritime shipping diversion & central bank reserve shifts' },
     ];
 
     const newsNoveltyScores = [

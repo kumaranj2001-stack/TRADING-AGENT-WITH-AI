@@ -484,8 +484,8 @@ export class CommunityChatEngine {
     // Anchor around live chart price when available; otherwise sensible market baseline
     let anchorBase = livePriceHint && livePriceHint > 0 ? livePriceHint : 155.0;
     if (!livePriceHint || livePriceHint <= 0) {
-      if (symbol.includes('XAU')) anchorBase = 3536.0;
-      else if (symbol.includes('XAG')) anchorBase = 41.2;
+      if (symbol.includes('XAU')) anchorBase = 3794.59;
+      else if (symbol.includes('XAG')) anchorBase = 41.22;
       else if (symbol.includes('EUR')) anchorBase = 1.0958;
       else if (symbol.includes('GBP')) anchorBase = 1.3086;
       else if (symbol.includes('JPY')) anchorBase = 158.56;
