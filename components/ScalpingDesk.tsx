@@ -50,6 +50,7 @@ import {
 import { scalpingEngine } from '@/lib/scalpingEngine';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { ssotPriceSyncEngine, ImmutableEventRecord } from '@/lib/ssotPriceSyncEngine';
+import { unifiedEventBus } from '@/lib/unifiedEventBus';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { BASE_PRICES, PIP_VALUES, formatInstrumentPrice } from '@/lib/marketData';
 
@@ -212,8 +213,14 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
     };
 
     fetchData();
-    const interval = setInterval(fetchData, 1500);
-    return () => clearInterval(interval);
+    let lastPushAt = Date.now();
+    const unsub = unifiedEventBus.subscribe('MARKET_TICK', (evt) => {
+      if (evt.symbol === initialPair && Date.now() - lastPushAt >= 1500) {
+        lastPushAt = Date.now();
+        void fetchData();
+      }
+    });
+    return () => unsub();
   }, [initialPair, currentLivePrice, gradeFilter, consensus]);
 
   const showNotification = (msg: string) => {

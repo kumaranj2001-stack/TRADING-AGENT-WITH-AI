@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { scalpingEngine } from '@/lib/scalpingEngine';
 import { ssotPriceSyncEngine } from '@/lib/ssotPriceSyncEngine';
 import { hydrateServerAllQuotes, hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import { CurrencyPair } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -51,6 +52,11 @@ export async function GET(req: NextRequest) {
       ? livePriceParam 
       : ssotPriceSyncEngine.getCanonicalPrice(pairParam || 'XAU/USD');
 
+    const structureParity = await geminiStructureReasoningEngine.getSynchronizedEvaluation({
+      symbol: pairParam || 'XAU/USD',
+      timeframe: '1m',
+    });
+
     return NextResponse.json({
       success: true,
       timestamp: Date.now(),
@@ -61,6 +67,7 @@ export async function GET(req: NextRequest) {
         history,
         circuitBreaker,
         copyTraders,
+        structureParity,
         ssotTelemetry: {
           canonicalPrice: canonicalLive,
           sequenceId: ssotPriceSyncEngine.getLatestSequenceId(),

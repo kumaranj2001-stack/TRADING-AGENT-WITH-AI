@@ -1,4 +1,6 @@
 import { readFirestoreDoc, writeFirestoreDoc } from '../firebaseStore';
+import { geminiStructureReasoningEngine } from '../ai/GeminiStructureReasoningEngine';
+import { PIP_VALUES } from '../marketData';
 import type {
   ConfluenceGrade,
   CurrencyPair,
@@ -344,7 +346,19 @@ export class MT5BridgeEngine {
     let mt5TicketId: string | undefined;
     let message = '';
 
-    if (mt5.transport === 'METAAPI_CLOUD' && mt5.metaApiAccountId && this.secrets.metaApiToken) {
+    // Strict dynamic deviation firewall anchored to Terminal WebSocket SSOT
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(params.symbol, '1h');
+    const pip = PIP_VALUES[params.symbol] || (params.symbol.includes('JPY') ? 0.01 : params.symbol.includes('XAU') ? 0.1 : 0.0001);
+    const maxAllowedPips = Math.max(structureParity.deviationGate.maxDynamicDeviationPips * 1.5, 5.0);
+    const deviationPips =
+      structureParity.wsSsot.mid > 0
+        ? Number((Math.abs(params.lockedEntryPrice - structureParity.wsSsot.mid) / pip).toFixed(2))
+        : 0;
+
+    if (deviationPips > maxAllowedPips) {
+      status = 'FAILED';
+      message = `MT5 Execution Blocked by Deviation Gate: Locked entry ${params.lockedEntryPrice} deviates ${deviationPips}p from live WS SSOT ${structureParity.wsSsot.mid} (max ${maxAllowedPips.toFixed(1)}p).`;
+    } else if (mt5.transport === 'METAAPI_CLOUD' && mt5.metaApiAccountId && this.secrets.metaApiToken) {
       try {
         const region = mt5.metaApiRegion || 'new-york';
         const url = `https://mt-client-api-v1.${region}.agiliumtrade.ai/users/current/accounts/${encodeURIComponent(mt5.metaApiAccountId)}/trade`;

@@ -24,6 +24,7 @@ import { strategyRegistry } from './strategyRegistry';
 import { multiTieredScreeningEngine } from './screeningEngine';
 import { invalidCriteriaMemoryManager } from './invalidCriteriaMemory';
 import { unifiedSetupEngine } from './unifiedSetupEngine';
+import { partitionHealthyKnowledgeRules } from './knowledge/pruningPolicy';
 
 export class ExhaustiveStrategyCorpusEngine {
   private static instance: ExhaustiveStrategyCorpusEngine;
@@ -55,7 +56,22 @@ export class ExhaustiveStrategyCorpusEngine {
     forex: ForexAnalysis;
     news: NewsAnalysis;
     candlestickPattern?: CandlestickPatternAnalysis;
+    technicalRules?: KnowledgeRule[];
+    fundamentalRules?: KnowledgeRule[];
+    candlestickRules?: KnowledgeRule[];
+    permanentlyPrunedCount?: number;
   }): ExhaustiveStrategyCorpusEvaluation {
+    const activeTechnicalRules =
+      params.technicalRules ?? partitionHealthyKnowledgeRules(TECHNICAL_KNOWLEDGE_BASE).retained;
+    const activeFundamentalRules =
+      params.fundamentalRules ?? partitionHealthyKnowledgeRules(FUNDAMENTAL_KNOWLEDGE_BASE).retained;
+    const activeCandlestickRules =
+      params.candlestickRules ?? partitionHealthyKnowledgeRules(CANDLESTICK_KNOWLEDGE_BASE).retained;
+    const runtimePrunedCount =
+      params.permanentlyPrunedCount ??
+      (TECHNICAL_KNOWLEDGE_BASE.length - activeTechnicalRules.length) +
+        (FUNDAMENTAL_KNOWLEDGE_BASE.length - activeFundamentalRules.length) +
+        (CANDLESTICK_KNOWLEDGE_BASE.length - activeCandlestickRules.length);
     const {
       pair,
       marketSegment,
@@ -106,7 +122,7 @@ export class ExhaustiveStrategyCorpusEngine {
 
     const techCategoryMap: Record<string, { total: number; concordant: number; opposing: number; winRateSum: number }> = {};
 
-    for (const rule of TECHNICAL_KNOWLEDGE_BASE) {
+    for (const rule of activeTechnicalRules) {
       const catKey = rule.subcategory.split(':')[0] || 'Technical Model';
       if (!techCategoryMap[catKey]) {
         techCategoryMap[catKey] = { total: 0, concordant: 0, opposing: 0, winRateSum: 0 };
@@ -170,7 +186,7 @@ export class ExhaustiveStrategyCorpusEngine {
 
     const fundCategoryMap: Record<string, { total: number; concordant: number; opposing: number; winRateSum: number }> = {};
 
-    for (const rule of FUNDAMENTAL_KNOWLEDGE_BASE) {
+    for (const rule of activeFundamentalRules) {
       const catKey = rule.subcategory.split(':')[0] || 'Fundamental Model';
       if (!fundCategoryMap[catKey]) {
         fundCategoryMap[catKey] = { total: 0, concordant: 0, opposing: 0, winRateSum: 0 };
@@ -229,7 +245,7 @@ export class ExhaustiveStrategyCorpusEngine {
     const candleCategoryMap: Record<string, { total: number; concordant: number; opposing: number; winRateSum: number }> = {};
     const activeCandlePattern = candlestickPattern?.detectedPattern || pattern || 'Bullish Engulfing';
 
-    for (const rule of CANDLESTICK_KNOWLEDGE_BASE) {
+    for (const rule of activeCandlestickRules) {
       const catKey = rule.subcategory?.split(':')[0] || 'Candlestick Formation';
       if (!candleCategoryMap[catKey]) {
         candleCategoryMap[catKey] = { total: 0, concordant: 0, opposing: 0, winRateSum: 0 };
@@ -318,9 +334,9 @@ export class ExhaustiveStrategyCorpusEngine {
     });
 
     // 5. Calculate Normalized Tri-Model Concordance Breakdown (525 Tech + 525 Fund + 120 Candlestick = 1,170 Exact)
-    const techRawTotal = Math.max(1, TECHNICAL_KNOWLEDGE_BASE.length);
-    const fundRawTotal = Math.max(1, FUNDAMENTAL_KNOWLEDGE_BASE.length);
-    const candleRawTotal = Math.max(1, CANDLESTICK_KNOWLEDGE_BASE.length);
+    const techRawTotal = Math.max(1, activeTechnicalRules.length);
+    const fundRawTotal = Math.max(1, activeFundamentalRules.length);
+    const candleRawTotal = Math.max(1, activeCandlestickRules.length);
 
     const normalizeTriModelCounts = (
       bull: number,
@@ -338,10 +354,10 @@ export class ExhaustiveStrategyCorpusEngine {
       return { bullishCount: adjustedBull, bearishCount, neutralCount };
     };
 
-    const techTotal = TECHNICAL_KNOWLEDGE_BASE.length;
-    const fundTotal = FUNDAMENTAL_KNOWLEDGE_BASE.length;
-    const candleTotal = CANDLESTICK_KNOWLEDGE_BASE.length;
-    const totalCorpus = techTotal + fundTotal + candleTotal; // True 2,220+ audited corpus count (1,050 Tech + 1,050 Fund + 120 Candle)
+    const techTotal = activeTechnicalRules.length;
+    const fundTotal = activeFundamentalRules.length;
+    const candleTotal = activeCandlestickRules.length;
+    const totalCorpus = techTotal + fundTotal + candleTotal; // Active post-pruned high-probability verified corpus
 
     const normTech = normalizeTriModelCounts(techBullCount, techBearCount, techNeutralCount, techTotal);
     const normFund = normalizeTriModelCounts(fundBullCount, fundBearCount, fundNeutralCount, fundTotal);
@@ -532,14 +548,16 @@ export class ExhaustiveStrategyCorpusEngine {
       metaConsensusScore,
       metaConsensusDirection,
       debateFrictionIndex,
-      zeroPruningCertified: true,
+      zeroPruningCertified: false,
+      aggressivePruningActive: true,
+      permanentlyPrunedCount: runtimePrunedCount,
       synchronousExecutionVerified: true,
       evaluationTimestamp: Date.now(),
       categoryPerformanceBreakdown,
       institutionalGrading: registryEvaluation.gradingResult,
       institutionalOrderFlow: registryEvaluation.institutionalMetrics,
       activeStrategyPermutations: registryEvaluation.matchedStrategies.map(s => s.id),
-      prunedStrategyPermutationsCount: strategyRegistry.getRegistryStats().prunedCount,
+      prunedStrategyPermutationsCount: strategyRegistry.getRegistryStats().prunedCount + runtimePrunedCount,
       multiTierScreening,
       preTradeValidationGate,
       unifiedProfitableSetup,

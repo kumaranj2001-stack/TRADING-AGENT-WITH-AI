@@ -4,6 +4,7 @@ import { BASE_PRICES } from '@/lib/marketData';
 import { SwarmCoordinator } from '@/lib/agents/SwarmCoordinator';
 import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { unifiedLedgerService } from '@/lib/ledger/UnifiedLedgerService';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 
@@ -154,6 +155,11 @@ export async function GET(req: NextRequest) {
         fanCurve,
         riskVerdict: consensus.agents.risk.verdict,
         confluenceGrade: consensus.confluenceGrade,
+        structureParity: await geminiStructureReasoningEngine.getSynchronizedEvaluation({
+          symbol: pair,
+          timeframe: '1h',
+          candles,
+        }),
         timestamp: new Date().toISOString(),
       },
     });

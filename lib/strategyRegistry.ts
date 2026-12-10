@@ -18,6 +18,7 @@ import {
 } from './types';
 import { PIP_VALUES, getSymbolDecimals } from './marketData';
 import { orderFlowEngine } from './orderFlowEngine';
+import { detectSmartMoneyConcepts } from './indicators';
 
 export class StrategyRegistry {
   private static instance: StrategyRegistry;
@@ -384,11 +385,15 @@ export class StrategyRegistry {
       ).toFixed(decimals)
     );
 
-    // Fair Value Gap (always bottom <= top)
-    const fvgDetected = !!technical.smartMoneyConcepts?.fvgStatus;
-    const fvgType = isBull ? 'BULLISH_FVG' : isBear ? 'BEARISH_FVG' : 'NONE';
-    const fvgBottom = Number((currentPrice - 8 * pipMultiplier).toFixed(decimals));
-    const fvgTop = Number((currentPrice + 8 * pipMultiplier).toFixed(decimals));
+    // Fair Value Gap derived strictly from real live 3-bar OHLCV structure (zero static ±8p offsets)
+    const smcAnalysis = candles.length >= 5 ? detectSmartMoneyConcepts(candles) : null;
+    const realFvg =
+      smcAnalysis?.fairValueGaps.find((g) => !g.mitigated && (isBull ? g.type === 'BULLISH_FVG' : isBear ? g.type === 'BEARISH_FVG' : true)) ||
+      smcAnalysis?.fairValueGaps[smcAnalysis.fairValueGaps.length - 1];
+    const fvgDetected = Boolean(realFvg || technical.smartMoneyConcepts?.fvgStatus);
+    const fvgType = realFvg ? realFvg.type : isBull ? 'BULLISH_FVG' : isBear ? 'BEARISH_FVG' : 'NONE';
+    const fvgBottom = Number((realFvg ? realFvg.bottom : currentPrice).toFixed(decimals));
+    const fvgTop = Number((realFvg ? Math.max(realFvg.bottom, realFvg.top) : currentPrice).toFixed(decimals));
 
     // Liquidity Sweep aligned with TechnicalAnalyst sweep state
     const rawSweep = (technical.smartMoneyConcepts?.liquiditySweep || '').toUpperCase();

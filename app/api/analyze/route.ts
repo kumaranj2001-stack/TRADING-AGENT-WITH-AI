@@ -5,6 +5,7 @@ import { BASE_PRICES } from '@/lib/marketData';
 import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -104,11 +105,13 @@ export async function POST(req: NextRequest) {
     if (aiSynthesis.geminiPowered && result.unifiedDecision) {
       result.unifiedDecision.summary = `${aiSynthesis.data.executiveThesis} (${aiSynthesis.data.institutionalDirective})`;
     }
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(pair, timeframe);
 
     return NextResponse.json({
       success: true,
       data: {
         ...result,
+        structureParity,
         geminiTelemetry: {
           geminiPowered: aiSynthesis.geminiPowered,
           model: aiSynthesis.model,

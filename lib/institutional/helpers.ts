@@ -3,6 +3,7 @@ import { liveMarketAnchorConstraintEngine } from '../liveMarketAnchorConstraintE
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { RealMarketDataService } from '../realMarketDataService';
 import { liveChartTelemetryService } from '../research/LiveChartTelemetryService';
+import { institutionalWsFeedRouter } from '../streaming/InstitutionalWsFeedRouter';
 import type { Candle, CurrencyPair, TimeFrame } from '../types';
 
 export type InstitutionalAssetClass =
@@ -131,7 +132,9 @@ export function resolveInstitutionalAssetContext(
 
   let spotPrice: number | undefined;
   if (isKnownPair) {
+    const wsTick = institutionalWsFeedRouter.getLiveTickSnapshot(trimmed as CurrencyPair);
     spotPrice =
+      (wsTick && wsTick.provider !== 'SSOT_ANCHOR' && wsTick.mid > 0 ? wsTick.mid : 0) ||
       LiveMarketFeedManager.getCanonicalPrice(trimmed as CurrencyPair) ||
       liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(trimmed as CurrencyPair) ||
       BASE_PRICES[trimmed as CurrencyPair];

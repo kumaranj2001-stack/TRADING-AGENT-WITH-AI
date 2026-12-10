@@ -91,31 +91,31 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
 
   const loadAll = useCallback(async () => {
     try {
-      const [bridgeRes, waRes, mtfRes] = await Promise.all([
-        fetch('/api/mt5-bridge', { cache: 'no-store' }),
-        fetch('/api/whatsapp/notify', { cache: 'no-store' }),
+      await Promise.allSettled([
+        fetch('/api/mt5-bridge', { cache: 'no-store' }).then(async (bridgeRes) => {
+          if (!bridgeRes.ok) return;
+          const bJson = await bridgeRes.json();
+          if (bJson?.config) {
+            setConfig(bJson.config);
+            onConfigSynced?.(bJson.config);
+          }
+          if (Array.isArray(bJson?.orders)) setOrders(bJson.orders);
+          if (typeof bJson?.bridgeScript === 'string') setBridgeScript(bJson.bridgeScript);
+        }),
+        fetch('/api/whatsapp/notify', { cache: 'no-store' }).then(async (waRes) => {
+          if (!waRes.ok) return;
+          const wJson = await waRes.json();
+          if (Array.isArray(wJson?.logs)) setWaLogs(wJson.logs);
+        }),
         fetch(
           `/api/mtf-validation?symbol=${encodeURIComponent(selectedPair)}&timeframe=${encodeURIComponent(timeframe)}`,
           { cache: 'no-store' }
-        ),
+        ).then(async (mtfRes) => {
+          if (!mtfRes.ok) return;
+          const mJson = await mtfRes.json();
+          if (mJson?.data) setMtfData(mJson.data);
+        }),
       ]);
-      if (bridgeRes.ok) {
-        const bJson = await bridgeRes.json();
-        if (bJson?.config) {
-          setConfig(bJson.config);
-          onConfigSynced?.(bJson.config);
-        }
-        if (Array.isArray(bJson?.orders)) setOrders(bJson.orders);
-        if (typeof bJson?.bridgeScript === 'string') setBridgeScript(bJson.bridgeScript);
-      }
-      if (waRes.ok) {
-        const wJson = await waRes.json();
-        if (Array.isArray(wJson?.logs)) setWaLogs(wJson.logs);
-      }
-      if (mtfRes.ok) {
-        const mJson = await mtfRes.json();
-        if (mJson?.data) setMtfData(mJson.data);
-      }
     } catch {
       // resilient UI fallback
     }

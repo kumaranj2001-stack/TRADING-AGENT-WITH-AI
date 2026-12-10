@@ -6,6 +6,7 @@ import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -83,6 +84,7 @@ export async function POST(req: NextRequest) {
     if (geminiDebate.geminiPowered && result.debateSynthesis) {
       result.debateSynthesis.consensusVerdict = `${geminiDebate.data.debateSummary} — CRO: ${geminiDebate.data.croVerdict}`;
     }
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(pair, timeframe);
 
     return NextResponse.json({
       success: true,
@@ -98,6 +100,7 @@ export async function POST(req: NextRequest) {
         confidence: result.overallConfidence,
         priceThresholds: result.debateSynthesis?.priceThresholds,
         executionSignal: result.executionSignal,
+        structureParity,
         geminiTelemetry: {
           geminiPowered: geminiDebate.geminiPowered,
           model: geminiDebate.model,

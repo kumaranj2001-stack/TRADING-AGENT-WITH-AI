@@ -6,6 +6,7 @@ import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { BASE_PRICES } from '@/lib/marketData';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,10 +52,16 @@ export async function GET(req: NextRequest) {
       report.thesis.executiveThesis = geminiResearch.data.executiveThesis;
     }
 
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(
+      report.symbol,
+      (VALID_TF.includes(timeframe as TimeFrame) ? timeframe : '1h') as TimeFrame
+    );
+
     return NextResponse.json({
       success: true,
       symbol: report.symbol,
       report,
+      structureParity,
       geminiTelemetry: {
         geminiPowered: geminiResearch.geminiPowered,
         model: geminiResearch.model,
@@ -99,10 +106,16 @@ export async function POST(req: NextRequest) {
       report.thesis.executiveThesis = geminiResearch.data.executiveThesis;
     }
 
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(
+      report.symbol,
+      (VALID_TF.includes(timeframe as TimeFrame) ? timeframe : '1h') as TimeFrame
+    );
+
     return NextResponse.json({
       success: true,
       symbol: report.symbol,
       report,
+      structureParity,
       geminiTelemetry: {
         geminiPowered: geminiResearch.geminiPowered,
         model: geminiResearch.model,

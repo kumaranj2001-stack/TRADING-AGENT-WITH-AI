@@ -4,6 +4,7 @@ import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,9 +34,12 @@ export async function GET(req: NextRequest) {
       fallbackNote: `7-Stage Pipeline completed on ${pair} with decision ${dir}.`,
     });
 
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(pair, hydrated.timeframe);
+
     return NextResponse.json({
       success: true,
       data: result,
+      structureParity,
       geminiTelemetry: {
         geminiPowered: geminiPipe.geminiPowered,
         model: geminiPipe.model,

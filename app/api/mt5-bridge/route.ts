@@ -1,19 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { mt5BridgeEngine } from '@/lib/mt5/MT5BridgeEngine';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import type { CurrencyPair } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const { searchParams } = new URL(req.url);
+    const symbol = (searchParams.get('symbol') || 'XAU/USD') as CurrencyPair;
     const config = await mt5BridgeEngine.hydrate();
     const orders = mt5BridgeEngine.getReplicatedOrders(40);
     const bridgeScript = mt5BridgeEngine.getPythonBridgeTemplate();
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, '1h');
     return NextResponse.json({
       success: true,
       config,
       orders,
       bridgeScript,
+      structureParity,
     });
   } catch (err: any) {
     return NextResponse.json(

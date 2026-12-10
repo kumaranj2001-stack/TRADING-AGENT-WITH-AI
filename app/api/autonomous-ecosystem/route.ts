@@ -17,6 +17,7 @@ import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { BASE_PRICES } from '@/lib/marketData';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -150,9 +151,12 @@ export async function POST(req: NextRequest) {
           fallbackNote: `Directed graph cycle executed for ${symbol} (${timeframe}).`,
         });
 
+        const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, timeframe);
+
         return NextResponse.json({
           success: true,
           trace,
+          structureParity,
           geminiTelemetry: {
             geminiPowered: geminiCycle.geminiPowered,
             model: geminiCycle.model,

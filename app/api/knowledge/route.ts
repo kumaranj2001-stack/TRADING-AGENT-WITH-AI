@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
 import { strategyRegistry } from '@/lib/strategyRegistry';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 
@@ -40,6 +41,11 @@ export async function GET(req: NextRequest) {
     const stats = knowledgeEngine.getTotalStats();
     const auditReport = knowledgeEngine.getAuditReport();
     const registryStats = strategyRegistry.getRegistryStats();
+    const prunedRules = knowledgeEngine.getPermanentlyPrunedRules(50);
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(
+      searchParams.get('symbol') || 'XAU/USD',
+      '1h'
+    );
 
     return NextResponse.json({
       success: true,
@@ -47,6 +53,8 @@ export async function GET(req: NextRequest) {
         stats,
         auditReport,
         registryStats,
+        prunedRules,
+        structureParity,
         totalReturned: rules.length,
         rules: rules.slice(0, 100),
       },
@@ -66,12 +74,15 @@ export async function POST(req: NextRequest) {
 
     if (action === 'RUN_TRADINGVIEW_BACKTEST_AUDIT') {
       const prunedRegistry = strategyRegistry.pruneUnderperformingStrategies(70.0, 10);
+      const pruningPass = knowledgeEngine.executeAggressivePruning();
       const auditReport = await knowledgeEngine.runHistoricalBacktestAudit();
       return NextResponse.json({
         success: true,
         data: {
           auditReport,
           prunedRegistry,
+          pruningPass,
+          prunedRules: knowledgeEngine.getPermanentlyPrunedRules(50),
           registryStats: strategyRegistry.getRegistryStats(),
           stats: knowledgeEngine.getTotalStats(),
         },

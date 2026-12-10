@@ -15,6 +15,7 @@ import {
 } from '@/lib/research/VisionStrategiesEngine';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -83,6 +84,7 @@ export async function GET(req: NextRequest) {
     if (geminiVision.geminiPowered && payload.marketReport) {
       payload.marketReport.executiveSummary = `${geminiVision.data.executiveSummary} (${geminiVision.data.confluenceInsight})`;
     }
+    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, timeframe);
 
     return NextResponse.json({
       success: true,
@@ -90,6 +92,7 @@ export async function GET(req: NextRequest) {
       data: payload,
       strategyEvaluation,
       scenarioProjection,
+      structureParity,
       geminiTelemetry: {
         geminiPowered: geminiVision.geminiPowered,
         model: geminiVision.model,

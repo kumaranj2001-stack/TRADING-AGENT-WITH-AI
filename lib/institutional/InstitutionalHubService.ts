@@ -11,6 +11,7 @@ import { alternativeDataEngine } from './AlternativeDataEngine';
 import { quantBacktestEngine } from './QuantBacktestEngine';
 import { journalRiskAuditEngine } from './JournalRiskAuditEngine';
 import { resolveInstitutionalAssetContext } from './helpers';
+import { geminiStructureReasoningEngine } from '../ai/GeminiStructureReasoningEngine';
 
 export class InstitutionalHubService {
   private static instance: InstitutionalHubService;
@@ -91,20 +92,23 @@ export class InstitutionalHubService {
       altData: alternativeDataEngine.getSnapshot({ symbol: ctx.symbol, timeframe }),
       quant: quantBacktestEngine.getSnapshot({ symbol: ctx.symbol, timeframe }),
       riskAudit: journalRiskAuditEngine.getSnapshot({ symbol: ctx.symbol, timeframe }),
+      geminiStructureParity: geminiStructureReasoningEngine.peekSynchronizedEvaluation(ctx.symbol, ctx.timeframe),
     };
   }
 
   public async getLiveOverview(symbol: string = 'XAU/USD', timeframe: TimeFrame = '1h'): Promise<InstitutionalOverviewPayload> {
     const base = this.getFullOverview(symbol, timeframe);
-    const [liveExecution, liveCrypto] = await Promise.all([
+    const [liveExecution, liveCrypto, structureParity] = await Promise.all([
       executionBridgeEngine.getLiveSnapshot({ symbol: base.symbol, timeframe }),
       cryptoOnChainEngine.getLiveSnapshot({ asset: base.symbol }),
+      geminiStructureReasoningEngine.getSynchronizedEvaluation({ symbol: base.symbol, timeframe }),
     ]);
     return {
       ...base,
-      spotPrice: liveExecution.spotPrice || base.spotPrice,
+      spotPrice: structureParity.wsSsot.mid || liveExecution.spotPrice || base.spotPrice,
       execution: liveExecution,
       crypto: liveCrypto,
+      geminiStructureParity: structureParity,
     };
   }
 }

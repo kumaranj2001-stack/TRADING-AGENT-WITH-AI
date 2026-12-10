@@ -16,7 +16,8 @@ import {
   resolveInstitutionalAssetContext,
 } from './helpers';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
-import { RealMarketDataService } from '../realMarketDataService';
+import { institutionalWsFeedRouter } from '../streaming/InstitutionalWsFeedRouter';
+import { hydrateServerSymbolFeed } from '../serverMarketHydrator';
 
 const DEFAULT_CBOT_CODE = `using cAlgo.API;
 using cAlgo.API.Indicators;
@@ -536,13 +537,17 @@ export class ExecutionBridgeEngine {
     const isBtc = up.includes('BTC');
     const isEth = up.includes('ETH');
 
-    // Pull authoritative live spot price so institutional DOM & chart spot always match
+    // Pull authoritative live spot price exclusively from Terminal WebSocket SSOT
     let canonicalLiveSpot = base.spotPrice;
     try {
-      const tvQuotes = await RealMarketDataService.fetchTradingViewQuotes([base.symbol as CurrencyPair]);
-      const matched = tvQuotes.get(base.symbol as CurrencyPair);
-      if (matched && Number.isFinite(matched.price) && matched.price > 0) {
-        canonicalLiveSpot = Number(matched.price.toFixed(base.decimals));
+      let wsTick = institutionalWsFeedRouter.getLiveTickSnapshot(base.symbol as CurrencyPair);
+      if (wsTick.provider === 'SSOT_ANCHOR') {
+        await hydrateServerSymbolFeed(base.symbol as CurrencyPair, params?.timeframe || '1h', 40);
+        wsTick = institutionalWsFeedRouter.getLiveTickSnapshot(base.symbol as CurrencyPair);
+      }
+      const ssotPx = wsTick.mid > 0 ? wsTick.mid : LiveMarketFeedManager.getCanonicalPrice(base.symbol as CurrencyPair);
+      if (Number.isFinite(ssotPx) && ssotPx > 0) {
+        canonicalLiveSpot = Number(ssotPx.toFixed(base.decimals));
       }
     } catch {}
 

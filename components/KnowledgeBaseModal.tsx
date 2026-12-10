@@ -3,9 +3,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Database, CheckCircle, X, ArrowLeft, ShieldAlert, AlertTriangle, ShieldCheck, Zap, Lock, History } from 'lucide-react';
 import { KnowledgeRule, FailureConstraintRule } from '@/lib/types';
-import { TECHNICAL_KNOWLEDGE_BASE } from '@/lib/knowledge/technicalKnowledge';
-import { FUNDAMENTAL_KNOWLEDGE_BASE } from '@/lib/knowledge/fundamentalKnowledge';
-import { CANDLESTICK_KNOWLEDGE_BASE } from '@/lib/knowledge/candlestickKnowledge';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
 
@@ -26,7 +23,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
   const [activeTab, setActiveTab] = useState<'ALL' | 'TECHNICAL' | 'FUNDAMENTAL' | 'CANDLESTICK_PATTERN' | 'INDIAN_MARKET' | 'FAILURE_CONSTRAINTS' | 'TRIGGERED'>('ALL');
   const [apiRules, setApiRules] = useState<KnowledgeRule[] | null>(null);
   const [apiStats, setApiStats] = useState<any>(null);
-  const [auditReport, setAuditReport] = useState<any>(null);
+  const [auditReport, setAuditReport] = useState<any>(() => knowledgeEngine.getAuditReport());
   const [isLoadingApi, setIsLoadingApi] = useState<boolean>(false);
   const [isAuditingTv, setIsAuditingTv] = useState<boolean>(false);
 
@@ -41,6 +38,9 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
       const json = await res.json();
       if (json.success && json.data?.auditReport) {
         setAuditReport(json.data.auditReport);
+      }
+      if (json.success && json.data?.stats) {
+        setApiStats(json.data.stats);
       }
     } catch (err) {
       console.error('Failed to run live historical backtest audit:', err);
@@ -133,17 +133,17 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h3 className="font-bold text-white text-sm sm:text-base truncate">
-                02 // INSTITUTIONAL KNOWLEDGE BASE ({allRules.length.toLocaleString()}+ AUDITED MODELS)
+                02 // INSTITUTIONAL KNOWLEDGE BASE ({(apiStats?.totalCount ?? allRules.length).toLocaleString()} VERIFIED / {(apiStats?.auditedBaselineCount ?? allRules.length).toLocaleString()} AUDITED MODELS)
               </h3>
               <span className="hidden sm:inline px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
-                {allRules.length} BACKTESTED ({TECHNICAL_KNOWLEDGE_BASE.length} TECH + {FUNDAMENTAL_KNOWLEDGE_BASE.length} FUND + {CANDLESTICK_KNOWLEDGE_BASE.length} CANDLE)
+                {apiStats?.totalCount ?? allRules.length} RETAINED ({apiStats?.technicalCount ?? knowledgeEngine.getTechnicalRules().length} TECH + {apiStats?.fundamentalCount ?? knowledgeEngine.getFundamentalRules().length} FUND + {apiStats?.candlestickCount ?? knowledgeEngine.getCandlestickRules().length} CANDLE · {apiStats?.permanentlyPrunedCount ?? 0} PRUNED)
               </span>
               <span className="hidden md:inline px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold">
                 ≥ 3.0:1 R:R · ≤ 1.5% RISK
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 font-mono truncate">
-              {TECHNICAL_KNOWLEDGE_BASE.length}+ Technical (SMC/AMT/Harmonics/NSE) • {FUNDAMENTAL_KNOWLEDGE_BASE.length}+ Fundamental (Central Banks/Yields/COT) • {CANDLESTICK_KNOWLEDGE_BASE.length}+ Liquidity Candlestick Patterns
+              {apiStats?.technicalCount ?? knowledgeEngine.getTechnicalRules().length} Technical (SMC/AMT/Harmonics/NSE) • {apiStats?.fundamentalCount ?? knowledgeEngine.getFundamentalRules().length} Fundamental • {apiStats?.candlestickCount ?? knowledgeEngine.getCandlestickRules().length} Candlestick ({apiStats?.permanentlyPrunedCount ?? 0} Frequent-SL/Invalid Entries Purged)
             </p>
           </div>
         </div>
@@ -223,7 +223,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
                 activeTab === 'TECHNICAL' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Technical ({TECHNICAL_KNOWLEDGE_BASE.length})
+              Technical ({apiStats?.technicalCount ?? knowledgeEngine.getTechnicalRules().length})
             </button>
             <button
               onClick={() => setActiveTab('FUNDAMENTAL')}
@@ -231,7 +231,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
                 activeTab === 'FUNDAMENTAL' ? 'bg-purple-600 text-white font-bold' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Fundamental ({FUNDAMENTAL_KNOWLEDGE_BASE.length})
+              Fundamental ({apiStats?.fundamentalCount ?? knowledgeEngine.getFundamentalRules().length})
             </button>
             <button
               onClick={() => setActiveTab('CANDLESTICK_PATTERN')}
@@ -239,7 +239,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
                 activeTab === 'CANDLESTICK_PATTERN' ? 'bg-rose-600 text-white font-bold' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Candlestick ({CANDLESTICK_KNOWLEDGE_BASE.length})
+              Candlestick ({apiStats?.candlestickCount ?? knowledgeEngine.getCandlestickRules().length})
             </button>
             <button
               onClick={() => setActiveTab('INDIAN_MARKET')}

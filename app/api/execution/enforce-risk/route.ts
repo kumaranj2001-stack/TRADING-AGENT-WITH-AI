@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { unifiedLedgerService } from '@/lib/ledger/UnifiedLedgerService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { institutionalWsFeedRouter } from '@/lib/streaming/InstitutionalWsFeedRouter';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import { institutionalBrokerBridge } from '@/lib/execution/InstitutionalBrokerBridge';
 import { deterministicRiskFirewall } from '@/lib/governance/DeterministicRiskFirewall';
 import { hardwareKillSwitch } from '@/lib/governance/HardwareKillSwitch';
@@ -38,7 +40,8 @@ export async function POST(req: Request) {
       resolvePrice: (symbol: CurrencyPair) => {
         const clientSpot = overrides[symbol];
         if (typeof clientSpot === 'number' && clientSpot > 0) return clientSpot;
-        return LiveMarketFeedManager.getCanonicalPrice(symbol);
+        const wsTick = institutionalWsFeedRouter.getLiveTickSnapshot(symbol);
+        return wsTick.mid > 0 ? wsTick.mid : LiveMarketFeedManager.getCanonicalPrice(symbol);
       },
     });
 
@@ -86,6 +89,7 @@ export async function POST(req: Request) {
       drawdownBreached: result.drawdownBreached,
       brokerReports,
       exitSla,
+      structureParity: geminiStructureReasoningEngine.peekSynchronizedEvaluation(positions[0]?.symbol || 'XAU/USD', '1h'),
       ledger: unifiedLedgerService.getSnapshot(),
       timestamp: Date.now(),
     });

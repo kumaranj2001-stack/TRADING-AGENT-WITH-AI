@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { technicalScreenerEngine } from '@/lib/institutional/TechnicalScreenerEngine';
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import type { TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -13,10 +14,17 @@ export async function GET(req: NextRequest) {
   const replayBarIndex = Number(searchParams.get('replayBarIndex') || 45);
 
   await hydrateServerSymbolFeed(symbol, timeframe, 60);
+  const [snapshot, structureParity] = await Promise.all([
+    Promise.resolve(technicalScreenerEngine.getSnapshot({ symbol, timeframe, replayBarIndex })),
+    geminiStructureReasoningEngine.getSynchronizedEvaluation({ symbol, timeframe }),
+  ]);
 
   return NextResponse.json({
     success: true,
-    data: technicalScreenerEngine.getSnapshot({ symbol, timeframe, replayBarIndex }),
+    data: {
+      ...snapshot,
+      structureParity,
+    },
   });
 }
 

@@ -26,16 +26,93 @@ import { diagnosticReasoningEngine } from '../diagnosticReasoningEngine';
 import { exhaustiveStrategyCorpusEngine } from '../exhaustiveStrategyCorpusEngine';
 import { unifiedSetupEngine } from '../unifiedSetupEngine';
 import { StrategyCorpusBacktester, KnowledgeCorpusBacktestAuditReport } from './StrategyCorpusBacktester';
+import {
+  partitionHealthyKnowledgeRules,
+  PrunedKnowledgeRuleRecord,
+} from './pruningPolicy';
 
 export class KnowledgeEngine {
   private technicalRules: KnowledgeRule[];
   private fundamentalRules: KnowledgeRule[];
   private candlestickRules: KnowledgeRule[];
+  private permanentlyPrunedRules: PrunedKnowledgeRuleRecord[] = [];
+  private runtimeStopLossCounts = new Map<string, number>();
+  private auditedBaselineCount = 0;
 
   constructor() {
-    this.technicalRules = TECHNICAL_KNOWLEDGE_BASE;
-    this.fundamentalRules = FUNDAMENTAL_KNOWLEDGE_BASE;
-    this.candlestickRules = CANDLESTICK_KNOWLEDGE_BASE;
+    this.technicalRules = [...TECHNICAL_KNOWLEDGE_BASE];
+    this.fundamentalRules = [...FUNDAMENTAL_KNOWLEDGE_BASE];
+    this.candlestickRules = [...CANDLESTICK_KNOWLEDGE_BASE];
+    this.auditedBaselineCount =
+      this.technicalRules.length + this.fundamentalRules.length + this.candlestickRules.length;
+    this.executeAggressivePruning();
+  }
+
+  /**
+   * Self-healing aggressive pruning: permanently purges historical entries exhibiting
+   * frequent stop-losses, high drawdown streaks, weak PF (<2.30), <80% WR, <3:1 R:R,
+   * or invalid execution criteria across Technical, Fundamental, and Candlestick corpora.
+   */
+  public executeAggressivePruning(): {
+    newlyPrunedCount: number;
+    totalPermanentlyPruned: number;
+    remainingVerifiedCount: number;
+  } {
+    const auditStopLossIds = new Set<string>();
+    try {
+      for (const audit of diagnosticReasoningEngine.getDiagnosticAudits()) {
+        if (audit.realizedLossUsd < 0) {
+          const hit = (this.runtimeStopLossCounts.get(audit.symbol) ?? 0) + 1;
+          this.runtimeStopLossCounts.set(audit.symbol, hit);
+        }
+      }
+    } catch {}
+    for (const [id, slCount] of this.runtimeStopLossCounts.entries()) {
+      if (slCount >= 2) auditStopLossIds.add(id);
+    }
+
+    const techRes = partitionHealthyKnowledgeRules(this.technicalRules, auditStopLossIds);
+    const fundRes = partitionHealthyKnowledgeRules(this.fundamentalRules, auditStopLossIds);
+    const candleRes = partitionHealthyKnowledgeRules(this.candlestickRules, auditStopLossIds);
+
+    this.technicalRules = techRes.retained;
+    this.fundamentalRules = fundRes.retained;
+    this.candlestickRules = candleRes.retained;
+
+    const existingIds = new Set(this.permanentlyPrunedRules.map((p) => p.id));
+    const newlyPruned = [...techRes.pruned, ...fundRes.pruned, ...candleRes.pruned].filter(
+      (p) => !existingIds.has(p.id)
+    );
+    this.permanentlyPrunedRules.push(...newlyPruned);
+
+    return {
+      newlyPrunedCount: newlyPruned.length,
+      totalPermanentlyPruned: this.permanentlyPrunedRules.length,
+      remainingVerifiedCount:
+        this.technicalRules.length + this.fundamentalRules.length + this.candlestickRules.length,
+    };
+  }
+
+  /**
+   * Self-healing runtime hook: permanently removes any active rule after repeated stop-loss executions.
+   */
+  public recordTradeOutcomeAndSelfHeal(ruleIds: string[], outcome: 'WIN' | 'LOSS'): {
+    prunedRuleIds: string[];
+  } {
+    if (outcome !== 'LOSS' || ruleIds.length === 0) {
+      return { prunedRuleIds: [] };
+    }
+    for (const id of ruleIds) {
+      this.runtimeStopLossCounts.set(id, (this.runtimeStopLossCounts.get(id) ?? 0) + 1);
+    }
+    const res = this.executeAggressivePruning();
+    return {
+      prunedRuleIds: res.newlyPrunedCount > 0 ? this.permanentlyPrunedRules.slice(-res.newlyPrunedCount).map((r) => r.id) : [],
+    };
+  }
+
+  public getPermanentlyPrunedRules(limit: number = 150): PrunedKnowledgeRuleRecord[] {
+    return this.permanentlyPrunedRules.slice(0, limit);
   }
 
   public getTotalStats(): { 
@@ -45,36 +122,53 @@ export class KnowledgeEngine {
     dynamicConstraintCount: number; 
     totalCount: number;
     baselineRules: number;
+    auditedBaselineCount: number;
+    permanentlyPrunedCount: number;
     synthesizedRules: number;
     zeroPruningCertified: boolean;
+    aggressivePruningActive: boolean;
     exhaustiveExecutionActive: boolean;
   } {
     const dynamicRules = diagnosticReasoningEngine.getDynamicRules();
+    const activeCount =
+      this.technicalRules.length + this.fundamentalRules.length + this.candlestickRules.length;
     return {
       technicalCount: this.technicalRules.length,
       fundamentalCount: this.fundamentalRules.length,
       candlestickCount: this.candlestickRules.length,
       dynamicConstraintCount: dynamicRules.length,
-      totalCount: this.technicalRules.length + this.fundamentalRules.length + this.candlestickRules.length + dynamicRules.length,
-      baselineRules: this.technicalRules.length + this.fundamentalRules.length + this.candlestickRules.length,
+      totalCount: activeCount + dynamicRules.length,
+      baselineRules: activeCount,
+      auditedBaselineCount: this.auditedBaselineCount + dynamicRules.length,
+      permanentlyPrunedCount: this.permanentlyPrunedRules.length,
       synthesizedRules: dynamicRules.length,
-      zeroPruningCertified: true,
+      zeroPruningCertified: false,
+      aggressivePruningActive: true,
       exhaustiveExecutionActive: true,
     };
   }
 
   /**
    * Exhaustive Synchronous Strategy Corpus Evaluation
-   * Evaluates all 2,220+ quantitative strategies (1,050+ technical, 1,050+ fundamental, 120+ candlestick patterns across 8 orthogonal families) without heuristic pruning.
+   * Evaluates all retained high-probability institutional strategies after aggressive SL/invalid pruning.
    */
   public getAuditReport(): KnowledgeCorpusBacktestAuditReport {
     const dynamicCount = diagnosticReasoningEngine.getDynamicRules().length;
-    return StrategyCorpusBacktester.buildDeterministicAuditReport(this.getAllRules(), dynamicCount);
+    return StrategyCorpusBacktester.buildDeterministicAuditReport(
+      this.getAllRules(),
+      dynamicCount,
+      this.permanentlyPrunedRules.length
+    );
   }
 
   public async runHistoricalBacktestAudit(): Promise<KnowledgeCorpusBacktestAuditReport> {
+    this.executeAggressivePruning();
     const dynamicCount = diagnosticReasoningEngine.getDynamicRules().length;
-    return StrategyCorpusBacktester.runLiveTradingViewBacktestAudit(this.getAllRules(), dynamicCount);
+    return StrategyCorpusBacktester.runLiveTradingViewBacktestAudit(
+      this.getAllRules(),
+      dynamicCount,
+      this.permanentlyPrunedRules.length
+    );
   }
   public evaluateExhaustiveStrategyCorpus(params: {
     pair: CurrencyPair;
@@ -87,7 +181,13 @@ export class KnowledgeEngine {
     news: NewsAnalysis;
     candlestickPattern?: CandlestickPatternAnalysis;
   }): ExhaustiveStrategyCorpusEvaluation {
-    return exhaustiveStrategyCorpusEngine.evaluateSynchronously(params);
+    return exhaustiveStrategyCorpusEngine.evaluateSynchronously({
+      ...params,
+      technicalRules: this.technicalRules,
+      fundamentalRules: this.fundamentalRules,
+      candlestickRules: this.candlestickRules,
+      permanentlyPrunedCount: this.permanentlyPrunedRules.length,
+    });
   }
 
   /**

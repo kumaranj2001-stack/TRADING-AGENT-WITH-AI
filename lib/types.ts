@@ -897,7 +897,9 @@ export interface ExhaustiveStrategyCorpusEvaluation {
   metaConsensusScore: number; // 0 to 100
   metaConsensusDirection: 'BUY' | 'SELL' | 'HOLD';
   debateFrictionIndex: number; // 0 to 100% dialectical friction
-  zeroPruningCertified: boolean; // strictly true (heuristic pruning deprecated)
+  zeroPruningCertified: boolean; // false when aggressive self-healing pruning is active
+  aggressivePruningActive?: boolean;
+  permanentlyPrunedCount?: number;
   synchronousExecutionVerified: boolean; // strictly true (synchronous integration)
   evaluationTimestamp: number;
 
@@ -2065,6 +2067,7 @@ export interface ChiefReviewerAuditResult {
     totalStrategiesAudited: number;
     metaConsensusScore: number;
     zeroPruningCertified: boolean;
+    aggressivePruningActive?: boolean;
     capitalPreservationStatus: string;
   };
 }

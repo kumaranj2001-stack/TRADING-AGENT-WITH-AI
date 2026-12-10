@@ -1,4 +1,5 @@
 import type { CurrencyPair, TimeFrame } from '../types';
+import type { UnifiedGeminiStructureEvaluation } from '../ai/GeminiStructureReasoningEngine';
 
 export type InstitutionalSuiteSection =
   | 'execution'
@@ -863,6 +864,7 @@ export interface InstitutionalOverviewPayload {
   altData: AlternativeDataSnapshot;
   quant: QuantBacktestSnapshot;
   riskAudit: JournalRiskAuditSnapshot;
+  geminiStructureParity?: UnifiedGeminiStructureEvaluation;
 }
 
 export const INST_SUITE_TABS: CurrencyPair[] = [];

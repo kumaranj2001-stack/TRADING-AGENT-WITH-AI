@@ -410,6 +410,14 @@ class InstitutionalWsFeedRouter {
 
     await Promise.allSettled(
       list.map(async (pair) => {
+        const current = this.ticks.get(pair);
+        const isFreshWsTick =
+          current &&
+          current.provider !== 'SSOT_ANCHOR' &&
+          current.provider !== 'YAHOO_INSTITUTIONAL_FEED' &&
+          Date.now() - current.timestamp < 30_000;
+        if (isFreshWsTick) return;
+
         if (pair === 'BTC/USD' || pair === 'ETH/USD') {
           const sym = pair === 'BTC/USD' ? 'BTCUSDT' : 'ETHUSDT';
           try {

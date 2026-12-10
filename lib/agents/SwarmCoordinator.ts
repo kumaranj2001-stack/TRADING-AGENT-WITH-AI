@@ -1808,13 +1808,14 @@ export class SwarmCoordinator {
     });
 
     // Strategy Corpus & MTF Verification Node
+    const kbStats = knowledgeEngine.getTotalStats();
     messages.push({
       id: 'deb-corpus',
       round: 1,
       role: 'terminal_node',
-      agentName: 'Strategy Corpus & MTF Verification Node (1,170+ Tri-Model Strategies)',
+      agentName: `Strategy Corpus & MTF Verification Node (${kbStats.totalCount.toLocaleString()} Active Verified Rules)`,
       avatarColor: 'text-teal-400 bg-teal-950/60 border-teal-800',
-      content: `Synchronous Corpus Verification (1,170+ Tri-Model Strategies): Active ${pair} structure validated across all 525 technical heuristics (SMC, Order Blocks, FVGs, Liquidity Sweeps), 525 fundamental models (real yields, central bank divergence, COT positioning), and 120 candlestick pattern models. Dialectical channel pressure: Buy Channel ${buySideChannelWeight}% vs Sell Channel ${sellSideChannelWeight}%. Zero heuristic pruning certified. Directional confluence: ${overallConfidence}% ${dominantSide}.`,
+      content: `Self-Healing Corpus Verification (${kbStats.totalCount.toLocaleString()} Active Verified Rules; ${kbStats.permanentlyPrunedCount} Frequent-SL/Invalid Entries Permanently Pruned): Active ${pair} structure validated across ${kbStats.technicalCount} technical heuristics (SMC, Order Blocks, FVGs, CHoCH), ${kbStats.fundamentalCount} fundamental models, and ${kbStats.candlestickCount} candlestick patterns. Dialectical channel pressure: Buy Channel ${buySideChannelWeight}% vs Sell Channel ${sellSideChannelWeight}%. Directional confluence: ${overallConfidence}% ${dominantSide}.`,
       sentiment: dominantSide === 'BUY' ? 'BULLISH' : 'BEARISH',
       timestamp: '00:09s',
       citedRuleId: 'CORPUS-MTF-1170',

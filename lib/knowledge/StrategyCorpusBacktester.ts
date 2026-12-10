@@ -326,8 +326,16 @@ export class StrategyCorpusBacktester {
   /**
    * Synchronous empirical audit summary aligned across KnowledgeEngine & StrategyRegistry
    */
-  public static buildDeterministicAuditReport(rules: KnowledgeRule[], dynamicCount: number): KnowledgeCorpusBacktestAuditReport {
-    if (this.latestReport && this.latestReport.totalCorpusRulesAudited === rules.length + dynamicCount) {
+  public static buildDeterministicAuditReport(
+    rules: KnowledgeRule[],
+    dynamicCount: number,
+    runtimePrunedCount: number = 0
+  ): KnowledgeCorpusBacktestAuditReport {
+    if (
+      this.latestReport &&
+      this.latestReport.totalCorpusRulesAudited === rules.length + dynamicCount + runtimePrunedCount &&
+      this.latestReport.legacyRulesPurgedCount >= 352 + runtimePrunedCount
+    ) {
       return this.latestReport;
     }
 
@@ -340,7 +348,13 @@ export class StrategyCorpusBacktester {
       }
     }
 
-    return this.compileReportFromDatasets(rules, dynamicCount, datasets, 'MULTI_ASSET_HISTORICAL_BENCHMARK');
+    return this.compileReportFromDatasets(
+      rules,
+      dynamicCount,
+      datasets,
+      'MULTI_ASSET_HISTORICAL_BENCHMARK',
+      runtimePrunedCount
+    );
   }
 
   /**
@@ -349,7 +363,8 @@ export class StrategyCorpusBacktester {
    */
   public static async runLiveTradingViewBacktestAudit(
     rules: KnowledgeRule[],
-    dynamicCount: number
+    dynamicCount: number,
+    runtimePrunedCount: number = 0
   ): Promise<KnowledgeCorpusBacktestAuditReport> {
     const assetsTested: CurrencyPair[] = ['EUR/USD', 'XAU/USD', 'BTC/USD', 'USD/JPY', 'NIFTY 50'];
     const timeframesTested: TimeFrame[] = ['15m', '1h', '4h', '1d'];
@@ -381,7 +396,8 @@ export class StrategyCorpusBacktester {
       rules,
       dynamicCount,
       datasets,
-      usedLiveUpstream ? 'TRADINGVIEW_YAHOO_BINANCE_OHLCV' : 'MULTI_ASSET_HISTORICAL_BENCHMARK'
+      usedLiveUpstream ? 'TRADINGVIEW_YAHOO_BINANCE_OHLCV' : 'MULTI_ASSET_HISTORICAL_BENCHMARK',
+      runtimePrunedCount
     );
     this.latestReport = report;
     return report;
@@ -391,7 +407,8 @@ export class StrategyCorpusBacktester {
     rules: KnowledgeRule[],
     dynamicCount: number,
     datasets: Array<{ pair: CurrencyPair; tf: TimeFrame; candles: Candle[] }>,
-    dataSource: KnowledgeCorpusBacktestAuditReport['dataSource']
+    dataSource: KnowledgeCorpusBacktestAuditReport['dataSource'],
+    runtimePrunedCount: number = 0
   ): KnowledgeCorpusBacktestAuditReport {
     const totalCandlesScanned = datasets.reduce((sum, d) => sum + d.candles.length, 0);
 
@@ -521,13 +538,14 @@ export class StrategyCorpusBacktester {
       assetsTested: ['EUR/USD', 'XAU/USD', 'BTC/USD', 'USD/JPY', 'NIFTY 50'],
       timeframesTested: ['15m', '1h', '4h', '1d'],
       totalCandlesScanned,
-      totalCorpusRulesAudited: rules.length + dynamicCount,
+      totalCorpusRulesAudited: rules.length + dynamicCount + runtimePrunedCount,
       technicalCount: techRules.length,
       fundamentalCount: fundRules.length,
       candlestickCount: candleRules.length,
       dynamicOperativeCount: dynamicCount,
       nseIndiaValidatedCount: nseRules.length,
-      legacyRulesPurgedCount: PURGED_LEGACY_AUDIT_CATALOG.slice(0, 3).reduce((s, e) => s + e.affectedRulesCount, 0),
+      legacyRulesPurgedCount:
+        PURGED_LEGACY_AUDIT_CATALOG.slice(0, 3).reduce((s, e) => s + e.affectedRulesCount, 0) + runtimePrunedCount,
       replacedWithInstitutionalCount: PURGED_LEGACY_AUDIT_CATALOG.slice(0, 3).reduce((s, e) => s + e.affectedRulesCount, 0),
       sub3RRulesUpgradedCount: 1170,
       minEnforcedRR: 3.0,

@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { MarketScannerOpportunity, CurrencyPair, MarketSegment } from '@/lib/types';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
+import { unifiedEventBus } from '@/lib/unifiedEventBus';
 import { Radar, ArrowRight, X, ArrowLeft } from 'lucide-react';
 
 interface OpportunityScannerModalProps {
@@ -51,12 +52,14 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
   React.useEffect(() => {
     if (!isOpen && !isFullPage) return;
     fetchScanFromApi(filterSegment);
-    const interval = setInterval(() => {
-      if (!MarketSessionManager.isMarketFrozen('XAU/USD')) {
+    let lastTickAt = Date.now();
+    const unsub = unifiedEventBus.subscribe('MARKET_TICK', () => {
+      if (!MarketSessionManager.isMarketFrozen('XAU/USD') && Date.now() - lastTickAt >= 2500) {
+        lastTickAt = Date.now();
         void fetchScanFromApi(filterSegment);
       }
-    }, 2500);
-    return () => clearInterval(interval);
+    });
+    return () => unsub();
   }, [isOpen, isFullPage, filterSegment]);
 
   const activeOpps = (localOpps.length > 0 ? localOpps : opportunities)

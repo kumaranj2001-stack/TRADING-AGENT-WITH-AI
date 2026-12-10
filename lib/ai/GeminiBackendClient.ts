@@ -4,14 +4,14 @@
  *
  * Uses the official `@google/genai` Interactions API (`ai.interactions.create`) anchored to
  * `process.env.GEMINI_API_KEY` (loaded from `.env.local` in dev/prod or direct environment)
- * and a consistent unified model (`QRI_GEMINI_MODEL`, defaulting to `gemini-3.5-flash`)
+ * and a consistent unified model (`QRI_GEMINI_MODEL`, defaulting to `gemini-3.5-flash-lite`)
  * across all automated analysis, swarm consensus, debate, research, chat, macro prediction,
  * Vision Atlas, 7-stage pipeline, and autonomous ecosystem workflows.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 export interface GeminiInteractionRecord {
   interactionId: string;
@@ -119,6 +119,8 @@ class GeminiBackendClient {
   private totalTokens = 0;
   private byModule: Record<string, GeminiModuleUsage> = {};
   private recentInteractions: GeminiInteractionRecord[] = [];
+  private responseCache = new Map<string, { expiresAt: number; result: GeminiStructuredResult<any> }>();
+  private inFlightRequests = new Map<string, Promise<GeminiStructuredResult<any>>>();
 
   private constructor() {}
 
@@ -137,7 +139,7 @@ class GeminiBackendClient {
 
   public getModelName(): string {
     loadEnvLocalIfNeeded();
-    return process.env.QRI_GEMINI_MODEL || 'gemini-3.5-flash';
+    return process.env.QRI_GEMINI_MODEL || 'gemini-3.5-flash-lite';
   }
 
   private getClient(): { client: GoogleGenAI; model: string; key: string } | null {
@@ -230,6 +232,20 @@ class GeminiBackendClient {
       };
     }
 
+    const cacheable = params.module !== 'HEALTH_PING';
+    const cacheKey = `${params.module}:${params.symbol}:${params.prompt.slice(0, 140)}`;
+    if (cacheable) {
+      const hit = this.responseCache.get(cacheKey);
+      if (hit && Date.now() < hit.expiresAt && hit.result.geminiPowered) {
+        return hit.result as GeminiStructuredResult<T>;
+      }
+      const existingFlight = this.inFlightRequests.get(cacheKey);
+      if (existingFlight) {
+        return existingFlight as Promise<GeminiStructuredResult<T>>;
+      }
+    }
+
+    const executeRun = async (): Promise<GeminiStructuredResult<T>> => {
     const { client, model } = resolved;
     const timeoutMs = params.timeoutMs ?? 9000;
 
@@ -249,10 +265,10 @@ class GeminiBackendClient {
             },
             generation_config: {
               thinking_level: 'minimal',
-              max_output_tokens: 320,
+              max_output_tokens: 380,
             },
           },
-          { signal: ac.signal, timeout: budgetMs }
+          { signal: ac.signal }
         );
         // Prevent late-rejection noise if the hard race deadline resolves first
         interactionPromise.catch(() => {});
@@ -270,23 +286,54 @@ class GeminiBackendClient {
       }
     };
 
+    const invokeGenerateContent = async (targetModel: string, budgetMs: number) => {
+      const ac = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const genPromise = client.models.generateContent({
+          model: targetModel,
+          contents: params.prompt,
+          config: {
+            systemInstruction: params.systemInstruction,
+            responseMimeType: 'application/json',
+            responseJsonSchema: params.schema,
+            maxOutputTokens: 380,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            abortSignal: ac.signal,
+          },
+        });
+        genPromise.catch(() => {});
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            ac.abort();
+            reject(new Error(`Gemini generateContent deadline exceeded (${budgetMs}ms)`));
+          }, budgetMs);
+        });
+        const resp = await Promise.race([genPromise, timeoutPromise]);
+        return {
+          id: resp.responseId || `gen-${Date.now()}`,
+          output_text: resp.text || '',
+          usage: {
+            total_input_tokens: resp.usageMetadata?.promptTokenCount ?? 0,
+            total_output_tokens: resp.usageMetadata?.candidatesTokenCount ?? 0,
+            total_tokens: resp.usageMetadata?.totalTokenCount ?? 0,
+          },
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
     let activeModel = model;
+    const primaryBudget = Math.min(timeoutMs, 4200);
     try {
       let interaction;
       try {
-        interaction = await invokeOnce(activeModel, timeoutMs);
-      } catch (primaryErr: any) {
-        const elapsed = Date.now() - t0;
-        const msg = String(primaryErr?.message || '');
-        const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
-        const remainingMs = timeoutMs - elapsed;
-        const siblingFallback = activeModel === 'gemini-3.5-flash' ? 'gemini-3.5-flash-lite' : 'gemini-3.5-flash';
-        if (isTransient && remainingMs >= 2200) {
-          activeModel = siblingFallback;
-          interaction = await invokeOnce(activeModel, remainingMs);
-        } else {
-          throw primaryErr;
-        }
+        interaction = await invokeOnce(activeModel, primaryBudget);
+      } catch {
+        // Brief backoff avoids double-burning Free-Tier RPM/503 bursts before single-shot generateContent recovery
+        await new Promise((r) => setTimeout(r, 350));
+        interaction = await invokeGenerateContent(activeModel, 8500);
       }
 
       const latencyMs = Math.max(1, Date.now() - t0);
@@ -308,7 +355,7 @@ class GeminiBackendClient {
         timestamp: new Date().toISOString(),
       });
 
-      return {
+      const successRes: GeminiStructuredResult<T> = {
         geminiPowered: true,
         model: activeModel,
         interactionId: interaction.id,
@@ -316,6 +363,10 @@ class GeminiBackendClient {
         usage: { inputTokens, outputTokens, totalTokens },
         data: parsed,
       };
+      if (cacheable) {
+        this.responseCache.set(cacheKey, { expiresAt: Date.now() + 20_000, result: successRes });
+      }
+      return successRes;
     } catch (err: any) {
       const latencyMs = Math.max(1, Date.now() - t0);
       const errMsg = typeof err?.message === 'string' ? err.message.slice(0, 180) : 'Gemini interaction failed';
@@ -342,6 +393,16 @@ class GeminiBackendClient {
         error: errMsg,
       };
     }
+    };
+
+    if (!cacheable) {
+      return executeRun();
+    }
+    const flight = executeRun().finally(() => {
+      this.inFlightRequests.delete(cacheKey);
+    });
+    this.inFlightRequests.set(cacheKey, flight);
+    return flight;
   }
 
   public async pingLiveHealth(): Promise<GeminiStructuredResult<{ status: string }>> {
@@ -579,6 +640,79 @@ class GeminiBackendClient {
       fallback: {
         supervisorNote: params.fallbackNote,
       },
+    });
+  }
+
+  public async evaluateDynamicFvgChoch(params: {
+    symbol: string;
+    timeframe: string;
+    wsProvider: string;
+    bid: number;
+    ask: number;
+    mid: number;
+    spreadPips: number;
+    atrPips: number;
+    maxDeviationPips: number;
+    fvgDetected: boolean;
+    fvgType: 'BULLISH_FVG' | 'BEARISH_FVG' | 'NONE';
+    fvgLow: number;
+    fvgHigh: number;
+    fvgMidpoint: number;
+    chochDetected: boolean;
+    chochDirection: 'BULLISH_CHoCH' | 'BEARISH_CHoCH' | 'NONE';
+    chochBreakLevel: number;
+    activePrunedKnowledgeCount: number;
+    fallbackSummary: string;
+  }) {
+    return this.runStructuredJson({
+      module: 'UNIFIED_FVG_CHOCH_SSOT',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are QRI Unified Price Action & Smart Money Reasoning Engine. Evaluate live TradingView/WS Fair Value Gaps (FVG) and Change of Character (CHoCH) strictly from the synchronized live figures supplied. Never invent out-of-range prices; keep recommendedEntryTrigger within maxDeviationPips of mid.',
+      prompt: `WS-SSOT ${params.symbol} (${params.timeframe}, ${params.wsProvider}): Bid=${params.bid}, Ask=${params.ask}, Mid=${params.mid}, Spread=${params.spreadPips}p, ATR=${params.atrPips}p, MaxDev=${params.maxDeviationPips}p. FVG=${params.fvgType}[${params.fvgLow}-${params.fvgHigh},mid=${params.fvgMidpoint},detected=${params.fvgDetected}]. CHoCH=${params.chochDirection}(break=${params.chochBreakLevel},detected=${params.chochDetected}). VerifiedRules=${params.activePrunedKnowledgeCount}. Return concise <=15-word fvgRationale, chochRationale, unifiedSummary, directionalBias (BUY|SELL|HOLD), scores (0-100), and single-point recommendedEntryTrigger within MaxDev.`,
+      schema: {
+        type: 'object',
+        properties: {
+          directionalBias: { type: 'string', enum: ['BUY', 'SELL', 'HOLD'] },
+          fvgValidityScore: { type: 'number' },
+          chochCredibilityScore: { type: 'number' },
+          fvgRationale: { type: 'string' },
+          chochRationale: { type: 'string' },
+          recommendedEntryTrigger: { type: 'number' },
+          confidence: { type: 'number' },
+          unifiedSummary: { type: 'string' },
+        },
+        required: [
+          'directionalBias',
+          'fvgValidityScore',
+          'chochCredibilityScore',
+          'fvgRationale',
+          'chochRationale',
+          'recommendedEntryTrigger',
+          'confidence',
+          'unifiedSummary',
+        ],
+      },
+      fallback: {
+        directionalBias:
+          params.chochDirection === 'BULLISH_CHoCH' || params.fvgType === 'BULLISH_FVG'
+            ? 'BUY'
+            : params.chochDirection === 'BEARISH_CHoCH' || params.fvgType === 'BEARISH_FVG'
+              ? 'SELL'
+              : 'HOLD',
+        fvgValidityScore: params.fvgDetected ? 82 : 45,
+        chochCredibilityScore: params.chochDetected ? 84 : 42,
+        fvgRationale: params.fvgDetected
+          ? `Live OHLCV ${params.fvgType} spanning ${params.fvgLow}-${params.fvgHigh} (mid ${params.fvgMidpoint}) tracked against WS SSOT ${params.mid}.`
+          : `No active 3-bar FVG imbalance inside immediate WS OHLCV lookback for ${params.symbol}.`,
+        chochRationale: params.chochDetected
+          ? `Live ${params.chochDirection} break anchored at ${params.chochBreakLevel}.`
+          : `Consolidation — awaiting displaced structural CHoCH break on ${params.symbol}.`,
+        recommendedEntryTrigger: params.mid,
+        confidence: params.fvgDetected && params.chochDetected ? 84 : params.fvgDetected || params.chochDetected ? 74 : 52,
+        unifiedSummary: params.fallbackSummary,
+      },
+      timeoutMs: 10000,
     });
   }
 }

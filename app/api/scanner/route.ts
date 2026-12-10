@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SwarmCoordinator } from '@/lib/agents/SwarmCoordinator';
 import { executionPreTradeGuards } from '@/lib/governance/ExecutionPreTradeGuards';
-import { RealMarketDataService } from '@/lib/realMarketDataService';
-import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { institutionalWsFeedRouter } from '@/lib/streaming/InstitutionalWsFeedRouter';
+import { hydrateServerAllQuotes } from '@/lib/serverMarketHydrator';
+import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import { MarketSegment } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -19,19 +20,24 @@ export async function GET(req: NextRequest) {
       rawSegment === 'CRYPTO_EQUITIES'
     ) ? (rawSegment as MarketSegment) : undefined;
 
-    // Refresh authoritative live TradingView Global + India quotes before scanning multi-asset matrix
+    // Derive quotes strictly from Terminal WebSocket SSOT (no independent downstream quote polling)
     try {
-      const liveQuotes = await RealMarketDataService.fetchTradingViewQuotes();
-      if (liveQuotes.size > 0) {
-        LiveMarketFeedManager.updateLiveQuotes(Array.from(liveQuotes.values()));
+      const wsTicks = institutionalWsFeedRouter.getAllLiveTicks();
+      const anyStale = wsTicks.length === 0 || wsTicks.every((t) => t.provider === 'SSOT_ANCHOR');
+      if (anyStale) {
+        await hydrateServerAllQuotes();
       }
     } catch {
-      // Proceed cleanly with latest canonical quotes if upstream briefly fails
+      // Proceed cleanly with latest canonical WS SSOT snapshot
     }
 
     const coordinator = new SwarmCoordinator();
     const opportunities = coordinator.scanAllOpportunities(segment);
-    const guardsSummary = executionPreTradeGuards.evaluateAllGuards(opportunities[0]?.pair || 'XAU/USD');
+    const primaryPair = opportunities[0]?.pair || 'XAU/USD';
+    const [guardsSummary, structureParity] = await Promise.all([
+      Promise.resolve(executionPreTradeGuards.evaluateAllGuards(primaryPair)),
+      geminiStructureReasoningEngine.getSynchronizedEvaluation({ symbol: primaryPair, timeframe: '1h' }),
+    ]);
 
     return NextResponse.json({
       success: true,
@@ -41,6 +47,7 @@ export async function GET(req: NextRequest) {
         totalPairsScanned: opportunities.length,
         opportunities,
         guardsSummary,
+        structureParity,
       },
     });
   } catch (error: any) {
