@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { communityChatEngine } from '@/lib/research/CommunityChatEngine';
 import { liveChartTelemetryService } from '@/lib/research/LiveChartTelemetryService';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export async function GET(req: NextRequest) {
   try {
@@ -94,6 +95,29 @@ export async function POST(req: NextRequest) {
       badges: badges || ['COMMUNITY'],
     });
 
+    const livePriceForChat =
+      chartContext?.livePrice ||
+      (await liveChartTelemetryService.fetchLiveChartTelemetry(resolved.symbol, chartContext?.timeframe || '1h').then((c) => c.livePrice).catch(() => 0));
+
+    const aiReply = await geminiBackendClient.synthesizeChatAssistantReply({
+      symbol: resolved.symbol,
+      livePrice: livePriceForChat,
+      timeframe: chartContext?.timeframe || '1h',
+      userMessage: message,
+      rsi14: chartContext?.indicatorReadings?.rsi14,
+      changePercent: chartContext?.changePercent,
+    });
+
+    const copilotMessage = aiReply.geminiPowered
+      ? communityChatEngine.dispatchUserMessage({
+          symbol: resolved.symbol,
+          username: 'QRI Gemini Copilot',
+          message: aiReply.data.replyMessage,
+          sentiment: aiReply.data.sentiment,
+          badges: ['AI_COPILOT', 'GEMINI_BACKEND'],
+        })
+      : null;
+
     const transcript = communityChatEngine.getBufferedTranscript(
       resolved.symbol,
       chartContext?.livePrice
@@ -103,7 +127,15 @@ export async function POST(req: NextRequest) {
       success: true,
       symbol: resolved.symbol,
       message: dispatched,
+      copilotReply: copilotMessage,
       transcript,
+      geminiTelemetry: {
+        geminiPowered: aiReply.geminiPowered,
+        model: aiReply.model,
+        interactionId: aiReply.interactionId,
+        latencyMs: aiReply.latencyMs,
+        usage: aiReply.usage,
+      },
     });
   } catch (err: any) {
     return NextResponse.json(

@@ -14,6 +14,7 @@ import {
   VisionStrategyId,
 } from '@/lib/research/VisionStrategiesEngine';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -66,12 +67,37 @@ export async function GET(req: NextRequest) {
       livePrice: hydrated.livePrice || payload.telemetry?.currentPrice,
     });
 
+    const geminiVision = await geminiBackendClient.synthesizeVisionAtlasNarrative({
+      symbol,
+      timeframe,
+      livePrice: payload.telemetry?.currentPrice || hydrated.livePrice,
+      bias: payload.telemetry?.directionalBias || 'NEUTRAL',
+      compositeScore: payload.multiFactorConfluence?.compositeScore || 75,
+      grade: payload.multiFactorConfluence?.grade || 'A',
+      entry: payload.executionBlueprint?.recommendedEntry || payload.telemetry?.currentPrice,
+      stopLoss: payload.executionBlueprint?.hardStopLoss || payload.telemetry?.currentPrice,
+      takeProfit1: payload.executionBlueprint?.takeProfit1 || payload.telemetry?.currentPrice,
+      fallbackSummary: payload.marketReport?.executiveSummary || '',
+    });
+
+    if (geminiVision.geminiPowered && payload.marketReport) {
+      payload.marketReport.executiveSummary = `${geminiVision.data.executiveSummary} (${geminiVision.data.confluenceInsight})`;
+    }
+
     return NextResponse.json({
       success: true,
       accessPass: getVisionTwoMonthAccessPass(),
       data: payload,
       strategyEvaluation,
       scenarioProjection,
+      geminiTelemetry: {
+        geminiPowered: geminiVision.geminiPowered,
+        model: geminiVision.model,
+        interactionId: geminiVision.interactionId,
+        latencyMs: geminiVision.latencyMs,
+        usage: geminiVision.usage,
+        insights: geminiVision.data,
+      },
     });
   } catch (error: any) {
     return NextResponse.json(

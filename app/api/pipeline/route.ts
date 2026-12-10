@@ -3,6 +3,7 @@ import { sevenStagePipelineEngine } from '@/lib/sevenStagePipelineEngine';
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,9 +22,28 @@ export async function GET(req: NextRequest) {
       providedCandles: hydrated.candles.length > 0 ? hydrated.candles : undefined,
     });
 
+    const dir = result.stage7?.actionableTradeDirective?.action || 'HOLD';
+    const entry = hydrated.livePrice || result.stage7?.actionableTradeDirective?.entryPrice || 0;
+    const geminiPipe = await geminiBackendClient.synthesizePipelineAndCycle({
+      module: 'SEVEN_STAGE_PIPELINE',
+      symbol: pair,
+      timeframe: hydrated.timeframe,
+      livePrice: entry,
+      decision: dir,
+      fallbackNote: `7-Stage Pipeline completed on ${pair} with decision ${dir}.`,
+    });
+
     return NextResponse.json({
       success: true,
       data: result,
+      geminiTelemetry: {
+        geminiPowered: geminiPipe.geminiPowered,
+        model: geminiPipe.model,
+        interactionId: geminiPipe.interactionId,
+        latencyMs: geminiPipe.latencyMs,
+        usage: geminiPipe.usage,
+        insights: geminiPipe.data,
+      },
       timestamp: new Date().toISOString(),
     });
   } catch (error: any) {

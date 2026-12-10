@@ -54,15 +54,13 @@ export async function hydrateServerSymbolFeed(
   }
 
   try {
-    const { candles, livePrice, dataSource } = await RealMarketDataService.fetchRealLiveCandles(
-      matchedPair,
-      tf,
-      count
-    );
+    const [{ candles, livePrice, dataSource }, quotes] = await Promise.all([
+      RealMarketDataService.fetchRealLiveCandles(matchedPair, tf, count),
+      RealMarketDataService.fetchTradingViewQuotes([matchedPair]),
+    ]);
     if (candles.length > 0) {
       LiveMarketFeedManager.setCanonicalFeed(matchedPair, tf, candles);
     }
-    const quotes = await RealMarketDataService.fetchTradingViewQuotes([matchedPair]);
     const quote = quotes.get(matchedPair);
     if (quote && quote.price > 0) {
       LiveMarketFeedManager.updateLiveQuotes([quote]);

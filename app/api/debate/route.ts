@@ -5,6 +5,7 @@ import { BASE_PRICES } from '@/lib/marketData';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -69,6 +70,20 @@ export async function POST(req: NextRequest) {
     let result = coordinator.runConsensus(pair, timeframe, activeCandles, scenarioInput);
     result = LiveMarketFeedManager.calibrateSwarmConsensus(result, authoritativeSpot);
 
+    const geminiDebate = await geminiBackendClient.synthesizeDebateVerdict({
+      symbol: pair,
+      timeframe,
+      livePrice: authoritativeSpot,
+      consensusDirection: result.consensusDirection,
+      confidence: result.overallConfidence,
+      scenarioPrompt: typeof scenarioInput === 'string' ? scenarioInput : JSON.stringify(scenarioInput || 'Baseline Market Conditions'),
+      fallbackSummary: result.debateSynthesis?.consensusVerdict || result.unifiedDecision?.summary || '',
+    });
+
+    if (geminiDebate.geminiPowered && result.debateSynthesis) {
+      result.debateSynthesis.consensusVerdict = `${geminiDebate.data.debateSummary} — CRO: ${geminiDebate.data.croVerdict}`;
+    }
+
     return NextResponse.json({
       success: true,
       data: {
@@ -83,6 +98,14 @@ export async function POST(req: NextRequest) {
         confidence: result.overallConfidence,
         priceThresholds: result.debateSynthesis?.priceThresholds,
         executionSignal: result.executionSignal,
+        geminiTelemetry: {
+          geminiPowered: geminiDebate.geminiPowered,
+          model: geminiDebate.model,
+          interactionId: geminiDebate.interactionId,
+          latencyMs: geminiDebate.latencyMs,
+          usage: geminiDebate.usage,
+          insights: geminiDebate.data,
+        },
       },
     });
   } catch (error: any) {

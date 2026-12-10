@@ -4,6 +4,7 @@ import { CurrencyPair, TimeFrame, Candle } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -86,10 +87,36 @@ export async function POST(req: NextRequest) {
       500
     );
 
+    const aiSynthesis = await geminiBackendClient.synthesizeSwarmDecision({
+      symbol: pair,
+      timeframe,
+      livePrice,
+      direction: result.consensusDirection,
+      grade: result.confluenceGrade,
+      confidence: result.overallConfidence,
+      entry: result.executionSignal.entry,
+      stopLoss: result.executionSignal.stopLoss,
+      takeProfit: result.executionSignal.takeProfit,
+      riskReward: result.executionSignal.riskReward,
+      fallbackSummary: result.unifiedDecision?.summary || '',
+    });
+
+    if (aiSynthesis.geminiPowered && result.unifiedDecision) {
+      result.unifiedDecision.summary = `${aiSynthesis.data.executiveThesis} (${aiSynthesis.data.institutionalDirective})`;
+    }
+
     return NextResponse.json({
       success: true,
       data: {
         ...result,
+        geminiTelemetry: {
+          geminiPowered: aiSynthesis.geminiPowered,
+          model: aiSynthesis.model,
+          interactionId: aiSynthesis.interactionId,
+          latencyMs: aiSynthesis.latencyMs,
+          usage: aiSynthesis.usage,
+          insights: aiSynthesis.data,
+        },
         parityGuardrail: {
           verified: guardrailCheck.valid,
           livePrice,

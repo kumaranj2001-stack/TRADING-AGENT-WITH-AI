@@ -5,6 +5,7 @@ import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { BASE_PRICES } from '@/lib/marketData';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,10 +34,35 @@ export async function GET(req: NextRequest) {
     await hydrateCanonicalFeed(symbol, timeframe);
     const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, undefined, timeframe);
 
+    const geminiResearch = await geminiBackendClient.synthesizeResearchReport({
+      symbol: report.symbol,
+      timeframe,
+      livePrice: report.brief.pricing.currentPrice,
+      signal: report.signal,
+      grade: report.grade,
+      compositeScore: report.compositeScore,
+      entry: report.technical.tradePlan.entryZone.min,
+      stopLoss: report.technical.tradePlan.stopLoss.price,
+      takeProfit1: report.technical.tradePlan.target1.price,
+      fallbackThesis: report.thesis.executiveThesis || '',
+    });
+
+    if (geminiResearch.geminiPowered) {
+      report.thesis.executiveThesis = geminiResearch.data.executiveThesis;
+    }
+
     return NextResponse.json({
       success: true,
       symbol: report.symbol,
       report,
+      geminiTelemetry: {
+        geminiPowered: geminiResearch.geminiPowered,
+        model: geminiResearch.model,
+        interactionId: geminiResearch.interactionId,
+        latencyMs: geminiResearch.latencyMs,
+        usage: geminiResearch.usage,
+        insights: geminiResearch.data,
+      },
     });
   } catch (err: any) {
     return NextResponse.json(
@@ -56,10 +82,35 @@ export async function POST(req: NextRequest) {
     await hydrateCanonicalFeed(symbol, timeframe);
     const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, chartContext, timeframe);
 
+    const geminiResearch = await geminiBackendClient.synthesizeResearchReport({
+      symbol: report.symbol,
+      timeframe,
+      livePrice: report.brief.pricing.currentPrice,
+      signal: report.signal,
+      grade: report.grade,
+      compositeScore: report.compositeScore,
+      entry: report.technical.tradePlan.entryZone.min,
+      stopLoss: report.technical.tradePlan.stopLoss.price,
+      takeProfit1: report.technical.tradePlan.target1.price,
+      fallbackThesis: report.thesis.executiveThesis || '',
+    });
+
+    if (geminiResearch.geminiPowered) {
+      report.thesis.executiveThesis = geminiResearch.data.executiveThesis;
+    }
+
     return NextResponse.json({
       success: true,
       symbol: report.symbol,
       report,
+      geminiTelemetry: {
+        geminiPowered: geminiResearch.geminiPowered,
+        model: geminiResearch.model,
+        interactionId: geminiResearch.interactionId,
+        latencyMs: geminiResearch.latencyMs,
+        usage: geminiResearch.usage,
+        insights: geminiResearch.data,
+      },
     });
   } catch (err: any) {
     return NextResponse.json(

@@ -11,6 +11,7 @@ import { PDF_MACRO_CATALYST_RULES, PDF_MANUAL_METADATA } from '@/lib/macroPdfRul
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair, MacroCatalystCategory } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -205,9 +206,38 @@ export async function POST(req: NextRequest) {
       };
     }
 
+    const geminiMacro = !forceUnconfirmed
+      ? await geminiBackendClient.synthesizeMacroPrediction({
+          symbol,
+          eventId,
+          eventTitle: report.catalystEvent?.title || eventId,
+          signal: report.signal,
+          confidenceScore: report.confidenceScore,
+          entry: report.structuralTradePlan?.recommendedEntry || hydrated.livePrice,
+          stopLoss: report.structuralTradePlan?.hardStopLoss || hydrated.livePrice,
+          fallbackNarrative: report.preEventPrediction?.predictiveThesis || report.statusDescription,
+        })
+      : null;
+
+    if (geminiMacro?.geminiPowered && report.preEventPrediction) {
+      report.preEventPrediction.predictiveThesis = geminiMacro.data.predictiveRationale;
+    }
+
     return NextResponse.json({
       success: true,
       data: report,
+      ...(geminiMacro
+        ? {
+            geminiTelemetry: {
+              geminiPowered: geminiMacro.geminiPowered,
+              model: geminiMacro.model,
+              interactionId: geminiMacro.interactionId,
+              latencyMs: geminiMacro.latencyMs,
+              usage: geminiMacro.usage,
+              insights: geminiMacro.data,
+            },
+          }
+        : {}),
     });
   } catch (error: any) {
     return NextResponse.json(

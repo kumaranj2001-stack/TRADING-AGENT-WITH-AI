@@ -16,6 +16,7 @@ import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { BASE_PRICES } from '@/lib/marketData';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
+import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -140,7 +141,27 @@ export async function POST(req: NextRequest) {
           typeof body.sentiment === 'number' ? body.sentiment : Number(derivedSentiment.toFixed(3))
         );
 
-        return NextResponse.json({ success: true, trace });
+        const geminiCycle = await geminiBackendClient.synthesizePipelineAndCycle({
+          module: 'AUTONOMOUS_ECOSYSTEM',
+          symbol,
+          timeframe,
+          livePrice: currentPrice,
+          decision: trace.consensusResult?.finalDirection || 'HOLD',
+          fallbackNote: `Directed graph cycle executed for ${symbol} (${timeframe}).`,
+        });
+
+        return NextResponse.json({
+          success: true,
+          trace,
+          geminiTelemetry: {
+            geminiPowered: geminiCycle.geminiPowered,
+            model: geminiCycle.model,
+            interactionId: geminiCycle.interactionId,
+            latencyMs: geminiCycle.latencyMs,
+            usage: geminiCycle.usage,
+            insights: geminiCycle.data,
+          },
+        });
       }
 
       case 'TRIGGER_REFLECTION': {

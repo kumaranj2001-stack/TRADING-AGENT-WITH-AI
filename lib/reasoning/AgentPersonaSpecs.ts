@@ -19,7 +19,7 @@ export type AgentRoleType =
 export interface FineTunedModelSpecification {
   role: AgentRoleType;
   modelIdentifier: string;
-  baseArchitecture: string; // e.g., 'Gemini-1.5-Pro-Finance-FT' or 'Llama-3.3-70B-Quant-Instruct'
+  baseArchitecture: string; // e.g., 'gemini-3.5-flash-lite' or 'gemini-4-hydrogen'
   fineTuningMethodology: {
     sftDatasetSize: string; // e.g., '62,000 Curated Institutional Order Flow & Macro Transcripts'
     rlaifObjective: string; // e.g., 'Reward Model calibrated to Brier Score < 0.04 and Risk-Adjusted Sharpe > 2.8'

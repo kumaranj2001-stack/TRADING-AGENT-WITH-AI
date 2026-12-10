@@ -193,7 +193,7 @@ export class PreEventDeepResearchEngine {
 
   private constructor() {
     this.rssParser = new Parser({
-      timeout: 3500,
+      timeout: 2400,
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; QRI-Institutional-Research/2.0)',
         Accept: 'application/rss+xml, application/xml, text/xml, application/json',
@@ -240,18 +240,18 @@ export class PreEventDeepResearchEngine {
 
     if (typeof window === 'undefined') {
       // Refresh unified RSS & Calendar pipelines concurrently with direct central bank & wire probes
-      await Promise.allSettled([
-        realTimeNewsEngine.fetchLiveRssForSymbol(symbol),
-        macroCalendarIngestionEngine.refreshMultiPortalAggregation(),
-      ]);
-
-      const probeResults = await Promise.all(
-        VALIDATED_PROBE_TARGETS.map(async (target) => {
-          const t0 = performance.now();
-          if (target.kind === 'FF_JSON') {
-            try {
-              const res = await fetch(target.url, {
-                signal: AbortSignal.timeout(3500),
+      const [, probeResults] = await Promise.all([
+        Promise.allSettled([
+          realTimeNewsEngine.fetchLiveRssForSymbol(symbol),
+          macroCalendarIngestionEngine.refreshMultiPortalAggregation(),
+        ]),
+        Promise.all(
+          VALIDATED_PROBE_TARGETS.map(async (target) => {
+            const t0 = performance.now();
+            if (target.kind === 'FF_JSON') {
+              try {
+                const res = await fetch(target.url, {
+                  signal: AbortSignal.timeout(2400),
                 headers: { Accept: 'application/json' },
                 cache: 'no-store',
               });
@@ -403,9 +403,10 @@ export class PreEventDeepResearchEngine {
               },
               headlines: [],
             };
-          }
-        })
-      );
+            }
+          })
+        ),
+      ]);
 
       for (const r of probeResults) {
         probeTelemetry.push(r.probe);

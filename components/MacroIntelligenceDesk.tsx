@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Zap,
   Globe,
@@ -91,9 +91,11 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
   const [sentimentShiftThreshold, setSentimentShiftThreshold] = useState<number>(35.0);
   const [activeDeskViewTab, setActiveDeskViewTab] = useState<'OVERVIEW' | 'TELEMETRY_PIPELINE' | 'HISTORICAL_TICK_STUDY' | 'ENTITY_DICTIONARY'>('OVERVIEW');
   const [isVolatilityMaskActive, setIsVolatilityMaskActive] = useState<boolean>(true);
+  const mountFetchAbortRef = useRef<AbortController | null>(null);
 
   // Trigger Immediate On-Demand Live Pre-Event Online Research Scan (Central Banks + Forex Factory + Wires)
   const handleTriggerDeepScrape = async () => {
+    mountFetchAbortRef.current?.abort();
     setIsDeepScraping(true);
     setDeepScrapeNotice(`Polling Central Bank Portals, Forex Factory JSON & Financial Wires for ${selectedPair}...`);
     try {
@@ -212,6 +214,7 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
 
   // Immediate Real-Time Online Research + PDF Rule + Structural SL/TP Generation (Zero Artificial Delays)
   const handleGenerateReport = async (forceUnconfirmed: boolean = false) => {
+    mountFetchAbortRef.current?.abort();
     setIsGenerating(true);
     setGenerationStep(
       forceUnconfirmed
@@ -253,7 +256,9 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
 
   // Instant baseline preview + race-guarded live online pre-event synthesis on selection change
   useEffect(() => {
+    mountFetchAbortRef.current?.abort();
     const controller = new AbortController();
+    mountFetchAbortRef.current = controller;
     const preview = macroIntelligenceEngine.generateMacroIntelligenceReport(selectedEventId, selectedPair);
     setActiveReport(preview);
 
@@ -268,13 +273,18 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
     })
       .then((r) => r.json())
       .then((json) => {
-        if (json?.success && json.data) {
+        if (!controller.signal.aborted && json?.success && json.data) {
           setActiveReport(json.data);
         }
       })
       .catch(() => {});
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (mountFetchAbortRef.current === controller) {
+        mountFetchAbortRef.current = null;
+      }
+    };
   }, [selectedEventId, selectedPair]);
 
   // Export Report as JSON
