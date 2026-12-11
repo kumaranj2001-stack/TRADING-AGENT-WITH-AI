@@ -55,6 +55,7 @@ import { executionPreTradeGuards } from '../governance/ExecutionPreTradeGuards';
 import { backtestDeploymentGate } from '../governance/BacktestDeploymentGate';
 import { RealMarketDataService } from '../realMarketDataService';
 import { unifiedEventBus } from '../unifiedEventBus';
+import { orderFlowEngine } from '../orderFlowEngine';
 
 export class SwarmCoordinator {
   private technicalAnalyst: TechnicalAnalystAgent;
@@ -797,7 +798,12 @@ export class SwarmCoordinator {
       }
     }
 
-    const calcDirection: 'BUY' | 'SELL' = activeDirection === 'SELL' ? 'SELL' : 'BUY';
+    const calcDirection: 'BUY' | 'SELL' =
+      activeDirection === 'SELL' ||
+      technical.bias.includes('SELL') ||
+      risk.action === 'SELL'
+        ? 'SELL'
+        : 'BUY';
 
     // 🛡️ Absolute Capital Preservation Gating & Order Book Liquidity Wall Anchoring
     // Mathematically calculates dynamic Stop Loss and Take Profit anchored strictly behind
@@ -834,33 +840,34 @@ export class SwarmCoordinator {
           : currentPrice;
 
     if (!isEntryLocked) {
-      const tightExecutionPlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
+      // Anchor exact single-price entry, SL, and single target strictly to live Order Flow (Session POC/VAH/VAL)
+      const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
         symbol: pair,
         direction: calcDirection,
-        proposedEntry: liveExecutableRate,
-        proposedStopLoss: finalStopLoss,
-        proposedTakeProfit1: finalTakeProfit,
-        customSpotPrice: currentPrice,
-        customBid: canonicalBidAsk.bid,
-        customAsk: canonicalBidAsk.ask,
-        strictExecutableLock: true,
+        livePrice: liveExecutableRate,
+        timeframe,
+        candles: marketCandles,
+        minRiskReward: 3.0,
       });
-      calculatedEntry = tightExecutionPlan.entryPrice;
-      finalStopLoss = tightExecutionPlan.stopLoss;
-      finalTakeProfit = tightExecutionPlan.takeProfit1;
-      finalRiskReward = tightExecutionPlan.riskRewardRatio;
+      calculatedEntry = ofCreds.entryPrice;
+      finalStopLoss = ofCreds.stopLoss;
+      finalTakeProfit = ofCreds.takeProfit;
+      finalRiskReward = ofCreds.riskRewardRatio;
 
-      // Align individual desk thresholds strictly to the locked executable entry rate (eradicates desk drift)
+      // Align individual desk thresholds strictly to the Order Flow single-price entry & single target
       technical.suggestedEntry = calculatedEntry;
       technical.suggestedStopLoss = finalStopLoss;
       technical.suggestedTakeProfit = finalTakeProfit;
       risk.parameters.entryPrice = calculatedEntry;
       risk.parameters.stopLoss = finalStopLoss;
       risk.parameters.takeProfit1 = finalTakeProfit;
+      risk.parameters.takeProfit2 = finalTakeProfit;
+      risk.parameters.riskRewardRatio = finalRiskReward;
       if (debateOutcome.synthesis?.priceThresholds) {
         debateOutcome.synthesis.priceThresholds.entryPrice = calculatedEntry;
         debateOutcome.synthesis.priceThresholds.stopLoss = finalStopLoss;
         debateOutcome.synthesis.priceThresholds.takeProfit = finalTakeProfit;
+        debateOutcome.synthesis.priceThresholds.riskRewardRatio = finalRiskReward;
       }
     }
 
@@ -889,7 +896,7 @@ export class SwarmCoordinator {
       direction: calcDirection,
       maxDrawdownLimitPercent: 3.0,
       minAllowedRiskReward: minRequiredRR,
-      minAllowedWinProbability: 48,
+      minAllowedWinProbability: 60,
     });
 
     // 🌐 Real-Time Telemetry Bridge & Strict Trend Gate Verification:
@@ -942,7 +949,7 @@ export class SwarmCoordinator {
       capitalPreservationGate,
     });
 
-    // 🛡️ Pre-Execution Active Failure Filter (Cross-referencing 1051st+ Operative Rules)
+    // 🛡️ Pre-Execution Active Failure Filter (Cross-referencing 1455th+ Dynamic Operative Rules)
     const preExecutionFilter = diagnosticReasoningEngine.crossReferenceSetup({
       symbol: pair,
       direction: calcDirection,
@@ -979,7 +986,7 @@ export class SwarmCoordinator {
           !unifiedMtfValidation.authorized ||
           !mtfAligned ||
           !orderFlowConfirmed ||
-          overallConfidence < 62 ||
+          overallConfidence < 60 ||
           finalRiskReward < minRequiredRR ||
           risk.verdict === 'VETOED' ||
           !riskWorkflowCompleted ||
@@ -1063,9 +1070,11 @@ export class SwarmCoordinator {
     }
 
     if (!isEntryLocked) {
+      // Always enforce directional SL/TP invariants for the underlying directional bias (calcDirection),
+      // even when hardGateBlocked emits 'HOLD' (prevents SELL previews showing TP > spot & SL < spot).
       const invValidated = validateDirectionalInvariants({
         symbol: pair,
-        direction: finalEmittedDirection,
+        direction: calcDirection,
         entry: calculatedEntry,
         stopLoss: finalStopLoss,
         takeProfit: finalTakeProfit,
@@ -1076,6 +1085,15 @@ export class SwarmCoordinator {
       finalStopLoss = invValidated.stopLoss;
       finalTakeProfit = invValidated.takeProfit;
       finalRiskReward = finalEmittedDirection === 'HOLD' ? 0 : invValidated.rrRatio;
+      risk.parameters.entryPrice = calculatedEntry;
+      risk.parameters.stopLoss = finalStopLoss;
+      risk.parameters.takeProfit1 = finalTakeProfit;
+      risk.parameters.takeProfit2 = finalTakeProfit;
+      if (debateOutcome.synthesis?.priceThresholds) {
+        debateOutcome.synthesis.priceThresholds.entryPrice = calculatedEntry;
+        debateOutcome.synthesis.priceThresholds.stopLoss = finalStopLoss;
+        debateOutcome.synthesis.priceThresholds.takeProfit = finalTakeProfit;
+      }
     } else if (existingLatched) {
       calculatedEntry = existingLatched.anchoredEntryPrice;
       finalStopLoss = existingLatched.anchoredStopLoss;
@@ -1374,24 +1392,39 @@ export class SwarmCoordinator {
       const rawSl = sig?.stopLoss && sig.stopLoss !== entryPrice ? sig.stopLoss : risk.parameters.stopLoss;
       const rawTp = sig?.takeProfit && sig.takeProfit !== entryPrice ? sig.takeProfit : risk.parameters.takeProfit1;
 
-      const fallbackDist = Math.max(12 * pip, entryPrice * 0.004);
       const rawBias = (sig?.direction ?? result.consensusDirection) !== 'HOLD'
         ? (sig?.direction ?? result.consensusDirection)
         : tech.bias.includes('SELL') || risk.action === 'SELL'
         ? 'SELL'
         : 'BUY';
-      const projectedSl =
-        rawSl && rawSl > 0 && rawSl !== entryPrice
-          ? Number(rawSl.toFixed(decimals))
-          : Number((rawBias === 'SELL' ? entryPrice + fallbackDist : entryPrice - fallbackDist).toFixed(decimals));
-      const projectedTp =
-        rawTp && rawTp > 0 && rawTp !== entryPrice
-          ? Number(rawTp.toFixed(decimals))
-          : Number((rawBias === 'SELL' ? entryPrice - fallbackDist * 3.1 : entryPrice + fallbackDist * 3.1).toFixed(decimals));
+      const ofPairPlan = orderFlowEngine.deriveOrderFlowTradeCredentials({
+        symbol: pair,
+        direction: rawBias,
+        livePrice: entryPrice,
+        timeframe: '1h',
+        minRiskReward: 3.0,
+      });
 
-      const slDistance = Math.max(4 * pip, Math.abs(entryPrice - projectedSl));
-      const tpDistance = Math.max(6 * pip, Math.abs(projectedTp - entryPrice));
-      const rr = Number((sig?.rrRatio && sig.rrRatio > 0 ? sig.rrRatio : tpDistance / slDistance).toFixed(2));
+      const hasValidRawSl =
+        rawSl && rawSl > 0 && rawSl !== entryPrice && (rawBias === 'SELL' ? rawSl > entryPrice : rawSl < entryPrice);
+      const hasValidRawTp =
+        rawTp && rawTp > 0 && rawTp !== entryPrice && (rawBias === 'SELL' ? rawTp < entryPrice : rawTp > entryPrice);
+
+      const projectedSl = hasValidRawSl ? Number(rawSl.toFixed(decimals)) : ofPairPlan.stopLoss;
+      const projectedTp = hasValidRawTp ? Number(rawTp.toFixed(decimals)) : ofPairPlan.takeProfit;
+
+      // Use exact SL & TP distances (never clamp slDistance up to 4 * pip, which distorted USD/INR 92.661/92.659/92.667 3.0:1 into 1.5:1)
+      const minTick = Math.pow(10, -decimals);
+      const slDistance = Math.max(minTick, Math.abs(entryPrice - projectedSl));
+      const tpDistance = Math.max(minTick, Math.abs(projectedTp - entryPrice));
+      const computedRr = Number((tpDistance / slDistance).toFixed(2));
+      const rr = Number((sig?.rrRatio && sig.rrRatio > 0 ? sig.rrRatio : computedRr).toFixed(2));
+
+      // Enforce >=60% conviction gate on executable status
+      if (actionableConvictionScore < 60 && (status === 'EXECUTABLE_HIGH_CONVICTION' || status === 'EXECUTABLE_TIERED_CONVICTION')) {
+        status = 'MONITORING_PULLBACK';
+        statusLabel = 'Monitoring Pullback';
+      }
       // Deterministic single-point entry trigger (no min-max entry range bands)
       const entryZoneMin = entryPrice;
       const entryZoneMax = entryPrice;
@@ -1537,18 +1570,19 @@ export class SwarmCoordinator {
       }
     }
 
-    // Strict Mathematical Invariant & Tight Variance Enforcement via SSOT Anchor
-    const tightDebatePlan = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
+    // Strict Order Flow Exact Single-Price Entry & Single-Target Invariant for Debate Thresholds
+    const ofDebateCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
       symbol: pair,
       direction: dominantSide,
-      proposedEntry: price,
-      proposedStopLoss: debatedStopLoss,
-      proposedTakeProfit1: debatedTakeProfit,
-      customSpotPrice: price,
+      livePrice: price,
+      timeframe,
+      candles,
+      minRiskReward: 3.0,
     });
-    debatedStopLoss = tightDebatePlan.stopLoss;
-    debatedTakeProfit = tightDebatePlan.takeProfit1;
-    debatedRiskReward = tightDebatePlan.riskRewardRatio;
+    const debateEntryPrice = ofDebateCreds.entryPrice;
+    debatedStopLoss = ofDebateCreds.stopLoss;
+    debatedTakeProfit = ofDebateCreds.takeProfit;
+    debatedRiskReward = ofDebateCreds.riskRewardRatio;
 
     const confidenceDelta = scenarioContext ? (debatedConfidence - baselineConfidence) : 0;
     const riskRewardDelta = scenarioContext ? Number((debatedRiskReward - baselineRiskReward).toFixed(2)) : 0;
@@ -1582,7 +1616,7 @@ export class SwarmCoordinator {
     let executionAction: 'MAINTAIN' | 'SCALE_DOWN' | 'TIGHTEN_STOPS' | 'CLOSE_NOW' | 'HEDGE' = 'MAINTAIN';
     let urgency: 'IMMEDIATE' | 'NEXT_BAR' | 'MONITOR' = 'MONITOR';
 
-    if (risk.verdict === 'VETOED' || divergenceSeverity === 'CRITICAL') {
+    if (risk.verdict === 'VETOED' || divergenceSeverity === 'CRITICAL' || debatedConfidence < 60 || overallConfidence < 60) {
       directive = 'STRATEGIC_EXIT';
       executionAction = 'CLOSE_NOW';
       urgency = 'IMMEDIATE';
@@ -1596,39 +1630,43 @@ export class SwarmCoordinator {
       urgency = 'MONITOR';
     }
 
-    // Query Knowledge Engine for Opposing Rules from 1,050+ Technical and 1,050+ Fundamental Rule Bases across 8 Orthogonal Families
+    // Query Knowledge Engine for Opposing Rules (strictly disjoint IDs & >=60% WR)
     const opposingRuleSets = knowledgeEngine.getOpposingRules(segment, dominantSide);
 
     // Primary Supporting Technical Rule
-    const techSupportRule = tech.topMatchedRules[0] || opposingRuleSets.supportingTech[0] || {
-      id: 'TECH-SMC-014',
-      ruleName: `${dominantSide === 'BUY' ? 'Bullish' : 'Bearish'} Order Block Institutional Entry Protocol`,
-      category: 'TECHNICAL',
-      subcategory: 'SMC: Order Block',
-      marketScope: 'GLOBAL',
-      expectedWinRate: 78.4,
-      confidenceWeight: 9,
-      signalAction: dominantSide,
-      conditionDescription: 'Displacement into unmitigated institutional order block with Break of Structure',
-      invalidationCriteria: 'Candle body close beyond rejection wick boundary',
-    };
+    const techSupportRule =
+      tech.topMatchedRules.find(r => r.expectedWinRate >= 60 && r.signalAction.includes(dominantSide) && !r.signalAction.includes(opposingSide)) ||
+      opposingRuleSets.supportingTech[0] || {
+        id: 'TECH-SMC-014',
+        ruleName: `${dominantSide === 'BUY' ? 'Bullish' : 'Bearish'} Order Block Institutional Entry Protocol`,
+        category: 'TECHNICAL',
+        subcategory: 'SMC: Order Block',
+        marketScope: 'GLOBAL',
+        expectedWinRate: 78.4,
+        confidenceWeight: 9,
+        signalAction: dominantSide,
+        conditionDescription: 'Displacement into unmitigated institutional order block with Break of Structure',
+        invalidationCriteria: 'Candle body close beyond rejection wick boundary',
+      };
 
     // Primary Supporting Fundamental Rule
-    const fundSupportRule = fund.topMatchedRules[0] || opposingRuleSets.supportingFund[0] || {
-      id: 'FUND-CB-019',
-      ruleName: `Central Bank Policy Divergence & Sovereign Yield Spread Strategy`,
-      category: 'FUNDAMENTAL',
-      subcategory: 'Central Banks',
-      marketScope: 'GLOBAL',
-      expectedWinRate: 80.5,
-      confidenceWeight: 9,
-      signalAction: dominantSide,
-      conditionDescription: 'Real rate differential expansion favoring sovereign currency reserves',
-      invalidationCriteria: 'Surprise emergency rate modification or forward guidance pivot',
-    };
+    const fundSupportRule =
+      fund.topMatchedRules.find(r => r.expectedWinRate >= 60 && r.signalAction.includes(dominantSide) && !r.signalAction.includes(opposingSide)) ||
+      opposingRuleSets.supportingFund[0] || {
+        id: 'FUND-CB-019',
+        ruleName: `Central Bank Policy Divergence & Sovereign Yield Spread Strategy`,
+        category: 'FUNDAMENTAL',
+        subcategory: 'Central Banks',
+        marketScope: 'GLOBAL',
+        expectedWinRate: 80.5,
+        confidenceWeight: 9,
+        signalAction: dominantSide,
+        conditionDescription: 'Real rate differential expansion favoring sovereign currency reserves',
+        invalidationCriteria: 'Surprise emergency rate modification or forward guidance pivot',
+      };
 
-    // Opposing Technical Rule (Counter-Argument)
-    const techOpposeRule = opposingRuleSets.opposingTech[0] || {
+    // Opposing Technical Rule (Counter-Argument — guaranteed disjoint from supporting rule)
+    const techOpposeRule = opposingRuleSets.opposingTech.find(r => r.id !== techSupportRule.id) || {
       id: 'TECH-MOM-042',
       ruleName: `${opposingSide === 'BUY' ? 'Bullish' : 'Bearish'} Momentum Divergence & Counter-Trend Exhaustion`,
       category: 'TECHNICAL',
@@ -1641,8 +1679,8 @@ export class SwarmCoordinator {
       invalidationCriteria: 'Expansion volume breaking previous structural swing',
     };
 
-    // Opposing Fundamental Rule (Macro Drag / Counter-Argument)
-    const fundOpposeRule = opposingRuleSets.opposingFund[0] || {
+    // Opposing Fundamental Rule (Macro Drag / Counter-Argument — guaranteed disjoint from supporting rule)
+    const fundOpposeRule = opposingRuleSets.opposingFund.find(r => r.id !== fundSupportRule.id) || {
       id: 'FUND-INFL-022',
       ruleName: `Real Yield Compression & Cross-Asset Inflation Drag Model`,
       category: 'FUNDAMENTAL',
@@ -1665,13 +1703,20 @@ export class SwarmCoordinator {
     const deb1PatternNote = candleTechMatchesDominant
       ? tech.candlestickPattern
       : `${tech.candlestickPattern} (Counter-Trend Pullback Absorbed)`;
+    const rawSmcStruct = tech.smartMoneyConcepts?.structure || 'institutional order block mitigation';
+    const alignedSmcStructure =
+      tech.bias.includes('SELL') && rawSmcStruct.includes('BULLISH')
+        ? 'BEARISH_SUPPLY_MITIGATION (Counter-Trend BOS_BULLISH Invalidated)'
+        : tech.bias.includes('BUY') && rawSmcStruct.includes('BEARISH')
+        ? 'BULLISH_DEMAND_ABSORPTION (Counter-Trend BOS_BEARISH Invalidated)'
+        : rawSmcStruct;
     messages.push({
       id: 'deb-1',
       round: 1,
       role: 'technical_analyst',
       agentName: tech.agentName,
       avatarColor: 'text-cyan-400 bg-cyan-950/60 border-cyan-800',
-      content: `Market structure and institutional framework thesis on ${pair} [${timeframe}]: Multi-timeframe geometry establishes ${deb1PatternNote} alongside ${tech.smartMoneyConcepts?.structure || 'institutional order block mitigation'}. Trend indicators confirm ${tech.trend.replace('_', ' ')} with RSI momentum in ${tech.indicatorSummary.rsiStatus.split(' ')[0]}. Citing Rule ${techSupportRule.id} ("${techSupportRule.ruleName}", Win Rate: ${techSupportRule.expectedWinRate}%): ${techSupportRule.conditionDescription}. Multi-timeframe structural alignment confirms ${dominantSide} expansion posture. Bias: ${tech.bias}.`,
+      content: `Market structure and institutional framework thesis on ${pair} [${timeframe}]: Multi-timeframe geometry establishes ${deb1PatternNote} alongside ${alignedSmcStructure}. Trend indicators confirm ${tech.trend.replace('_', ' ')} with RSI momentum in ${tech.indicatorSummary.rsiStatus.split(' ')[0]}. Citing Rule ${techSupportRule.id} ("${techSupportRule.ruleName}", Win Rate: ${techSupportRule.expectedWinRate}%): ${techSupportRule.conditionDescription}. Multi-timeframe structural alignment confirms ${dominantSide} expansion posture. Bias: ${tech.bias}.`,
       sentiment: tech.bias.includes('BUY') ? 'BULLISH' : tech.bias.includes('SELL') ? 'BEARISH' : 'NEUTRAL',
       timestamp: '00:01s',
       citedRuleId: techSupportRule.id,
@@ -1819,7 +1864,7 @@ export class SwarmCoordinator {
       sentiment: dominantSide === 'BUY' ? 'BULLISH' : 'BEARISH',
       timestamp: '00:09s',
       citedRuleId: 'CORPUS-MTF-1170',
-      citedRuleName: '2,100+ Exhaustive Strategy Corpus & MTF Alignment Invariant',
+      citedRuleName: '1,454+ Verified Strategy Corpus (2,240 Audited / 786 Pruned) & MTF Alignment Invariant',
       strategyCategory: 'CONFLUENCE',
       winRate: 84.8,
       side: dominantSide,
@@ -1828,13 +1873,14 @@ export class SwarmCoordinator {
     // ===============================================================
     // ROUND 2: Cross-Examination & Opposing Buy vs Sell Dialectic
     // ===============================================================
+    const kbStatsForDebate = knowledgeEngine.getTotalStats();
     messages.push({
       id: 'deb-5',
       round: 2,
       role: 'technical_analyst',
       agentName: tech.agentName,
       avatarColor: 'text-cyan-400 bg-cyan-950/60 border-cyan-800',
-      content: `Rigorous Cross-Examination — Opposing ${opposingSide} Argument: Before committing capital, our 1,050+ technical strategies library identifies an opposing counter-risk: Rule ${techOpposeRule.id} ("${techOpposeRule.ruleName}", Win Rate: ${techOpposeRule.expectedWinRate}%). ${techOpposeRule.conditionDescription}. If price violates structural invalidation boundaries, this counter-trend setup activates. Invalidation criteria: ${techOpposeRule.invalidationCriteria}.`,
+      content: `Rigorous Cross-Examination — Opposing ${opposingSide} Argument: Before committing capital, our ${kbStatsForDebate.technicalCount} verified technical strategies identify an opposing counter-risk: Rule ${techOpposeRule.id} ("${techOpposeRule.ruleName}", Win Rate: ${techOpposeRule.expectedWinRate}%). ${techOpposeRule.conditionDescription}. If price violates structural invalidation boundaries, this counter-trend setup activates. Invalidation criteria: ${techOpposeRule.invalidationCriteria}.`,
       sentiment: opposingSide === 'BUY' ? 'BULLISH' : 'BEARISH',
       timestamp: '00:10s',
       citedRuleId: techOpposeRule.id,
@@ -1850,7 +1896,7 @@ export class SwarmCoordinator {
       role: 'fundamental_analyst',
       agentName: fund.agentName,
       avatarColor: 'text-purple-400 bg-purple-950/60 border-purple-800',
-      content: `Macro Counter-Examination: Cross-referencing against our 1,050+ fundamental strategies, we must account for counter-risk under Rule ${fundOpposeRule.id} ("${fundOpposeRule.ruleName}", Win Rate: ${fundOpposeRule.expectedWinRate}%). ${fundOpposeRule.conditionDescription}. If sovereign yields re-widen against our thesis, temporary price compression could occur. Invalidation: ${fundOpposeRule.invalidationCriteria}.`,
+      content: `Macro Counter-Examination: Cross-referencing against our ${kbStatsForDebate.fundamentalCount} verified fundamental models, we must account for counter-risk under Rule ${fundOpposeRule.id} ("${fundOpposeRule.ruleName}", Win Rate: ${fundOpposeRule.expectedWinRate}%). ${fundOpposeRule.conditionDescription}. If sovereign yields re-widen against our thesis, temporary price compression could occur. Invalidation: ${fundOpposeRule.invalidationCriteria}.`,
       sentiment: 'CAUTION',
       timestamp: '00:12s',
       citedRuleId: fundOpposeRule.id,
@@ -1882,7 +1928,7 @@ export class SwarmCoordinator {
       role: 'candlestick_pattern_analyst',
       agentName: candlestick.agentName || 'Kenji Takahashi (Candlestick Pattern Specialist)',
       avatarColor: 'text-rose-400 bg-rose-950/60 border-rose-700',
-      content: `Candlestick Pattern Cross-Examination — False Breakout & Structural Invalidation Filter: Auditing developing price action against 120 verified patterns in the Knowledge Base. If an opposing ${opposingSide.toLowerCase()} formation forms with >1.8:1 rejection wick or breaches the defining candle boundary at ${candlestick.definingCandleBoundary.extremeWickPrice}, the thesis is immediately invalidated. Noise status: ${candlestick.rejectionStatus.isRejectedNoise ? candlestick.rejectionStatus.rejectionReason : 'Clean structural geometry verified; zero false breakout noise detected'}. Mandatory invalidation anchored strictly to defining candle boundary.`,
+      content: `Candlestick Pattern Cross-Examination — False Breakout & Structural Invalidation Filter: Auditing developing price action against ${kbStats.candlestickCount} verified patterns in the Knowledge Base. If an opposing ${opposingSide.toLowerCase()} formation forms with >1.8:1 rejection wick or breaches the defining candle boundary at ${candlestick.definingCandleBoundary.extremeWickPrice}, the thesis is immediately invalidated. Noise status: ${candlestick.rejectionStatus.isRejectedNoise ? candlestick.rejectionStatus.rejectionReason : 'Clean structural geometry verified; zero false breakout noise detected'}. Mandatory invalidation anchored strictly to defining candle boundary.`,
       sentiment: 'CAUTION',
       timestamp: '00:14s',
       citedRuleId: 'CANDLE-NOISE-001',
@@ -2026,13 +2072,15 @@ export class SwarmCoordinator {
     // ROUND 5: Consensus Convergence & Consolidated Terminal Node (DAG Conclusion)
     // ===============================================================
     const directiveTitle = directive === 'STRATEGIC_EXIT'
-      ? 'STRATEGIC EXIT DIRECTIVE: ABORT SETUP / CLOSE POSITION'
+      ? (debatedConfidence < 60 || overallConfidence < 60
+          ? `BLOCKED (<60% CONFLUENCE GATE): ABORT / DO NOT ENTER (${debatedConfidence}% WIN PROB)`
+          : 'STRATEGIC EXIT DIRECTIVE: ABORT SETUP / CLOSE POSITION')
       : directive === 'MODIFY_POSITION'
       ? 'RISK-MITIGATION DIRECTIVE: TIGHTEN STOPS & REDUCE POSITION SIZING'
       : 'MAINTAIN POSITION DIRECTIVE: CONFLUENCE RESILIENT ACROSS 8 SPECIALIST AGENTS';
 
     const actionableSummary = directive === 'STRATEGIC_EXIT'
-      ? `Dialectical deliberation concluded that scenario condition "${scenarioContext?.prompt || 'Elevated Risk'}" triggers a structural invalidation breach. Continued holding exposes the account to asymmetric tail-risk. Immediate strategic exit or order abort is mandated.`
+      ? `Dialectical deliberation concluded that setup conviction (${debatedConfidence}%) or scenario condition "${scenarioContext?.prompt || 'Elevated Risk'}" fails the mandatory >=60% institutional gate. Order entry is hard-blocked.`
       : directive === 'MODIFY_POSITION'
       ? `The debated scenario "${scenarioContext?.prompt}" introduces a ${divergenceSeverity.toLowerCase()} divergence from baseline (Confidence dropped ${confidenceDelta}%, R:R shifted to ${debatedRiskReward}:1). Risk Manager mandates reducing position size to ${debatedPositionSize} lots (${positionSizeAdjustmentPercent}% reduction) and ratcheting stop-loss.`
       : `Dialectical review confirmed that active 1.5x ATR structural buffers safely absorb scenario condition "${scenarioContext?.prompt || 'Baseline'}". Baseline parameters remain valid with ${debatedRiskReward}:1 R:R profile. Maintain active position.`;
@@ -2051,18 +2099,18 @@ export class SwarmCoordinator {
     const projectedGainCalc = Number((Math.abs(debatedTakeProfit - price) / pipMultiplier * debatedPositionSize * 10).toFixed(2));
 
     const updatedThresholds: DebatePriceThresholds = {
-      entryPrice: price,
+      entryPrice: debateEntryPrice,
       takeProfit: debatedTakeProfit,
       stopLoss: debatedStopLoss,
       riskRewardRatio: debatedRiskReward,
-      positionSizeLots: debatedPositionSize,
+      positionSizeLots: directive === 'STRATEGIC_EXIT' ? 0 : debatedPositionSize,
       maxLossUsd: maxLossCalc > 0 ? maxLossCalc : risk.parameters.maxLossUsd,
       projectedGainUsd: projectedGainCalc > 0 ? projectedGainCalc : risk.parameters.projectedGainUsd,
       invalidationCriteria: directive === 'STRATEGIC_EXIT'
-        ? `Scenario "${scenarioContext?.prompt}" breached structural threshold`
+        ? `Blocked (<60% gate or structural breach): ${scenarioContext?.prompt || 'Sub-threshold confluence'}`
         : `${timeframe} candle close beyond stop loss level`,
       trajectoryHorizonBars: 16,
-      projectedPriceMove: Number((debatedTakeProfit - price).toFixed(decimals)),
+      projectedPriceMove: Number((debatedTakeProfit - debateEntryPrice).toFixed(decimals)),
     };
 
     const divergenceMetrics: DebateDivergenceMetrics = {

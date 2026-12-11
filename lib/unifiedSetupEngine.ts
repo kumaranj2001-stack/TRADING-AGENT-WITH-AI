@@ -11,7 +11,8 @@ import {
 } from './types';
 import { PIP_VALUES, getPipDollarPerStdLot, getSymbolDecimals } from './marketData';
 import { invalidCriteriaMemoryManager } from './invalidCriteriaMemory';
-import { multiTieredScreeningEngine } from './screeningEngine';
+import { orderFlowEngine } from './orderFlowEngine';
+import { validateDirectionalInvariants } from './canonicalMarketStore';
 
 /**
  * 🎯 Unified High-Conviction Profitable Setup Engine
@@ -100,74 +101,63 @@ export class UnifiedSetupEngine {
       expectedRoiPercent: 12.5,
     };
 
-    // 2. Derive Structural Protective Stop Loss using the Schema Invalidation Logic (Zero Fixed Buffer)
-    let stopLoss = 0;
-    let stopDistancePips = 0;
-
-    const offsetPips = structuralInvalidation.anchorOffsetPips ?? 0.0;
-    const atrBuffer = liquidityWalls?.volatilityAtrBufferPips || 12.0;
-
-    if (liquidityWalls && liquidityWalls.anchoredStopLossLevel > 0) {
-      stopLoss = Number(liquidityWalls.anchoredStopLossLevel.toFixed(decimals));
-      stopDistancePips = Number((Math.abs(currentPrice - stopLoss) / pipMultiplier).toFixed(1));
-    } else {
-      stopDistancePips = Math.max(10, atrBuffer);
-      if (isSell) {
-        stopLoss = Number((currentPrice + stopDistancePips * pipMultiplier).toFixed(decimals));
-      } else {
-        stopLoss = Number((currentPrice - stopDistancePips * pipMultiplier).toFixed(decimals));
-      }
-    }
-
-    // Safety fallback
-    if (stopDistancePips <= 0) {
-      stopDistancePips = 12.0;
-      stopLoss = Number((isSell ? currentPrice + 12 * pipMultiplier : currentPrice - 12 * pipMultiplier).toFixed(decimals));
-    }
-
-    // 3. Dynamic Risk Priority Gate Verification (Precedence over Rigid Entry Triggers)
-    let riskFirstGatingPassed = true;
-    let riskGatingRationale = '';
-
-    // Gate Condition A: Stop distance must not exceed max permissible threshold
-    if (stopDistancePips > structuralInvalidation.maxPermissibleStopDistancePips) {
-      // Dynamically clamp stop distance to structural boundary
-      stopDistancePips = structuralInvalidation.maxPermissibleStopDistancePips;
-      stopLoss = Number((isSell ? currentPrice + stopDistancePips * pipMultiplier : currentPrice - stopDistancePips * pipMultiplier).toFixed(decimals));
-      riskGatingRationale = `Stop loss dynamically anchored to structural boundary (${stopDistancePips}p) at ${structuralInvalidation.anchorType}.`;
-    }
-
-    // 4. Derive Single High-Confidence Target via Dynamic Target Calculation Logic (>=3.0:1 Institutional R:R)
+    // 2. Derive SSOT Exact Single-Price Order Flow Entry, Protective SL & Single Target (>= 3.0:1 R:R)
     const minRRR = Math.max(
       3.0,
       dynamicTargetLogic.minimumRiskRewardRatio || 3.2,
       confluenceGrade === 'A+' ? 3.5 : confluenceGrade === 'A' ? 3.2 : 3.0
     );
 
-    const targetDistancePips = Number((stopDistancePips * minRRR).toFixed(1));
-    let singleTarget = 0;
-    if (isSell) {
-      singleTarget = Number((currentPrice - targetDistancePips * pipMultiplier).toFixed(decimals));
-    } else {
-      singleTarget = Number((currentPrice + targetDistancePips * pipMultiplier).toFixed(decimals));
-    }
+    const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
+      symbol,
+      direction: isHold ? 'HOLD' : isSell ? 'SELL' : 'BUY',
+      livePrice: currentPrice,
+      minRiskReward: minRRR,
+    });
 
-    const riskRewardRatio = Number((targetDistancePips / stopDistancePips).toFixed(2));
+    const orientedDir: 'BUY' | 'SELL' = isSell || ofCreds.direction === 'SELL' ? 'SELL' : 'BUY';
+    const inv = validateDirectionalInvariants({
+      symbol,
+      direction: orientedDir,
+      entry: ofCreds.entryPrice || currentPrice,
+      stopLoss: ofCreds.stopLoss,
+      takeProfit: ofCreds.takeProfit,
+    });
 
-    // Gate Condition B: Target must meet institutional R:R floor (>= 3.0:1)
-    if (riskRewardRatio < 3.0) {
-      riskFirstGatingPassed = false;
+    const resolvedEntry = inv.entry;
+    const stopLoss = inv.stopLoss;
+    const singleTarget = inv.takeProfit;
+    const stopDistancePips = Math.max(0.5, Number((Math.abs(resolvedEntry - stopLoss) / pipMultiplier).toFixed(1)));
+    const targetDistancePips = Math.max(1.5, Number((Math.abs(singleTarget - resolvedEntry) / pipMultiplier).toFixed(1)));
+    const riskRewardRatio = Number((inv.rrRatio >= 3.0 ? inv.rrRatio : minRRR).toFixed(2));
+
+    // 3. Dynamic Risk Priority Gate Verification (Hard <60% & Grade D/E Enforcement)
+    let riskFirstGatingPassed =
+      !isHold &&
+      confidenceScore >= 60 &&
+      confluenceGrade !== 'D' &&
+      confluenceGrade !== 'E' &&
+      riskRewardRatio >= 3.0;
+    let riskGatingRationale = '';
+
+    if (isHold) {
+      riskGatingRationale = 'Consensus neutral (HOLD): Order Flow single-price setup parked until directional clearance.';
+    } else if (confidenceScore < 60 || confluenceGrade === 'D' || confluenceGrade === 'E') {
+      riskGatingRationale = `Blocked by mandatory >=60% institutional win-rate gate (${confidenceScore}%, Grade ${confluenceGrade}).`;
+    } else if (riskRewardRatio < 3.0) {
       riskGatingRationale = `Dynamic risk gate rejected entry: Calculated R:R (${riskRewardRatio}:1) is below 3.0:1 threshold.`;
-    } else if (!riskGatingRationale) {
-      riskGatingRationale = `Dynamic risk precedence verified: Invalidation anchored directly to ${structuralInvalidation.anchorType} (${structuralInvalidation.invalidationPriceFormula}). Dynamic target achieves ${riskRewardRatio}:1 R:R aligned with opposing liquidity (${dynamicTargetLogic.targetType}).`;
+    } else {
+      riskGatingRationale = `Order Flow SSOT Verified (${ofCreds.orderFlowBasis}): Exact Entry ${resolvedEntry} -> Single Target ${singleTarget} (${riskRewardRatio}:1 R:R), SL ${stopLoss}.`;
     }
 
-    // 5. Proportional Lot Sizing (Dynamic Risk Profile Sizing Method anchored to actual asset pip value)
+    // 5. Proportional Lot Sizing (0 Lots when Gated below 60% / Grade D/E / HOLD)
     const maxRiskCapital = accountEquity * (Math.min(1.5, dynamicRiskProfile.maxAccountRiskPercent || 1.5) / 100);
-    const pipValueUsdPerLot = getPipDollarPerStdLot(symbol, currentPrice);
+    const pipValueUsdPerLot = getPipDollarPerStdLot(symbol, resolvedEntry);
     const totalRiskPerLot = stopDistancePips * pipValueUsdPerLot;
     const rawLots = maxRiskCapital / (totalRiskPerLot || 1);
-    const proportionalLotSize = Number(Math.max(0.01, Math.min(2.5, Number(rawLots.toFixed(2)))).toFixed(2));
+    const proportionalLotSize = riskFirstGatingPassed
+      ? Number(Math.max(0.01, Math.min(2.5, Number(rawLots.toFixed(2)))).toFixed(2))
+      : 0;
 
     const projectedLossUsd = Number((proportionalLotSize * stopDistancePips * pipValueUsdPerLot).toFixed(2));
     const projectedProfitUsd = Number((proportionalLotSize * targetDistancePips * pipValueUsdPerLot).toFixed(2));
@@ -177,7 +167,7 @@ export class UnifiedSetupEngine {
     const evaluatedPreTradeGate = preTradeGate || invalidCriteriaMemoryManager.evaluatePreTradeGate({
       symbol,
       direction,
-      currentPrice,
+      currentPrice: resolvedEntry,
     });
 
     const screeningTier: UnifiedProfitableSetup['screeningTier'] =
@@ -189,14 +179,16 @@ export class UnifiedSetupEngine {
 
     const institutionalRationale = isHold
       ? 'Consensus neutral: Setup held in equilibrium awaiting directional confluence.'
-      : `Unified Risk-First Single-Target Setup: Entry at ${currentPrice} linked to ${structuralInvalidation.anchorType} (SL: ${stopLoss}, -${stopDistancePips}p) and dynamic target at ${singleTarget} (+${targetDistancePips}p, ${riskRewardRatio}:1 R:R) governed by ${governingRule?.id || 'UNIFIED-QUANT-SCHEMA'}. Single-ticket execution eliminates fragmented exits.`;
+      : !riskFirstGatingPassed
+      ? `HARD GATE BLOCKED (${confidenceScore}% / Grade ${confluenceGrade}): Requires >=60% win-rate & >=1:3.0 R:R. Structural anchor Entry ${resolvedEntry} | SL ${stopLoss} | Target ${singleTarget}.`
+      : `Order Flow Single-Target Setup (${ofCreds.orderFlowBasis}): Exact Entry at ${resolvedEntry} (SL: ${stopLoss}, -${stopDistancePips}p) and single target at ${singleTarget} (+${targetDistancePips}p, ${riskRewardRatio}:1 R:R) governed by ${governingRule?.id || 'UNIFIED-QUANT-SCHEMA'}.`;
 
     return {
       symbol,
       direction,
       confidenceScore,
       confluenceGrade,
-      entryPrice: currentPrice,
+      entryPrice: resolvedEntry,
       singleHighConfidenceTarget: singleTarget,
       targetDistancePips,
       riskRewardRatio,

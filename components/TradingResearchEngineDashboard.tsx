@@ -108,6 +108,39 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
 
   // Report Data State
   const [report, setReport] = useState<ResearchReportSnapshot | null>(null);
+  const [reportGeminiTelemetry, setReportGeminiTelemetry] = useState<{
+    geminiPowered: boolean;
+    model: string;
+    latencyMs: number;
+    usage?: { totalTokens?: number };
+    error?: string;
+  } | null>(null);
+  const [promptInput, setPromptInput] = useState<string>('');
+  const [isAskingGemini, setIsAskingGemini] = useState<boolean>(false);
+  const [geminiPromptResult, setGeminiPromptResult] = useState<{
+    symbol: string;
+    livePrice: number;
+    data: {
+      answer: string;
+      directionalBias: string;
+      keyLiquidityNote: string;
+      invalidationRule: string;
+    };
+    orderFlowCredentials: {
+      entryPrice: number;
+      stopLoss: number;
+      takeProfit: number;
+      riskRewardRatio: number;
+      orderFlowBasis: string;
+    };
+    geminiTelemetry: {
+      geminiPowered: boolean;
+      model: string;
+      latencyMs: number;
+      usage?: { totalTokens?: number };
+      error?: string;
+    };
+  } | null>(null);
   const [quickSnapshot, setQuickSnapshot] = useState<any>(null);
   const [sectorData, setSectorData] = useState<SectorRotationItem[]>([]);
   const [compareData, setCompareData] = useState<any>(null);
@@ -314,14 +347,113 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
     []
   );
 
+  const handleGeminiPromptSubmit = async (rawQuestion: string) => {
+    const q = rawQuestion.trim();
+    if (!q || isAskingGemini) return;
+    setIsAskingGemini(true);
+    try {
+      const currentTel =
+        activeChartTelemetryRef.current &&
+        liveChartTelemetryService.resolveSymbol(activeChartTelemetryRef.current.symbol).symbol ===
+          activeSymbolRef.current
+          ? activeChartTelemetryRef.current
+          : undefined;
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'RESEARCH_PROMPT',
+          prompt: q,
+          symbol: activeSymbolRef.current,
+          timeframe: activeTimeframeRef.current,
+          chartContext: currentTel,
+        }),
+      });
+      const json = await res.json();
+      if (json?.success) {
+        setGeminiPromptResult({
+          symbol: json.symbol,
+          livePrice: json.livePrice,
+          data: json.data,
+          orderFlowCredentials: json.orderFlowCredentials,
+          geminiTelemetry: json.geminiTelemetry,
+        });
+        if (json.geminiTelemetry) setReportGeminiTelemetry(json.geminiTelemetry);
+      } else {
+        setGeminiPromptResult({
+          symbol: activeSymbolRef.current,
+          livePrice: currentTel?.livePrice || 0,
+          data: {
+            answer: json?.error || 'Gemini prompt request failed.',
+            directionalBias: 'HOLD',
+            keyLiquidityNote: 'Server error',
+            invalidationRule: 'Retry request',
+          },
+          orderFlowCredentials: {
+            entryPrice: currentTel?.livePrice || 0,
+            stopLoss: currentTel?.livePrice || 0,
+            takeProfit: currentTel?.livePrice || 0,
+            riskRewardRatio: 3.0,
+            orderFlowBasis: 'Fallback',
+          },
+          geminiTelemetry: {
+            geminiPowered: false,
+            model: 'gemini-3.5-flash-lite',
+            latencyMs: 0,
+            error: json?.error || 'Request failed',
+          },
+        });
+      }
+    } catch (err: any) {
+      setGeminiPromptResult({
+        symbol: activeSymbolRef.current,
+        livePrice: 0,
+        data: {
+          answer: `Gemini API network error: ${err?.message || 'Unavailable'}`,
+          directionalBias: 'HOLD',
+          keyLiquidityNote: 'Error',
+          invalidationRule: 'Check server connectivity',
+        },
+        orderFlowCredentials: {
+          entryPrice: 0,
+          stopLoss: 0,
+          takeProfit: 0,
+          riskRewardRatio: 3.0,
+          orderFlowBasis: 'Error',
+        },
+        geminiTelemetry: {
+          geminiPowered: false,
+          model: 'gemini-3.5-flash-lite',
+          latencyMs: 0,
+          error: err?.message || 'Network error',
+        },
+      });
+    } finally {
+      setIsAskingGemini(false);
+    }
+  };
+
   const handleCommandSubmit = (cmdText: string) => {
-    const effectiveInput = cmdText.trim() || activeSymbol;
-    const parsed = workflowEngine.parseSlashCommand(effectiveInput);
+    const trimmed = cmdText.trim();
+    if (!trimmed) {
+      executeWorkflow('ANALYZE_FULL', activeSymbol);
+      return;
+    }
+    const words = trimmed.split(/\s+/).filter(Boolean);
+    const knownMultiWord = ['NIFTY 50', 'BANK NIFTY', 'HDFC BANK'].includes(trimmed.toUpperCase());
+    // Route natural-language questions directly to Gemini rather than parsing as a ticker
+    if (!trimmed.startsWith('/') && !knownMultiWord && (trimmed.includes('?') || words.length >= 3 || trimmed.length > 20)) {
+      setPromptInput(trimmed);
+      setSymbolInput(activeSymbol);
+      void handleGeminiPromptSubmit(trimmed);
+      return;
+    }
+    const parsed = workflowEngine.parseSlashCommand(trimmed);
     const resolvedTarget = liveChartTelemetryService.resolveSymbol(
       parsed.primarySymbol || activeSymbol
     ).symbol;
     setActiveSymbol(resolvedTarget);
-    setSymbolInput(effectiveInput.startsWith('/') ? effectiveInput : resolvedTarget);
+    setSymbolInput(trimmed.startsWith('/') ? trimmed : resolvedTarget);
     if (parsed.secondarySymbol) {
       setCompareSymbolB(parsed.secondarySymbol);
     }
@@ -435,6 +567,9 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
           setParallelAgentsRunning({ technical: false, fundamental: false, sentiment: false, risk: false, thesis: false });
           setReport(data.report);
           reportRef.current = data.report;
+          if (data.geminiTelemetry) {
+            setReportGeminiTelemetry(data.geminiTelemetry);
+          }
 
           const resolvedTf = data.report?.brief?.chartContext?.timeframe || targetTf;
           lastAnalyzedKeyRef.current = `${cleanSym}_${resolvedTf}`;
@@ -704,6 +839,16 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] font-semibold">
               LIVE SYNC: {activeSymbol} ({activeTimeframe.toUpperCase()})
             </span>
+            {reportGeminiTelemetry && (
+              <span className={`px-2.5 py-1 rounded-lg border font-mono text-[10px] font-bold ${
+                reportGeminiTelemetry.geminiPowered
+                  ? 'bg-cyan-950/70 border-cyan-500/40 text-cyan-300'
+                  : 'bg-rose-950/70 border-rose-500/40 text-rose-300'
+              }`}>
+                GEMINI: {reportGeminiTelemetry.model} • {reportGeminiTelemetry.latencyMs}ms
+                {reportGeminiTelemetry.error ? ` • ERR: ${reportGeminiTelemetry.error}` : ''}
+              </span>
+            )}
             <button
               onClick={() => handleDownloadPdf(activeSymbol)}
               className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-mono text-xs font-semibold flex items-center gap-1.5 transition-all shadow-md"
@@ -723,32 +868,123 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
           </div>
         </div>
 
-        {/* Streamlined Ticker Input & Unified RUN Button */}
-        <div className="flex flex-col sm:flex-row items-stretch gap-2 pt-1">
-          <div className="relative flex-1">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-              <Terminal className="w-4 h-4 text-cyan-400" />
+        {/* Separated Ticker Selector vs Natural-Language Gemini Prompt Box */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 pt-1">
+          {/* Ticker Selector (strictly symbol / slash command) */}
+          <div className="lg:col-span-5 flex items-stretch gap-2">
+            <div className="relative flex-1">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <Terminal className="w-4 h-4 text-cyan-400" />
+              </div>
+              <input
+                type="text"
+                value={symbolInput}
+                onChange={(e) => setSymbolInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleCommandSubmit(symbolInput);
+                }}
+                aria-label="Ticker selector"
+                placeholder="Ticker selector (e.g. XAU/USD, NVDA, EUR/USD, NIFTY 50)..."
+                className="w-full pl-9 pr-3 py-2 bg-terminal-950 border border-terminal-border rounded-lg text-xs font-mono text-white focus:outline-none focus:border-cyan-400"
+              />
             </div>
-            <input
-              type="text"
-              value={symbolInput}
-              onChange={(e) => setSymbolInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleCommandSubmit(symbolInput);
-              }}
-              placeholder="Enter active trading pair or ticker (e.g. NVDA, XAU/USD, EUR/USD, NIFTY 50)..."
-              className="w-full pl-9 pr-4 py-2 bg-terminal-950 border border-terminal-border rounded-lg text-xs font-mono text-white focus:outline-none focus:border-cyan-400"
-            />
+            <button
+              onClick={() => handleCommandSubmit(symbolInput)}
+              disabled={isExecuting}
+              className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md disabled:opacity-50 shrink-0"
+            >
+              <Zap className={`w-3.5 h-3.5 ${isExecuting ? 'animate-spin' : ''}`} />
+              <span>{isExecuting ? 'ANALYZING...' : 'LOAD TICKER'}</span>
+            </button>
           </div>
-          <button
-            onClick={() => handleCommandSubmit(symbolInput)}
-            disabled={isExecuting}
-            className="px-5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md disabled:opacity-50"
-          >
-            <Zap className={`w-3.5 h-3.5 ${isExecuting ? 'animate-spin' : ''}`} />
-            <span>{isExecuting ? 'RUNNING AI RESEARCH...' : 'RUN RESEARCH'}</span>
-          </button>
+
+          {/* Dedicated Natural-Language Gemini AI Research Prompt Box */}
+          <div className="lg:col-span-7 flex items-stretch gap-2">
+            <div className="relative flex-1">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <Bot className="w-4 h-4 text-indigo-400" />
+              </div>
+              <input
+                type="text"
+                value={promptInput}
+                onChange={(e) => setPromptInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleGeminiPromptSubmit(promptInput);
+                }}
+                aria-label="Natural language Gemini research prompt"
+                placeholder={`Ask Gemini AI a research question on ${activeSymbol} (e.g. What is the exact liquidity sweep setup today?)...`}
+                className="w-full pl-9 pr-3 py-2 bg-terminal-950 border border-indigo-500/40 rounded-lg text-xs font-sans text-white focus:outline-none focus:border-indigo-400"
+              />
+            </div>
+            <button
+              onClick={() => void handleGeminiPromptSubmit(promptInput)}
+              disabled={isAskingGemini || !promptInput.trim()}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-mono text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md disabled:opacity-50 shrink-0"
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${isAskingGemini ? 'animate-spin' : ''}`} />
+              <span>{isAskingGemini ? 'QUERYING GEMINI...' : 'ASK GEMINI'}</span>
+            </button>
+          </div>
         </div>
+
+        {/* Dedicated Gemini Natural-Language Response Card */}
+        {geminiPromptResult && (
+          <div className="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/40 space-y-2 text-xs font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">
+                  GEMINI RESEARCH RESPONSE • {geminiPromptResult.symbol} @ {geminiPromptResult.livePrice}
+                </span>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                  geminiPromptResult.data.directionalBias === 'BUY'
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : geminiPromptResult.data.directionalBias === 'SELL'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-slate-700 text-slate-200 border-slate-500'
+                }`}>
+                  {geminiPromptResult.data.directionalBias}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                <span>Model: <strong className="text-cyan-300">{geminiPromptResult.geminiTelemetry.model}</strong></span>
+                <span>•</span>
+                <span>Latency: <strong className="text-emerald-300">{geminiPromptResult.geminiTelemetry.latencyMs}ms</strong></span>
+                {geminiPromptResult.geminiTelemetry.error && (
+                  <span className="text-rose-400 font-bold">• Err: {geminiPromptResult.geminiTelemetry.error}</span>
+                )}
+                <button
+                  onClick={() => setGeminiPromptResult(null)}
+                  className="text-slate-400 hover:text-white ml-1"
+                  aria-label="Dismiss Gemini response"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <p className="text-slate-100 font-sans text-xs leading-relaxed">{geminiPromptResult.data.answer}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
+                <span className="text-slate-400 block text-[10px]">ORDER FLOW ENTRY (EXACT)</span>
+                <strong className="text-cyan-300">{geminiPromptResult.orderFlowCredentials.entryPrice}</strong>
+              </div>
+              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
+                <span className="text-slate-400 block text-[10px]">STRUCTURAL SL</span>
+                <strong className="text-rose-400">{geminiPromptResult.orderFlowCredentials.stopLoss}</strong>
+              </div>
+              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
+                <span className="text-slate-400 block text-[10px]">SINGLE TARGET</span>
+                <strong className="text-emerald-400">{geminiPromptResult.orderFlowCredentials.takeProfit}</strong>
+              </div>
+              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
+                <span className="text-slate-400 block text-[10px]">R:R RATIO</span>
+                <strong className="text-white">{geminiPromptResult.orderFlowCredentials.riskRewardRatio}:1</strong>
+              </div>
+            </div>
+            <div className="text-[10px] text-slate-400">
+              Basis: {geminiPromptResult.data.keyLiquidityNote} • Invalidation: {geminiPromptResult.data.invalidationRule}
+            </div>
+          </div>
+        )}
 
         {/* Universal Asset Class Filter Pills */}
         <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-mono">
@@ -814,10 +1050,10 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                     enabled: true,
                     currency: report.brief.pricing.currency,
                     entryMin: report.technical.tradePlan.entryZone.min,
-                    entryMax: report.technical.tradePlan.entryZone.max,
+                    entryMax: report.technical.tradePlan.entryZone.min,
                     stopLoss: report.technical.tradePlan.stopLoss.price,
                     target1: report.technical.tradePlan.target1.price,
-                    target2: report.technical.tradePlan.target2.price,
+                    target2: undefined,
                     invalidationLevel: report.thesis.invalidationTrigger.priceLevel,
                   }
                 : undefined
@@ -1513,7 +1749,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                     <td className="py-2.5 px-3 text-slate-300">{report.technical.tradePlan.stopLoss.rationale}</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-3 font-bold text-emerald-400">TARGET 1</td>
+                    <td className="py-2.5 px-3 font-bold text-emerald-400">SINGLE TARGET</td>
                     <td className="py-2.5 px-3 font-bold text-emerald-400">
                       {report.brief.pricing.currency} {formatAssetPrice(report.technical.tradePlan.target1.price, report.assetClass, report.symbol)}
                     </td>
@@ -1521,16 +1757,6 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                       +{report.technical.tradePlan.target1.rewardPercent}% (1:{report.technical.tradePlan.target1.riskRewardRatio} R:R)
                     </td>
                     <td className="py-2.5 px-3 text-slate-300">{report.technical.tradePlan.target1.rationale}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-3 font-bold text-emerald-400">TARGET 2 (RUNNER)</td>
-                    <td className="py-2.5 px-3 font-bold text-emerald-400">
-                      {report.brief.pricing.currency} {formatAssetPrice(report.technical.tradePlan.target2.price, report.assetClass, report.symbol)}
-                    </td>
-                    <td className="py-2.5 px-3 text-emerald-400">
-                      +{report.technical.tradePlan.target2.rewardPercent}% (1:{report.technical.tradePlan.target2.riskRewardRatio} R:R)
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-300">{report.technical.tradePlan.target2.rationale}</td>
                   </tr>
                 </tbody>
               </table>

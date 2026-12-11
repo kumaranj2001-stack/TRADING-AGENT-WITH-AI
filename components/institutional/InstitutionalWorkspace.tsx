@@ -59,6 +59,7 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
   const [symbol, setSymbol] = useState<string>(selectedPair);
   const [overview, setOverview] = useState<InstitutionalOverviewPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [streamPulse, setStreamPulse] = useState<{
     symbol: string;
     spotPrice: number;
@@ -112,8 +113,10 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
       const controller = new AbortController();
       abortControllerRef.current = controller;
       const seqId = ++requestSeqRef.current;
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       setLoading(true);
+      setLoadError(null);
       try {
         const res = await fetch(
           `/api/institutional/overview?symbol=${encodeURIComponent(sym)}&timeframe=${encodeURIComponent(timeframe)}`,
@@ -125,12 +128,18 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
         }
         if (json?.success && json?.data && json.data.symbol === sym) {
           setOverview(json.data);
+        } else {
+          setLoadError(json?.error || `Overview payload missing for ${sym}`);
         }
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
           console.error('Failed loading institutional suite overview:', err);
+          setLoadError(err?.message || 'Failed loading institutional overview');
+        } else if (seqId === requestSeqRef.current && !overview) {
+          setLoadError('Overview request timed out — click Retry Sync to reload.');
         }
       } finally {
+        clearTimeout(timeoutId);
         if (seqId === requestSeqRef.current) {
           setLoading(false);
         }
@@ -365,9 +374,25 @@ export const InstitutionalWorkspace: React.FC<InstitutionalWorkspaceProps> = ({
 
       {/* Active Institutional Module Desk */}
       {!activeOverview ? (
-        <div className="bg-terminal-900 border border-terminal-border rounded-xl p-8 flex items-center justify-center gap-2 text-xs font-mono text-cyan-300">
-          <RefreshCw className="w-4 h-4 animate-spin" />
-          <span>Hydrating 50-Platform Institutional Modules for {symbol}...</span>
+        <div className="bg-terminal-900 border border-terminal-border rounded-xl p-8 flex flex-col items-center justify-center gap-3 text-xs font-mono text-cyan-300">
+          {loadError ? (
+            <>
+              <span className="text-rose-400 font-bold">{loadError}</span>
+              <button
+                type="button"
+                onClick={() => loadOverview(symbol)}
+                className="px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-bold flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Sync ({symbol})</span>
+              </button>
+            </>
+          ) : (
+            <div className="flex items-center gap-2">
+              <RefreshCw className="w-4 h-4 animate-spin" />
+              <span>Hydrating 50-Platform Institutional Modules for {symbol}...</span>
+            </div>
+          )}
         </div>
       ) : (
         <div className="bg-terminal-900 border border-terminal-border rounded-xl p-3 sm:p-4 shadow-lg">

@@ -222,7 +222,7 @@ service cloud.firestore {
               <div className="p-3 rounded-lg border border-terminal-border bg-terminal-900/60">
                 <div className="font-bold text-purple-300 text-xs">/consensus_history</div>
                 <div className="text-[11px] text-slate-400 mt-1">
-                  5-Agent Swarm unified decisions, confluence grades, and driving pillars.
+                  8-Agent Swarm unified decisions, confluence grades, Order Flow anchors, and driving pillars.
                 </div>
               </div>
 

@@ -95,7 +95,7 @@ export const INITIAL_SYNTHESIZED_RULE_1051: FailureConstraintRule = {
     mitigationRuleDirective: 'Decline long euro entries during high-impact US macro prints where inflation deviation exceeds +0.15%.',
     synthesizedRuleId: 'RULE-KB-1051',
     synthesizedRuleName: 'Self-Optimizing Failure Constraint #1051: US CPI Surprise vs Long EUR/USD',
-    ruleIndex: 1051,
+    ruleIndex: 1455,
   },
 };
 
@@ -112,8 +112,10 @@ export class DiagnosticReasoningEngine {
   private static instance: DiagnosticReasoningEngine;
 
   private entrySnapshots: Map<string, EntryConfluenceSnapshot> = new Map();
-  private dynamicRules: FailureConstraintRule[] = [];
-  private diagnosticAudits: DiagnosticFailureAudit[] = [];
+  private dynamicRules: FailureConstraintRule[] = [INITIAL_SYNTHESIZED_RULE_1051];
+  private diagnosticAudits: DiagnosticFailureAudit[] = INITIAL_SYNTHESIZED_RULE_1051.failureAudit
+    ? [INITIAL_SYNTHESIZED_RULE_1051.failureAudit]
+    : [];
 
   private constructor() {
     if (isBrowser) {
@@ -325,8 +327,8 @@ export class DiagnosticReasoningEngine {
       mitigationDirective = `Require both technical fractal confirmation AND neutral-to-supportive macro sentiment before trade commitment.`;
     }
 
-    // Determine the next Operative Rule index: baseline 1,050 + current dynamic rules + 1
-    const nextRuleIndex = 1050 + this.dynamicRules.length + 1;
+    // Determine the next Operative Rule index: verified baseline 1,454 + current dynamic rules + 1
+    const nextRuleIndex = 1454 + this.dynamicRules.length + 1;
     const synthesizedRuleId = `RULE-KB-${nextRuleIndex}`;
     const synthesizedRuleName = `Self-Optimizing Failure Constraint #${nextRuleIndex}: ${pos.symbol} ${pos.type} ${classification.replace('_', ' ')}`;
 
@@ -542,8 +544,8 @@ export class DiagnosticReasoningEngine {
     const tech = this.diagnosticAudits.filter(a => a.failureClassification === 'TECHNICAL_BREAKDOWN').length;
     const fund = this.diagnosticAudits.filter(a => a.failureClassification === 'FUNDAMENTAL_MISALIGNMENT').length;
     const hybrid = this.diagnosticAudits.filter(a => a.failureClassification === 'HYBRID_CONFLUENCE_FAILURE').length;
-    const totalRules = 1050 + this.dynamicRules.length;
-    const latestRuleIndex = this.dynamicRules.length > 0 ? this.dynamicRules[0].failureAudit.ruleIndex : 1050;
+    const totalRules = 1454 + this.dynamicRules.length;
+    const latestRuleIndex = this.dynamicRules.length > 0 ? this.dynamicRules[0].failureAudit.ruleIndex : 1454;
 
     return {
       totalLossesDiagnosed: totalLosses,

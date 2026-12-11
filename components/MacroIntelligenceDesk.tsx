@@ -536,11 +536,11 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
                 { id: 'CENTRAL_BANK', label: 'A: Central Banks' },
                 { id: 'INFLATION', label: 'B: Inflation/CPI' },
                 { id: 'EMPLOYMENT', label: 'C: Labor/NFP' },
-                { id: 'GROWTH_GDP', label: 'D: GDP Growth' },
-                { id: 'MANUFACTURING_PMI', label: 'D: PMIs/ISM' },
+                { id: 'GROWTH_GDP', label: 'D1: GDP Growth' },
+                { id: 'MANUFACTURING_PMI', label: 'D2: PMIs/ISM' },
                 { id: 'HOUSING_SENTIMENT_BONDS', label: 'E: Bonds/Housing' },
-                { id: 'ENERGY_COMMODITIES', label: 'F: Oil/Ag' },
-                { id: 'BULLION_RESERVES', label: 'F: Gold/Metals' },
+                { id: 'ENERGY_COMMODITIES', label: 'F1: Oil/Ag' },
+                { id: 'BULLION_RESERVES', label: 'F2: Gold/Metals' },
                 { id: 'MICRO_CREDIT_GEOPOLITICS', label: 'G: Credit/Liquidity/Geo' },
               ].map(cat => (
                 <button

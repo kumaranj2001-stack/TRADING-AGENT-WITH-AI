@@ -9,6 +9,8 @@ import {
 } from './types';
 import { TECHNICAL_KNOWLEDGE_BASE } from './knowledge/technicalKnowledge';
 import { FUNDAMENTAL_KNOWLEDGE_BASE } from './knowledge/fundamentalKnowledge';
+import { CANDLESTICK_KNOWLEDGE_BASE } from './knowledge/candlestickKnowledge';
+import { partitionHealthyKnowledgeRules } from './knowledge/pruningPolicy';
 
 /**
  * ⚡ Multi-Tiered Screening & Model Ranking Engine
@@ -50,8 +52,9 @@ export class MultiTieredScreeningEngine {
     const { symbol, direction } = params;
 
     const allModels: KnowledgeRule[] = [
-      ...TECHNICAL_KNOWLEDGE_BASE,
-      ...FUNDAMENTAL_KNOWLEDGE_BASE,
+      ...partitionHealthyKnowledgeRules(TECHNICAL_KNOWLEDGE_BASE).retained,
+      ...partitionHealthyKnowledgeRules(FUNDAMENTAL_KNOWLEDGE_BASE).retained,
+      ...partitionHealthyKnowledgeRules(CANDLESTICK_KNOWLEDGE_BASE).retained,
     ];
 
     let tier1Count = 0;

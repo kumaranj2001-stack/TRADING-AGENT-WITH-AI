@@ -34,19 +34,25 @@ export class ThesisSynthesisWorker {
     const consensusPct = transcript.consensusStrengthPercent;
 
     // Anchor Thesis Targets & Invalidation strictly to TechnicalAnalysisWorker's live trade plan
-    const target1 = technicalContext?.tradePlan?.target1?.price ?? r(isBull ? price + atr * 2.2 : price - atr * 2.2);
-    const target2 = technicalContext?.tradePlan?.target2?.price ?? r(isBull ? price + atr * 3.8 : price - atr * 3.8);
-    const invalidationLevel = technicalContext?.tradePlan?.stopLoss?.price ?? r(isBull ? price - atr * 1.4 : price + atr * 1.4);
+    // and enforce strict directional geometry: Upside Targets > Spot, Downside Floors < Spot.
+    const rawT1 = technicalContext?.tradePlan?.target1?.price ?? r(isBull ? price + atr * 2.2 : price - atr * 2.2);
+    const rawSL = technicalContext?.tradePlan?.stopLoss?.price ?? r(isBull ? price - atr * 1.4 : price + atr * 1.4);
 
-    const upsidePotential = Number((Math.abs((target1 - price) / price) * 100).toFixed(2));
-    const runnerPotential = Number((Math.abs((target2 - price) / price) * 100).toFixed(2));
-    const downsideRisk = Number((Math.abs((price - invalidationLevel) / price) * 100).toFixed(2));
+    const upsideTarget1 = r(Math.max(rawT1, rawSL, price + atr * 1.8));
+    const downsideFloor1 = r(Math.max(price * 0.25, Math.min(rawT1, rawSL, price - atr * 1.5)));
+    const downsideFloor2 = r(Math.max(price * 0.20, Math.min(downsideFloor1 - atr * 0.9, price - atr * 2.6)));
+    const activeTarget = technicalContext?.tradePlan?.target1?.price ?? (isBull ? upsideTarget1 : downsideFloor1);
+    const invalidationLevel = rawSL;
+
+    const upsidePotential = Number((Math.abs((upsideTarget1 - price) / Math.max(1e-8, price)) * 100).toFixed(2));
+    const downsideRisk = Number((Math.abs((price - downsideFloor1) / Math.max(1e-8, price)) * 100).toFixed(2));
+    const deepDownsideRisk = Number((Math.abs((price - downsideFloor2) / Math.max(1e-8, price)) * 100).toFixed(2));
 
     const dominantThemesStr = transcript.dominantThemes.join(', ');
     const topBullMsg = messages.find((m) => m.sentiment === 'BULLISH')?.text || `Live momentum monitoring for ${brief.symbol}`;
     const topBearMsg = messages.find((m) => m.sentiment === 'BEARISH')?.text || `Strict stop enforcement at ${invalidationLevel}`;
 
-    const executiveThesis = `${brief.symbol} (${brief.name}) @ ${brief.pricing.currency} ${price} on ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} chart exhibits ${technicalContext?.trendDirection || transcript.consensusSentiment} structure paired with ${transcript.consensusSentiment} community conviction (${consensusPct}% agreement across ${transcript.totalMessages} messages in ${transcript.tickerTag}). Key drivers: ${dominantThemesStr}. Trade asymmetry (+${upsidePotential}% to T1 / +${runnerPotential}% to T2 vs ${downsideRisk}% stop distance) aligns with strict invalidation at ${brief.pricing.currency} ${invalidationLevel}.`;
+    const executiveThesis = `${brief.symbol} (${brief.name}) @ ${brief.pricing.currency} ${price} on ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} chart exhibits ${technicalContext?.trendDirection || transcript.consensusSentiment} structure paired with ${transcript.consensusSentiment} community conviction (${consensusPct}% agreement across ${transcript.totalMessages} messages in ${transcript.tickerTag}). Key drivers: ${dominantThemesStr}. Single-target Order Flow objective sits at ${brief.pricing.currency} ${activeTarget} with hard invalidation at ${brief.pricing.currency} ${invalidationLevel}.`;
 
     const catalystCalendar: CatalystItem[] = [
       {
@@ -80,46 +86,37 @@ export class ThesisSynthesisWorker {
 
     const bullCatalysts = [
       {
-        title: `${brief.symbol} Structural Breakout Toward Target 1 (${brief.pricing.currency} ${target1})`,
-        catalystExplanation: `Live technical alignment (${technicalContext?.emaAlignment || 'MOMENTUM'}) supported by crowd consensus. Quote: "${topBullMsg.slice(0, 95)}..."`,
-        upsideTargetPrice: target1,
+        title: `${brief.symbol} Upside Resistance Objective (${brief.pricing.currency} ${upsideTarget1})`,
+        catalystExplanation: `Upside expansion above spot ${brief.pricing.currency} ${price} toward resistance liquidity cluster (${technicalContext?.emaAlignment || 'MOMENTUM'}). Quote: "${topBullMsg.slice(0, 95)}..."`,
+        upsideTargetPrice: upsideTarget1,
         upsidePotentialPercent: upsidePotential,
-      },
-      {
-        title: `Runner Extension Objective (${brief.pricing.currency} ${target2})`,
-        catalystExplanation: `Sustained directional volume above Target 1 projects measured move to secondary liquidity cluster.`,
-        upsideTargetPrice: target2,
-        upsidePotentialPercent: runnerPotential,
       },
     ];
 
     const bearRisks = [
       {
-        title: `Structural Invalidation Breach (${brief.pricing.currency} ${invalidationLevel})`,
-        riskExplanation: `Decisive break of ${brief.pricing.currency} ${invalidationLevel} invalidates the active ${brief.symbol} setup. Quote: "${topBearMsg.slice(0, 95)}..."`,
-        downsideTargetPrice: invalidationLevel,
+        title: `Downside Structural Support Floor (${brief.pricing.currency} ${downsideFloor1})`,
+        riskExplanation: `Downside liquidity sweep below spot ${brief.pricing.currency} ${price} tests demand floor (${brief.pricing.currency} ${downsideFloor1}). Quote: "${topBearMsg.slice(0, 95)}..."`,
+        downsideTargetPrice: downsideFloor1,
         downsideRiskPercent: downsideRisk,
       },
       {
-        title: `Deep Mean-Reversion Pullback Stress Level`,
-        riskExplanation: `Macro shock against ${brief.benchmarkIndex} or correlation breakdown triggers 2.5x ATR volatility expansion.`,
-        downsideTargetPrice: r(isBull ? price - atr * 2.8 : price + atr * 2.8),
-        downsideRiskPercent: Number((downsideRisk * 1.9).toFixed(2)),
+        title: `Deep Bear-Case Stress Floor (${brief.pricing.currency} ${downsideFloor2})`,
+        riskExplanation: `Macro shock against ${brief.benchmarkIndex} or correlation breakdown projects downside test toward ${brief.pricing.currency} ${downsideFloor2}.`,
+        downsideTargetPrice: downsideFloor2,
+        downsideRiskPercent: deepDownsideRisk,
       },
     ];
 
     const entryZone = technicalContext?.tradePlan?.entryZone;
     const scalingPlan = {
-      initialTranchePercent: 50,
+      initialTranchePercent: 100,
       scalingTriggers: [
-        `Deploy 50% initial tranche upon exact single-point Entry Trigger hit (${entryZone ? entryZone.min : price}).`,
-        `Add 25% second tranche upon ${brief.chartContext?.timeframe?.toUpperCase() || '1H'} candle confirmation toward ${target1}.`,
-        `Deploy final 25% upon retest of broken resistance/support level as confirmed hold.`,
+        `Execute 100% single-ticket entry strictly upon exact Order Flow Entry Trigger (${entryZone ? entryZone.min : price}).`,
+        `Ratchet Stop Loss to breakeven at 1:1 R:R progress toward single target ${brief.pricing.currency} ${activeTarget}.`,
       ],
       profitTakingSchedule: [
-        `Trim 40% at Target 1 (${brief.pricing.currency} ${target1}, 1:${technicalContext?.tradePlan?.target1?.riskRewardRatio ?? 1.8} R:R) and move Stop Loss to Entry.`,
-        `Trim 35% at Target 2 (${brief.pricing.currency} ${target2}) to lock in core swing alpha.`,
-        `Trail remaining 25% runner behind 20-EMA / swing structure.`,
+        `Single Target Exit: Capture 100% at ${brief.pricing.currency} ${activeTarget} (1:${technicalContext?.tradePlan?.target1?.riskRewardRatio ?? 3.0} R:R) — multi-target scaling disabled.`,
       ],
     };
 
@@ -165,7 +162,7 @@ export class ThesisSynthesisWorker {
       totalScore,
       keyInsights: [
         `Executive Thesis (${brief.symbol}): ${executiveThesis.slice(0, 140)}...`,
-        `Live Risk/Reward Asymmetry: +${upsidePotential}% (T1) / +${runnerPotential}% (T2) vs -${downsideRisk}% stop distance (1:${rr1} R:R).`,
+        `Single-Target Order Flow Asymmetry: Target ${brief.pricing.currency} ${activeTarget} vs SL ${brief.pricing.currency} ${invalidationLevel} (1:${rr1} R:R).`,
         `Hard Invalidation Level: ${brief.pricing.currency} ${invalidationTrigger.priceLevel} strictly derived from live chart swing structure.`,
         `Swarm Alignment Score: ${convictionScore}/20 conviction across ${transcript.tickerTag} participants and live indicators.`,
       ],

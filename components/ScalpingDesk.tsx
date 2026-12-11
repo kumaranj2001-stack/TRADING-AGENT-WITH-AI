@@ -323,8 +323,24 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
     }
   };
 
-  // Filtered Opportunities based on Grade selection
+  const isConsensusBlocked = Boolean(
+    consensus &&
+      (consensus.chiefReviewerAudit?.status === 'VETOED' ||
+        consensus.consensusDirection === 'HOLD' ||
+        (consensus.overallConfidence ?? 0) < 60 ||
+        consensus.confluenceGrade === 'D' ||
+        consensus.confluenceGrade === 'E')
+  );
+
+  // Filtered Opportunities: hard-block sub-60% win rate or vetoed/HOLD consensus setups
   const filteredOpportunities = opportunities.filter(opp => {
+    const oppConv = opp.consensusConfidence ?? opp.mlPattern.probabilityScore;
+    if (oppConv < 60 || opp.mlPattern.probabilityScore < 60 || opp.consensusVerdict === 'HOLD_EDGE') {
+      return false;
+    }
+    if (opp.pair === initialPair && isConsensusBlocked) {
+      return false;
+    }
     if (gradeFilter === 'GRADE_A_PLUS_ONLY') return opp.grade === 'A+';
     if (gradeFilter === 'GRADE_A_PLUS_A') return opp.grade === 'A+' || opp.grade === 'A';
     return true;
@@ -460,23 +476,29 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
                 <Award className="w-3.5 h-3.5 text-amber-400" />
                 8-AGENT DEBATE CONSENSUS
               </span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-bold">
+              <span className={`text-[10px] px-1.5 py-0.5 rounded border font-bold ${
+                isConsensusBlocked
+                  ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                  : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+              }`}>
                 {(consensus?.chiefReviewerAudit?.totalDesksReviewed || 8) > 0
-                  ? `${consensus?.chiefReviewerAudit?.status === 'VETOED' ? 'VETOED' : 'SUPERMAJORITY'} (${consensus?.chiefReviewerAudit?.agreeCount ?? 7}/${consensus?.chiefReviewerAudit?.totalDesksReviewed ?? 8})`
+                  ? `${isConsensusBlocked || consensus?.chiefReviewerAudit?.status === 'VETOED' ? 'VETOED' : 'SUPERMAJORITY'} (${consensus?.chiefReviewerAudit?.agreeCount ?? 7}/${consensus?.chiefReviewerAudit?.totalDesksReviewed ?? 8})`
                   : 'SUPERMAJORITY (7/8)'}
               </span>
             </div>
             <div className="flex items-baseline justify-between text-[11px]">
               <span className="text-slate-400">Directive / Bias:</span>
-              <span className="font-bold text-amber-300">
-                {(consensus && consensus.consensusDirection) ? consensus.consensusDirection : 'SELL'} (MODIFY_PARAMETERS)
+              <span className={`font-bold ${isConsensusBlocked ? 'text-rose-400' : 'text-amber-300'}`}>
+                {consensus?.consensusDirection || 'HOLD'} | GRADE {consensus?.confluenceGrade || 'E'} {isConsensusBlocked ? '(LOCKED)' : ''}
               </span>
             </div>
             <div className="flex items-center justify-between text-[10px] text-slate-400">
               <span className="truncate max-w-[200px]" title={`CR-GATEKEEPER-AUDIT-${initialPair.replace('/', '')}-MWLOH00B`}>
                 Audit: CR-GATEKEEPER-AUDIT-{initialPair.replace('/', '')}-MWLOH00B
               </span>
-              <span className="text-emerald-400 font-bold">Win: {(consensus && consensus.overallConfidence) ? consensus.overallConfidence : 86.6}%</span>
+              <span className={`font-bold ${(consensus?.overallConfidence ?? 0) < 60 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                Win: {consensus?.overallConfidence ?? 0}%
+              </span>
             </div>
           </div>
 
@@ -497,7 +519,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
             </div>
             <div className="flex items-center justify-between text-[10px] text-slate-400">
               <span>Failure Circuit Breaker: <strong className="text-emerald-400">ACTIVE (&lt;0.3p max)</strong></span>
-              <span className="text-cyan-400 font-bold">1,170+ Rules</span>
+              <span className="text-cyan-400 font-bold">1,455 Verified Rules</span>
             </div>
           </div>
         </div>
@@ -726,8 +748,21 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {filteredOpportunities.map((opp) => {
+              {filteredOpportunities.length === 0 ? (
+                <div className={`col-span-full p-5 rounded-xl border font-mono text-xs text-center ${
+                  isLight ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-terminal-950 border-amber-500/40 text-amber-300'
+                }`}>
+                  All candidate scalps below the mandatory <strong>&ge;60% Win-Rate &amp; 8-Agent Consensus Gate</strong> have been pruned/locked (no unverified signals released).
+                </div>
+              ) : filteredOpportunities.map((opp) => {
                 const isBuy = opp.direction === 'BUY';
+                const cardConv = opp.consensusConfidence ?? opp.mlPattern.probabilityScore;
+                const isCardConsensusLocked =
+                  opp.newsFilterBlocked ||
+                  !opp.spreadPassed ||
+                  cardConv < 60 ||
+                  opp.consensusVerdict === 'HOLD_EDGE' ||
+                  (opp.pair === initialPair && isConsensusBlocked);
                 return (
                   <div
                     key={opp.id}
@@ -741,11 +776,15 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm text-slate-900 dark:text-white">{opp.pair}</span>
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            opp.grade === 'A+' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' :
-                            opp.grade === 'A' ? 'bg-teal-500/20 text-teal-400 border border-teal-500/40' :
-                            'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+                            isCardConsensusLocked
+                              ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                              : opp.grade === 'A+'
+                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                              : opp.grade === 'A'
+                              ? 'bg-teal-500/20 text-teal-400 border border-teal-500/40'
+                              : 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
                           }`}>
-                            GRADE {opp.grade}
+                            {isCardConsensusLocked ? `LOCKED (${consensus?.confluenceGrade || 'E'})` : `GRADE ${opp.grade}`}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5">
@@ -761,9 +800,13 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
 
                       <div className="flex flex-col items-end gap-1">
                         <span className={`px-2 py-0.5 rounded text-xs font-bold ${
-                          isBuy ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                          isCardConsensusLocked
+                            ? 'bg-slate-600 text-slate-200'
+                            : isBuy
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-rose-600 text-white'
                         }`}>
-                          {opp.direction} @ {opp.entryPrice}
+                          {opp.direction} @ {opp.entryPrice} (OF EXACT)
                         </span>
                         <span className="text-[9px] text-slate-400">
                           Spread: {opp.spread}p ({opp.spreadPassed ? 'Passed' : 'Friction Warning'})
@@ -809,10 +852,10 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
                       )}
                     </div>
 
-                    {/* Compact TP/SL Metrics */}
+                    {/* Compact Single-Target TP/SL Metrics */}
                     <div className="grid grid-cols-3 gap-1 text-[10px] text-center p-1.5 rounded bg-slate-100 dark:bg-terminal-900 border border-slate-200 dark:border-terminal-border">
                       <div>
-                        <span className="text-slate-400 block">Take Profit</span>
+                        <span className="text-slate-400 block">Single Target</span>
                         <span className="text-emerald-400 font-bold">+{opp.tpPips}p ({opp.takeProfit})</span>
                       </div>
                       <div>
@@ -829,9 +872,9 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
                     <div className="flex items-center gap-2 pt-1">
                       <button
                         onClick={() => handleExecuteScalp(opp)}
-                        disabled={opp.newsFilterBlocked || !opp.spreadPassed || isExecutingId === opp.id}
+                        disabled={isCardConsensusLocked || isExecutingId === opp.id}
                         className={`flex-1 py-2 rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-md ${
-                          opp.newsFilterBlocked || !opp.spreadPassed
+                          isCardConsensusLocked
                             ? 'bg-slate-300 dark:bg-terminal-800 text-slate-500 cursor-not-allowed'
                             : isBuy
                             ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
@@ -839,7 +882,13 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
                         }`}
                       >
                         <Zap className="w-3.5 h-3.5" />
-                        <span>{isExecutingId === opp.id ? 'FILLING...' : 'EXECUTE SCALP (HOLD)'}</span>
+                        <span>
+                          {isExecutingId === opp.id
+                            ? 'FILLING...'
+                            : isCardConsensusLocked
+                            ? 'EXECUTION LOCKED (VETOED / <60%)'
+                            : `EXECUTE ${opp.direction} SCALP`}
+                        </span>
                       </button>
 
                       <button

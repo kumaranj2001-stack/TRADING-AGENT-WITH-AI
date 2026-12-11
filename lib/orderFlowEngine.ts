@@ -394,19 +394,19 @@ export class OrderFlowEngine {
     let orderFlowTarget2 = currentPrice;
 
     if (isBuy) {
-      // SL anchored below Value Area Low (VAL)
+      // SL anchored below Value Area Low (VAL) — Single Target only (no multi-target)
       orderFlowAnchorStopLoss = Number(Math.min(currentPrice * 0.996, volumeProfile.valueAreaLow * 0.998).toFixed(decimals));
-      orderFlowTarget1 = Number(Math.max(currentPrice * 1.008, volumeProfile.valueAreaHigh * 1.005).toFixed(decimals));
-      orderFlowTarget2 = Number((currentPrice + (orderFlowTarget1 - currentPrice) * 1.6).toFixed(decimals));
+      orderFlowTarget1 = Number(Math.max(currentPrice * 1.008, volumeProfile.valueAreaHigh * 1.005, currentPrice + Math.abs(currentPrice - orderFlowAnchorStopLoss) * 3.0).toFixed(decimals));
+      orderFlowTarget2 = orderFlowTarget1;
     } else if (isSell) {
-      // SL anchored above Value Area High (VAH)
+      // SL anchored above Value Area High (VAH) — Single Target only (no multi-target)
       orderFlowAnchorStopLoss = Number(Math.max(currentPrice * 1.004, volumeProfile.valueAreaHigh * 1.002).toFixed(decimals));
-      orderFlowTarget1 = Number(Math.min(currentPrice * 0.992, volumeProfile.valueAreaLow * 0.995).toFixed(decimals));
-      orderFlowTarget2 = Number((currentPrice - (currentPrice - orderFlowTarget1) * 1.6).toFixed(decimals));
+      orderFlowTarget1 = Number(Math.min(currentPrice * 0.992, volumeProfile.valueAreaLow * 0.995, currentPrice - Math.abs(orderFlowAnchorStopLoss - currentPrice) * 3.0).toFixed(decimals));
+      orderFlowTarget2 = orderFlowTarget1;
     } else {
       orderFlowAnchorStopLoss = Number((currentPrice * 0.995).toFixed(decimals));
-      orderFlowTarget1 = Number((currentPrice * 1.010).toFixed(decimals));
-      orderFlowTarget2 = Number((currentPrice * 1.018).toFixed(decimals));
+      orderFlowTarget1 = Number((currentPrice * 1.015).toFixed(decimals));
+      orderFlowTarget2 = orderFlowTarget1;
     }
 
     const riskDistance = Math.abs(currentPrice - orderFlowAnchorStopLoss);
@@ -777,6 +777,121 @@ export class OrderFlowEngine {
       footprints,
       volumeProfile: profileBins,
       institutionalOrderBlocks,
+    };
+  }
+
+  /**
+   * Single Source of Truth: Derives exact single-price entry credentials and a single target
+   * strictly from live Order Flow (Session POC, VAH/VAL, stacked footprint imbalances, and CVD).
+   * Never returns range-based entries or multi-target levels.
+   */
+  public deriveOrderFlowTradeCredentials(params: {
+    symbol: CurrencyPair;
+    direction: 'BUY' | 'SELL' | 'HOLD';
+    livePrice?: number;
+    timeframe?: string;
+    candles?: Array<{ time: number | string; open: number; high: number; low: number; close: number; volume?: number }>;
+    minRiskReward?: number;
+  }): {
+    symbol: CurrencyPair;
+    direction: 'BUY' | 'SELL' | 'HOLD';
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+    riskRewardRatio: number;
+    pocPrice: number;
+    valueAreaHigh: number;
+    valueAreaLow: number;
+    cumulativeDelta: number;
+    cvdTrend: 'ACCUMULATING' | 'DISTRIBUTING' | 'NEUTRAL';
+    buyVolumeRatioPercent: number;
+    sellVolumeRatioPercent: number;
+    orderFlowBasis: string;
+    decimals: number;
+  } {
+    const spec = liveMarketAnchorConstraintEngine.getTightVarianceSpec(params.symbol);
+    const liveSpot =
+      params.livePrice && Number.isFinite(params.livePrice) && params.livePrice > 0
+        ? params.livePrice
+        : LiveMarketFeedManager.getCanonicalPrice(params.symbol) ||
+          liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(params.symbol);
+
+    const session = this.analyzeSessionOrderFlow(params.symbol, params.timeframe || '15m', params.candles || []);
+    const dec = spec.decimals;
+    const roundP = (v: number) => Number(v.toFixed(dec));
+
+    const effectiveDir: 'BUY' | 'SELL' =
+      params.direction === 'SELL'
+        ? 'SELL'
+        : params.direction === 'BUY'
+        ? 'BUY'
+        : (session.cumulativeDelta ?? 0) < 0
+        ? 'SELL'
+        : 'BUY';
+
+    // Select exact single-price Order Flow entry node within tight executable proximity of spot
+    const maxEntryOffset = spec.maxEntryVariancePoints;
+    const candidateNodes =
+      effectiveDir === 'BUY'
+        ? [session.valueAreaLow, session.pocPrice, liveSpot]
+        : [session.valueAreaHigh, session.pocPrice, liveSpot];
+
+    let chosenEntry = liveSpot;
+    let entryAnchorLabel = 'Spot Liquidity Equilibrium';
+    for (const node of candidateNodes) {
+      if (Number.isFinite(node) && node > 0 && Math.abs(node - liveSpot) <= maxEntryOffset) {
+        chosenEntry = node;
+        entryAnchorLabel =
+          node === session.pocPrice
+            ? 'Session POC'
+            : node === session.valueAreaLow
+            ? 'Demand VAL'
+            : node === session.valueAreaHigh
+            ? 'Supply VAH'
+            : 'Live Bid/Ask';
+        break;
+      }
+    }
+
+    const entryPrice = roundP(chosenEntry);
+    const rawSlAnchor =
+      effectiveDir === 'BUY'
+        ? Math.min(session.valueAreaLow - spec.pipMultiplier * 2, entryPrice - spec.minStopLossPips * spec.pipMultiplier)
+        : Math.max(session.valueAreaHigh + spec.pipMultiplier * 2, entryPrice + spec.minStopLossPips * spec.pipMultiplier);
+
+    const minRR = Math.max(3.0, params.minRiskReward || 3.0);
+    const constrained = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
+      symbol: params.symbol,
+      direction: effectiveDir,
+      proposedEntry: entryPrice,
+      proposedStopLoss: rawSlAnchor,
+      customSpotPrice: liveSpot,
+      minRiskRewardRatio: minRR,
+    });
+
+    const finalEntry = roundP(constrained.entryPrice);
+    const finalSl = roundP(constrained.stopLoss);
+    const finalTp = roundP(constrained.takeProfit1);
+    const slDist = Math.abs(finalEntry - finalSl);
+    const tpDist = Math.abs(finalTp - finalEntry);
+    const rr = slDist > 0 ? Number((tpDist / slDist).toFixed(2)) : minRR;
+
+    return {
+      symbol: params.symbol,
+      direction: params.direction,
+      entryPrice: finalEntry,
+      stopLoss: finalSl,
+      takeProfit: finalTp,
+      riskRewardRatio: rr,
+      pocPrice: roundP(session.pocPrice),
+      valueAreaHigh: roundP(session.valueAreaHigh),
+      valueAreaLow: roundP(session.valueAreaLow),
+      cumulativeDelta: session.cumulativeVolumeDelta,
+      cvdTrend: session.cvdTrend,
+      buyVolumeRatioPercent: session.buyVolumeRatioPercent,
+      sellVolumeRatioPercent: session.sellVolumeRatioPercent,
+      orderFlowBasis: `Order Flow ${entryAnchorLabel} (${session.cvdTrend}, CVD ${session.cumulativeVolumeDelta >= 0 ? '+' : ''}${session.cumulativeVolumeDelta}, POC ${roundP(session.pocPrice)})`,
+      decimals: dec,
     };
   }
 }

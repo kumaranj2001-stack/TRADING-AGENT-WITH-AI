@@ -237,21 +237,22 @@ export class KnowledgeEngine {
     opposingFund: KnowledgeRule[];
   } {
     const oppSide = dominantSide === 'BUY' ? 'SELL' : 'BUY';
-    const filterRules = (rules: KnowledgeRule[], side: 'BUY' | 'SELL') => {
+    const filterRules = (rules: KnowledgeRule[], side: 'BUY' | 'SELL', otherSide: 'BUY' | 'SELL') => {
       return rules
         .filter(r => {
+          if (r.expectedWinRate < 60) return false;
           if (segment === 'INDIAN_MARKET' && r.marketScope === 'FOREX') return false;
           if (segment === 'FOREX' && r.marketScope === 'INDIAN_MARKET') return false;
-          return r.signalAction.includes(side);
+          return r.signalAction.includes(side) && !r.signalAction.includes(otherSide);
         })
         .sort((a, b) => b.expectedWinRate - a.expectedWinRate);
     };
 
     return {
-      supportingTech: filterRules(this.technicalRules, dominantSide),
-      opposingTech: filterRules(this.technicalRules, oppSide),
-      supportingFund: filterRules(this.fundamentalRules, dominantSide),
-      opposingFund: filterRules(this.fundamentalRules, oppSide),
+      supportingTech: filterRules(this.technicalRules, dominantSide, oppSide),
+      opposingTech: filterRules(this.technicalRules, oppSide, dominantSide),
+      supportingFund: filterRules(this.fundamentalRules, dominantSide, oppSide),
+      opposingFund: filterRules(this.fundamentalRules, oppSide, dominantSide),
     };
   }
 

@@ -415,23 +415,14 @@ class ProximityValidationEngine {
             ? finalEntry - proposedTakeProfit1
             : target1MinDist
         : target1MinDist;
-    const finalTp1Dist = Math.max(target1MinDist, proposedTp1Dist);
+    const finalTp1Dist = Math.min(safeRiskDist * 5.0, Math.max(target1MinDist, proposedTp1Dist));
 
     const finalTp1 = isSell
       ? Number((finalEntry - finalTp1Dist).toFixed(spec.decimals))
       : Number((finalEntry + finalTp1Dist).toFixed(spec.decimals));
 
-    const proposedTp2Dist =
-      typeof proposedTakeProfit2 === 'number' && proposedTakeProfit2 > 0
-        ? isBuy
-          ? proposedTakeProfit2 - finalEntry
-          : isSell
-            ? finalEntry - proposedTakeProfit2
-            : finalTp1Dist * 1.5
-        : Math.max(finalTp1Dist * 1.45, safeRiskDist * 4.5);
-    const finalTp2 = isSell
-      ? Number((finalEntry - Math.max(finalTp1Dist * 1.3, proposedTp2Dist)).toFixed(spec.decimals))
-      : Number((finalEntry + Math.max(finalTp1Dist * 1.3, proposedTp2Dist)).toFixed(spec.decimals));
+    // Enforce single-target framework (no multi-target TP2 runner divergence)
+    const finalTp2 = finalTp1;
 
     const riskRewardRatio = Number((finalTp1Dist / Math.max(1e-8, safeRiskDist)).toFixed(2));
     const priorityTag =

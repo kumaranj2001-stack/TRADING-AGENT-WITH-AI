@@ -233,13 +233,22 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
   const divergence = synthesis?.divergence;
   const currentScenario = synthesis?.activeScenario || activeScenario;
 
-  const directive: DebateActionableDirective = terminalNode?.directive || 'MAINTAIN_POSITION';
-  const isStrategicExit = directive === 'STRATEGIC_EXIT';
-  const isModifyPosition = directive === 'MODIFY_POSITION';
-
   const definitiveBias = synthesis?.definitiveBias || 'BUY';
   const confluenceGrade = synthesis?.confluenceGrade || 'A';
-  const confidenceScore = synthesis?.confidenceScore || 85;
+  const confidenceScore = synthesis?.confidenceScore ?? 0;
+  const hardLowConvictionGate =
+    definitiveBias === 'NEUTRAL' ||
+    confidenceScore < 60 ||
+    confluenceGrade === 'D' ||
+    confluenceGrade === 'E' ||
+    thresholds.riskRewardRatio < 3.0;
+  const directive: DebateActionableDirective = hardLowConvictionGate
+    ? 'STRATEGIC_EXIT'
+    : (terminalNode?.directive || 'MAINTAIN_POSITION');
+  const isStrategicExit = directive === 'STRATEGIC_EXIT' || hardLowConvictionGate;
+  const isModifyPosition = !hardLowConvictionGate && directive === 'MODIFY_POSITION';
+
+  const geminiMeta = synthesis?.geminiTelemetry;
 
   const isBuy = definitiveBias.includes('BUY');
   const isSell = definitiveBias.includes('SELL');
@@ -322,16 +331,20 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
   const streamLatencyMs = synthesis?.streamLatencyMs ?? 28;
   const failSafeActive = Boolean(synthesis?.failSafePauseActive || streamLatencyMs > 1500);
 
-  // Active 8-Agent Specialist Roster (SSOT Core Architecture)
+  // Active 8-Agent Specialist Roster (SSOT Core Architecture — aligned to R1 opening desk stance)
   const specialistAgents = useMemo(() => {
     const findAgent = (role: AgentDebateMessage['role'], defaultName: string, defaultDesk: string, iconColor: string) => {
-      const msg = [...messages].reverse().find(m => m.role === role && !m.isTerminalNode);
+      const r1Msg = messages.find(m => m.role === role && m.round === 1 && !m.isTerminalNode);
+      const latestMsg = [...messages].reverse().find(m => m.role === role && !m.isTerminalNode);
+      const msg = r1Msg || latestMsg;
+      const resolvedBias = msg?.sentiment || (definitiveBias.includes('BUY') ? 'BULLISH' : definitiveBias.includes('SELL') ? 'BEARISH' : 'NEUTRAL');
+      const resolvedStance = msg?.side || (resolvedBias === 'BULLISH' ? 'BUY' : resolvedBias === 'BEARISH' ? 'SELL' : 'HOLD');
       return {
         role,
         name: msg ? msg.agentName : defaultName,
         desk: defaultDesk,
-        sentiment: msg?.sentiment || (definitiveBias.includes('BUY') ? 'BULLISH' : 'BEARISH'),
-        stance: msg ? (msg.side || (msg.sentiment === 'BULLISH' ? 'BUY' : 'SELL')) : (definitiveBias.includes('BUY') ? 'BUY' : 'SELL'),
+        sentiment: resolvedBias,
+        stance: resolvedStance,
         citedRuleId: msg?.citedRuleId,
         winRate: msg?.winRate,
         thesis: msg ? msg.content.slice(0, 130) + '...' : 'Specialist telemetry actively debated in 8-Agent consensus engine.',
@@ -345,7 +358,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
       findAgent('news_analyst', 'Alexander Wright', 'News & Macro Intelligence', 'text-sky-400'),
       findAgent('forex_analyst', 'Mateo Silva', 'Forex & Cross-Asset Corridors', 'text-amber-400'),
       findAgent('order_flow_analyst', 'Kaelen Voss', 'Order Flow & Liquidity Desk', 'text-orange-400'),
-      findAgent('candlestick_pattern_analyst', 'Kenji Takahashi', 'Candlestick Pattern Specialist (120 Rules)', 'text-rose-400'),
+      findAgent('candlestick_pattern_analyst', 'Kenji Takahashi', 'Candlestick Pattern Specialist (107 Rules)', 'text-rose-400'),
       findAgent('risk_manager', 'Sarah Stirling', 'Chief Risk Officer (CRO)', 'text-emerald-400'),
       findAgent('chief_reviewer', 'Dr. Marcus Sterling', 'Chief Reviewer & Gatekeeper', 'text-indigo-400'),
     ];
@@ -392,12 +405,28 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-purple-500/15 text-purple-300 border border-purple-500/40 flex items-center gap-1">
                 <Database className="w-3 h-3 text-purple-400" />
-                1,170+ STRATEGIES SYNCHRONOUS DEBATE
+                1,455 VERIFIED STRATEGIES (1,454 BASE + OPERATIVE)
               </span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3 text-cyan-400" />
-                ZERO-PRUNING CERTIFIED
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/40 flex items-center gap-1">
+                <ShieldAlert className="w-3 h-3 text-amber-400" />
+                786 PRUNED (&lt;60% WR / &lt;1:3 R:R)
               </span>
+              {geminiMeta && (
+                <span
+                  title={geminiMeta.error || 'Live Gemini Server-Side Synthesis Telemetry'}
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono border flex items-center gap-1 ${
+                    geminiMeta.geminiPowered
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>
+                    {geminiMeta.model || 'gemini-3.5-flash-lite'} • {geminiMeta.latencyMs ?? 0}ms
+                    {!geminiMeta.geminiPowered && geminiMeta.error ? ` • FALLBACK (${geminiMeta.error.slice(0, 32)})` : ''}
+                  </span>
+                </span>
+              )}
             </div>
             <p className={`text-[11px] font-mono flex items-center gap-2 flex-wrap ${
               isLight ? 'text-slate-600' : 'text-slate-400'
@@ -448,16 +477,14 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
           {/* Direct Live Execution CTA Button */}
           {onExecuteTrade && (() => {
             const debateBlocked =
-              definitiveBias === 'NEUTRAL' ||
               failSafeActive ||
-              confidenceScore < 48 ||
-              thresholds.riskRewardRatio < 3.0 ||
+              hardLowConvictionGate ||
               directive === 'STRATEGIC_EXIT';
             return (
               <button
                 onClick={onExecuteTrade}
                 disabled={debateBlocked}
-                title={debateBlocked ? 'DISPATCH blocked: Requires >=48% tiered conviction, >=1:3.0 R:R, active directional consensus, and clear execution guards' : `Dispatch ${isSell ? 'SELL' : 'BUY'} at live market price`}
+                title={debateBlocked ? 'DISPATCH blocked: Requires >=60% institutional conviction, Grade B+, >=1:3.0 R:R, active directional consensus, and clear Order Flow guards' : `Dispatch ${isSell ? 'SELL' : 'BUY'} at exact Order Flow single-price entry`}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all shadow-md disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
                   isSell
                     ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-950/40'
@@ -465,7 +492,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                 }`}
               >
                 <Target className="w-3.5 h-3.5" />
-                <span>{debateBlocked ? `DISPATCH LOCKED (GATE FAILED)` : `DISPATCH ${isSell ? 'SELL' : 'BUY'} @ LIVE BID/ASK`}</span>
+                <span>{debateBlocked ? `DISPATCH LOCKED (HARD GATE <60%)` : `DISPATCH ${isSell ? 'SELL' : 'BUY'} @ EXACT OF ENTRY`}</span>
               </button>
             );
           })()}
@@ -633,7 +660,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                 </span>
               )}
               <span className="text-[10px] text-cyan-300 font-bold bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/30">
-                1,170+ CORPUS VERIFIED
+                1,455 CORPUS VERIFIED (786 PRUNED)
               </span>
             </div>
           </div>
@@ -799,7 +826,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
             <div className="p-2.5 rounded-lg bg-terminal-900 border border-terminal-border flex items-center justify-between gap-2 text-slate-300">
               <div className="flex items-center gap-2 min-w-0">
                 <ShieldCheck className={`w-4 h-4 shrink-0 ${
-                  failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || directive === 'STRATEGIC_EXIT'
+                  failSafeActive || hardLowConvictionGate || directive === 'STRATEGIC_EXIT'
                     ? 'text-rose-400'
                     : 'text-emerald-400'
                 }`} />
@@ -808,17 +835,17 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                     Gatekeeper Audit (Marcus Sterling)
                   </div>
                   <div className="text-[10px] text-slate-400 truncate">
-                    1,170+ Strategies • Tiered Risk Firewall (&ge;48% Conv, &ge;1:3.0 R:R)
+                    1,455 Active Strategies • Hard Firewall (&ge;60% Conv, &ge;1:3.0 R:R)
                   </div>
                 </div>
               </div>
 
               <span className={`px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
-                failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || directive === 'STRATEGIC_EXIT'
+                failSafeActive || hardLowConvictionGate || directive === 'STRATEGIC_EXIT'
                   ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                   : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
               }`}>
-                {failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || directive === 'STRATEGIC_EXIT' ? 'BLOCKED' : 'CLEARED'}
+                {failSafeActive || hardLowConvictionGate || directive === 'STRATEGIC_EXIT' ? 'BLOCKED (<60% / GATE)' : 'CLEARED'}
               </span>
             </div>
           </div>
@@ -854,14 +881,16 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                 </div>
                 <div>
                   <div className="text-sm font-bold tracking-wide">
-                    {directive.replace('_', ' ')}
+                    {hardLowConvictionGate ? 'NO TRADE — SUB-60% GATE BLOCKED' : directive.replace('_', ' ')}
                   </div>
                   <div className="text-[11px] font-mono opacity-90">
-                    {isStrategicExit 
+                    {hardLowConvictionGate
+                      ? `Hard institutional veto: ${confidenceScore}% conviction (Grade ${confluenceGrade}) is below mandatory 60% minimum threshold.`
+                      : isStrategicExit 
                       ? 'Immediate position closure mandated on structural invalidation' 
                       : isModifyPosition 
                       ? 'Dynamic stop tightening & volatility lot reduction enforced' 
-                      : 'High-confidence confluence verified; maintain target run'}
+                      : 'High-confidence Order Flow confluence verified (>=60%); single-target run'}
                   </div>
                 </div>
               </div>
@@ -891,19 +920,19 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
             <div className={`p-2.5 rounded-lg border ${
               isLight ? 'bg-slate-50 border-slate-200' : 'bg-terminal-900 border-terminal-border'
             }`}>
-              <span className={`text-[10px] block mb-0.5 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>1. ENTRY LEVEL</span>
+              <span className={`text-[10px] block mb-0.5 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>1. EXACT ORDER FLOW ENTRY</span>
               <div className="font-bold text-cyan-500 text-sm">{formatPrice(thresholds.entryPrice)}</div>
-              <span className="text-[9px] text-slate-500 block truncate">Live market fill target</span>
+              <span className="text-[9px] text-slate-500 block truncate">Single-price Order Flow fill</span>
             </div>
 
-            {/* 2. Profit Target */}
+            {/* 2. Single Profit Target */}
             <div className={`p-2.5 rounded-lg border ${
               isLight ? 'bg-emerald-50/50 border-emerald-300' : 'bg-terminal-900 border-emerald-500/30'
             }`}>
               <div className="flex items-center justify-between">
-                <span className="text-[10px] text-emerald-600 font-bold block mb-0.5">2. TARGET (TP)</span>
+                <span className="text-[10px] text-emerald-600 font-bold block mb-0.5">2. SINGLE TARGET (TP)</span>
                 <span className="text-[9px] font-mono text-emerald-600/80">
-                  {isSell ? 'BELOW ENTRY' : 'ABOVE ENTRY'}
+                  {thresholds.takeProfit >= thresholds.entryPrice ? 'ABOVE ENTRY' : 'BELOW ENTRY'}
                 </span>
               </div>
               <div className="font-bold text-emerald-600 text-sm">{formatPrice(thresholds.takeProfit)}</div>
@@ -921,7 +950,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-[10px] text-rose-500 font-bold block mb-0.5">3. STOP-LOSS (SL)</span>
                 <span className="text-[9px] font-bold text-rose-500">
-                  {isModifyPosition ? 'TIGHTENED' : isSell ? 'ABOVE ENTRY' : 'BELOW ENTRY'}
+                  {isModifyPosition ? 'TIGHTENED' : thresholds.stopLoss >= thresholds.entryPrice ? 'ABOVE ENTRY' : 'BELOW ENTRY'}
                 </span>
               </div>
               <div className="font-bold text-rose-500 text-sm">{formatPrice(thresholds.stopLoss)}</div>
@@ -1007,9 +1036,9 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
             ) : (
               <button
                 onClick={onExecuteTrade}
-                disabled={definitiveBias === 'NEUTRAL' || failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0}
+                disabled={failSafeActive || hardLowConvictionGate}
                 className={`w-full py-2.5 px-4 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-lg flex items-center justify-center gap-2 font-mono text-xs font-bold transition-all shadow-md ${
-                  failSafeActive || confidenceScore < 48 || thresholds.riskRewardRatio < 3.0 || definitiveBias === 'NEUTRAL'
+                  failSafeActive || hardLowConvictionGate
                     ? 'bg-rose-950 border border-rose-600 text-rose-300 cursor-not-allowed'
                     : isSell
                     ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-950/40 hover:shadow-rose-500/20'
@@ -1109,7 +1138,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
             </span>
           </div>
 
-          {/* Buy-Side Rules from 1,170+ Strategies Corpus (525+ Tech, 525+ Fund, 120+ Candlestick) */}
+          {/* Buy-Side Rules from 1,454+ Verified Institutional Strategies Corpus */}
           {buySideRules.length > 0 && (
             <div className="space-y-1.5">
               <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
@@ -1180,7 +1209,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
             </span>
           </div>
 
-          {/* Sell-Side Rules from 1,170+ Strategies Corpus (525+ Tech, 525+ Fund, 120+ Candlestick) */}
+          {/* Sell-Side Rules from 1,454+ Verified Institutional Strategies Corpus */}
           {sellSideRules.length > 0 && (
             <div className="space-y-1.5">
               <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">

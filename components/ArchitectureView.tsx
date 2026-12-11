@@ -80,7 +80,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ onBackToTerm
         </div>
       </div>
 
-      {/* The 5 Roles Grid */}
+      {/* The 8 Institutional FT Agent Roles Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* Role 1: Technical Analyst */}
         <div className="bg-terminal-950 p-4 rounded-xl border border-cyan-800/50 space-y-2.5">
@@ -159,21 +159,73 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ onBackToTerm
         </div>
 
         {/* Role 5: Risk Manager & Gatekeeper */}
-        <div className="bg-terminal-950 p-4 rounded-xl border border-emerald-800/50 space-y-2.5 md:col-span-2 lg:col-span-2">
+        <div className="bg-terminal-950 p-4 rounded-xl border border-emerald-800/50 space-y-2.5">
           <div className="flex items-center gap-2">
             <div className="p-2 rounded-lg bg-emerald-950 border border-emerald-600 text-emerald-400">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-white text-sm">Role 5: Risk Manager (Chief Gatekeeper)</h3>
-              <span className="text-[11px] font-mono text-emerald-400">Capital Preservation, Sizing & Absolute Veto</span>
+              <h3 className="font-bold text-white text-sm">Role 5: Risk Manager (CRO)</h3>
+              <span className="text-[11px] font-mono text-emerald-400">Capital Preservation, Sizing &amp; Monte Carlo VaR</span>
             </div>
           </div>
           <ul className="text-xs text-slate-300 font-sans space-y-1.5 list-disc pl-4">
-            <li><strong>Absolute Veto Authority:</strong> Automatically rejects setups where technical, fundamental, and news signals contradict.</li>
+            <li><strong>Absolute Veto Authority:</strong> Automatically rejects setups where technical, fundamental, and news signals contradict or win rate is below 60%.</li>
             <li><strong>Mathematical Expectancy:</strong> Enforces minimum 1:3.0 Risk-to-Reward ratio with hard volatility-insulated stop losses.</li>
             <li><strong>1,000-Path Monte Carlo Engine:</strong> Simulates 1,000 stochastic price paths to calculate 95% Value-at-Risk (VaR) and win probability.</li>
             <li><strong>Circuit Breaker Protection:</strong> Imposes hard daily drawdown ceilings (e.g. 3.0%) to prevent emotional drawdown expansion.</li>
+          </ul>
+        </div>
+
+        {/* Role 6: Order Flow & Liquidity Desk */}
+        <div className="bg-terminal-950 p-4 rounded-xl border border-orange-800/50 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-lg bg-orange-950 border border-orange-600 text-orange-400">
+              <Radio className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-white text-sm">Role 6: Order Flow &amp; Liquidity Desk</h3>
+              <span className="text-[11px] font-mono text-orange-400">L2 DOM, Footprint Imbalance &amp; Single-Price Anchors</span>
+            </div>
+          </div>
+          <ul className="text-xs text-slate-300 font-sans space-y-1.5 list-disc pl-4">
+            <li><strong>SSOT Exact Single-Price Entry:</strong> Computes exact institutional single-price entry levels (zero range ambiguity) from POC, VAH/VAL, and LVN sweeps.</li>
+            <li><strong>Single Target Precision:</strong> Anchors one unified institutional profit target (&ge;1:3.0 R:R) aligned with opposing liquidity walls.</li>
+            <li><strong>CVD &amp; Delta Divergence:</strong> Detects passive absorption and iceberg sweeps across live tick streams.</li>
+          </ul>
+        </div>
+
+        {/* Role 7: Candlestick Pattern Specialist */}
+        <div className="bg-terminal-950 p-4 rounded-xl border border-rose-800/50 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-lg bg-rose-950 border border-rose-600 text-rose-400">
+              <Newspaper className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-white text-sm">Role 7: Candlestick Pattern Desk</h3>
+              <span className="text-[11px] font-mono text-rose-400">107 Verified Japanese &amp; PA Trigger Formations</span>
+            </div>
+          </div>
+          <ul className="text-xs text-slate-300 font-sans space-y-1.5 list-disc pl-4">
+            <li><strong>Pruned 107-Rule Corpus:</strong> Screens strictly &ge;60% historical win-rate engulfing, pinbar, morning/evening star, and sweep triggers.</li>
+            <li><strong>Timeframe Confluence:</strong> Validates candle closure confirmation prior to releasing entry credentials.</li>
+          </ul>
+        </div>
+
+        {/* Role 8: Chief Reviewer & Gatekeeper */}
+        <div className="bg-terminal-950 p-4 rounded-xl border border-indigo-800/50 space-y-2.5 md:col-span-2 lg:col-span-3">
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-lg bg-indigo-950 border border-indigo-600 text-indigo-400">
+              <Scale className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-white text-sm">Role 8: Chief Reviewer &amp; Final Gatekeeper</h3>
+              <span className="text-[11px] font-mono text-indigo-400">8-Agent Consensus Audit &amp; Zero-Slip Dispatch Enforcer</span>
+            </div>
+          </div>
+          <ul className="text-xs text-slate-300 font-sans space-y-1.5 list-disc pl-4">
+            <li><strong>Final Consensus Supervision:</strong> Audits all 8 desk votes, blocks sub-60% setups, and enforces opposing directional polarity in cross-examination.</li>
+            <li><strong>Deterministic Bridge Authorization:</strong> Releases dispatch clearance only when MTF validation, Order Flow single-price entry, and single-target geometry align.</li>
           </ul>
         </div>
       </div>
@@ -204,9 +256,9 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ onBackToTerm
             </p>
           </div>
           <div className="p-3 bg-terminal-900 rounded-lg border border-terminal-border">
-            <span className="text-emerald-400 font-bold block mb-1">4. Unified 5-Role Decision</span>
+            <span className="text-emerald-400 font-bold block mb-1">4. Unified 8-Agent Decision</span>
             <p className="text-slate-400 text-[11px] font-sans">
-              Outputs a single consolidated BUY or SELL direction alongside the 5 underlying core fundamental, news, technical, intermarket, and risk reasons driving the decision.
+              Outputs a single consolidated BUY or SELL direction alongside the 8 institutional desk pillars driving exact Order Flow entry and single-target execution.
             </p>
           </div>
         </div>

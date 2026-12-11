@@ -21,11 +21,16 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<'ALL' | 'TECHNICAL' | 'FUNDAMENTAL' | 'CANDLESTICK_PATTERN' | 'INDIAN_MARKET' | 'FAILURE_CONSTRAINTS' | 'TRIGGERED'>('ALL');
-  const [apiRules, setApiRules] = useState<KnowledgeRule[] | null>(null);
-  const [apiStats, setApiStats] = useState<any>(null);
+  const [apiRulesState, setApiRulesState] = useState<{
+    tab: string;
+    query: string;
+    rules: KnowledgeRule[];
+  } | null>(null);
+  const [apiStats, setApiStats] = useState<any>(() => knowledgeEngine.getTotalStats());
   const [auditReport, setAuditReport] = useState<any>(() => knowledgeEngine.getAuditReport());
   const [isLoadingApi, setIsLoadingApi] = useState<boolean>(false);
   const [isAuditingTv, setIsAuditingTv] = useState<boolean>(false);
+  const [visibleLimit, setVisibleLimit] = useState<number>(200);
 
   const runLiveBacktestAudit = async () => {
     setIsAuditingTv(true);
@@ -49,53 +54,107 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
     }
   };
 
-  // Dynamic Backend API Integration
+  // Dynamic Backend API Integration (abort-safe & strictly keyed to current tab/query to eliminate 1-render lag)
   useEffect(() => {
-    if (!isOpen) return;
+    setVisibleLimit(200);
+  }, [activeTab, searchTerm]);
+
+  useEffect(() => {
+    if (!isOpen && !isFullPage) return;
+    const controller = new AbortController();
+    const targetTab = activeTab;
+    const targetQuery = searchTerm;
     const fetchKnowledgeFromApi = async () => {
       setIsLoadingApi(true);
       try {
-        const catParam = activeTab === 'ALL' || activeTab === 'TRIGGERED' 
-          ? '' 
-          : activeTab === 'FAILURE_CONSTRAINTS' 
-          ? '&category=FAILURE_CONSTRAINTS' 
-          : `&category=${activeTab}`;
-        const queryParam = searchTerm.trim() ? `&query=${encodeURIComponent(searchTerm.trim())}` : '';
-        const res = await fetch(`/api/knowledge?${catParam}${queryParam}`);
+        const params = new URLSearchParams();
+        if (targetTab !== 'ALL' && targetTab !== 'TRIGGERED') {
+          params.set('category', targetTab);
+        }
+        if (targetQuery.trim()) {
+          params.set('query', targetQuery.trim());
+        }
+        params.set('limit', '2000');
+        const res = await fetch(`/api/knowledge?${params.toString()}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
         const json = await res.json();
+        if (controller.signal.aborted) return;
         if (json.success && json.data) {
-          setApiRules(json.data.rules);
+          setApiRulesState({
+            tab: targetTab,
+            query: targetQuery,
+            rules: Array.isArray(json.data.rules) ? json.data.rules : [],
+          });
           setApiStats(json.data.stats);
           if (json.data.auditReport) {
             setAuditReport(json.data.auditReport);
           }
         }
-      } catch (err) {
-        console.error('Failed to fetch knowledge via API:', err);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error('Failed to fetch knowledge via API:', err);
+        }
       } finally {
-        setIsLoadingApi(false);
+        if (!controller.signal.aborted) {
+          setIsLoadingApi(false);
+        }
       }
     };
 
     fetchKnowledgeFromApi();
-  }, [isOpen, activeTab, searchTerm]);
+    return () => controller.abort();
+  }, [isOpen, isFullPage, activeTab, searchTerm]);
 
   const dynamicRules: FailureConstraintRule[] = useMemo(() => {
     return diagnosticReasoningEngine.getDynamicRules();
-  }, [isOpen, activeTab]);
+  }, [isOpen, isFullPage, activeTab]);
 
   const allRules: (KnowledgeRule | FailureConstraintRule)[] = useMemo(() => {
     return knowledgeEngine.getAllRules();
   }, [dynamicRules]);
 
+  // Deduplicate activeTriggeredRules against active verified corpus so badge & rendered list match 1:1
+  const verifiedTriggeredRules = useMemo(() => {
+    const validIds = new Set(allRules.map((r) => r.id));
+    const seen = new Set<string>();
+    const list: KnowledgeRule[] = [];
+    for (const r of activeTriggeredRules) {
+      if (r && r.id && !seen.has(r.id) && (validIds.has(r.id) || (r.expectedWinRate ?? 0) >= 60)) {
+        seen.add(r.id);
+        list.push(r);
+      }
+    }
+    return list;
+  }, [activeTriggeredRules, allRules]);
+
   const filteredRules = useMemo(() => {
-    // If backend API returned filtered rules, prioritize API result unless on TRIGGERED tab
-    if (activeTab !== 'TRIGGERED' && apiRules && apiRules.length > 0) {
-      return apiRules;
+    // Only use backend API rules when they strictly match the CURRENT tab & search query (zero stale 1-render lag)
+    if (
+      activeTab !== 'TRIGGERED' &&
+      apiRulesState &&
+      apiRulesState.tab === activeTab &&
+      apiRulesState.query === searchTerm
+    ) {
+      return apiRulesState.rules;
+    }
+
+    if (activeTab === 'TRIGGERED') {
+      return verifiedTriggeredRules.filter((rule) => {
+        if (!searchTerm.trim()) return true;
+        const s = searchTerm.toLowerCase().trim();
+        return (
+          rule.ruleName.toLowerCase().includes(s) ||
+          rule.conditionDescription.toLowerCase().includes(s) ||
+          rule.subcategory.toLowerCase().includes(s) ||
+          rule.id.toLowerCase().includes(s)
+        );
+      });
     }
 
     return allRules.filter(rule => {
-      const isDynamic = 'isSynthesizedFromLoss' in rule || rule.id.startsWith('RULE-KB-105');
+      const isDynamic = 'isSynthesizedFromLoss' in rule || rule.id.startsWith('RULE-KB-');
 
       // Tab filter
       if (activeTab === 'TECHNICAL' && (rule.category !== 'TECHNICAL' || isDynamic)) return false;
@@ -103,10 +162,6 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
       if (activeTab === 'CANDLESTICK_PATTERN' && (rule.category !== 'CANDLESTICK_PATTERN' || isDynamic)) return false;
       if (activeTab === 'INDIAN_MARKET' && rule.marketScope !== 'INDIAN_MARKET') return false;
       if (activeTab === 'FAILURE_CONSTRAINTS' && !isDynamic) return false;
-      if (activeTab === 'TRIGGERED') {
-        const isTriggered = activeTriggeredRules.some(r => r.id === rule.id);
-        if (!isTriggered) return false;
-      }
 
       // Search filter
       if (!searchTerm.trim()) return true;
@@ -118,7 +173,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
         rule.id.toLowerCase().includes(s)
       );
     });
-  }, [allRules, activeTab, searchTerm, activeTriggeredRules, apiRules]);
+  }, [allRules, activeTab, searchTerm, verifiedTriggeredRules, apiRulesState]);
 
   if (!isOpen && !isFullPage) return null;
 
@@ -247,7 +302,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
                 activeTab === 'INDIAN_MARKET' ? 'bg-amber-600 text-white font-bold' : 'text-slate-400 hover:text-white'
               }`}
             >
-              🇮🇳 NSE
+              🇮🇳 NSE Scope ({allRules.filter(r => r.marketScope === 'INDIAN_MARKET').length})
             </button>
             <button
               onClick={() => setActiveTab('FAILURE_CONSTRAINTS')}
@@ -260,14 +315,14 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
               <ShieldAlert className="w-3 h-3 text-rose-300" />
               <span>Operative Rules ({dynamicRules.length})</span>
             </button>
-            {activeTriggeredRules.length > 0 && (
+            {verifiedTriggeredRules.length > 0 && (
               <button
                 onClick={() => setActiveTab('TRIGGERED')}
                 className={`px-2.5 py-1 rounded transition-colors ${
                   activeTab === 'TRIGGERED' ? 'bg-emerald-600 text-white font-bold' : 'text-emerald-400 hover:text-white'
                 }`}
               >
-                Triggered ({activeTriggeredRules.length})
+                Triggered ({verifiedTriggeredRules.length})
               </button>
             )}
           </div>
@@ -287,13 +342,26 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
 
         {/* Rules Table / Cards */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 font-mono scrollbar-thin">
-          <div className="text-[11px] text-slate-400 flex items-center justify-between px-1">
-            <span>SHOWING {Math.min(100, filteredRules.length)} OF {filteredRules.length} RULES</span>
-            <span className="hidden sm:inline">HIGH-ACCURACY CONFLUENCE ENGINE</span>
+          <div className="text-[11px] text-slate-400 flex items-center justify-between px-1 gap-2 flex-wrap">
+            <span>
+              SHOWING {Math.min(visibleLimit, filteredRules.length)} OF {filteredRules.length} RULES
+              {isLoadingApi ? ' (SYNCING...)' : ''}
+            </span>
+            <div className="flex items-center gap-2">
+              {filteredRules.length > visibleLimit && (
+                <button
+                  onClick={() => setVisibleLimit(filteredRules.length)}
+                  className="px-2 py-0.5 rounded bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold"
+                >
+                  LOAD ALL {filteredRules.length} RULES
+                </button>
+              )}
+              <span className="hidden sm:inline">UNIFIED HIGH-ACCURACY CONFLUENCE ENGINE</span>
+            </div>
           </div>
 
-          {filteredRules.slice(0, 100).map((rule) => {
-            const isTriggered = activeTriggeredRules.some(r => r.id === rule.id);
+          {filteredRules.slice(0, visibleLimit).map((rule) => {
+            const isTriggered = verifiedTriggeredRules.some(r => r.id === rule.id);
             const isDynamic = 'isSynthesizedFromLoss' in rule && (rule as FailureConstraintRule).isSynthesizedFromLoss;
             const failureRule = isDynamic ? (rule as FailureConstraintRule) : null;
             const audit = failureRule?.failureAudit;
@@ -309,7 +377,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <span className="px-2 py-0.5 rounded text-[10px] font-black bg-rose-600 text-white border border-rose-400 flex items-center gap-1">
                         <ShieldAlert className="w-3 h-3" />
-                        OPERATIVE RULE #{audit?.ruleIndex || 1051}
+                        OPERATIVE RULE #{audit?.ruleIndex && audit.ruleIndex >= 1455 ? audit.ruleIndex : 1455}
                       </span>
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
                         SYNTHESIZED FROM STOP LOSS

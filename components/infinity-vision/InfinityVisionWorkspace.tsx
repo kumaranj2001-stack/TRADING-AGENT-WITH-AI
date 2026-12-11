@@ -536,7 +536,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       entryPrice: primarySetup?.entryPrice ?? liveVa.proximity.entryPrice,
       stopLoss: primarySetup?.stopLoss ?? liveVa.proximity.stopLoss,
       takeProfit1: primarySetup?.target1 ?? liveVa.proximity.takeProfit1,
-      takeProfit2: primarySetup?.target2 ?? liveVa.proximity.takeProfit2,
+      takeProfit2: primarySetup?.target1 ?? liveVa.proximity.takeProfit1,
       riskReward: primarySetup?.riskReward ?? liveVa.proximity.riskRewardRatio,
       entryDistancePips: primarySetup?.entryDistancePips ?? liveVa.proximity.entryDistancePips,
       primaryWindowPips: primarySetup?.primaryWindowPips ?? proxSpec.primaryWindowPips,

@@ -29,6 +29,8 @@ import { thesisSynthesisWorker } from './agents/ThesisSynthesisWorker';
 import { canonicalMarketStore } from '../canonicalMarketStore';
 import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import { proximityValidationEngine } from '../proximityValidationEngine';
+import { orderFlowEngine } from '../orderFlowEngine';
+import { BASE_PRICES } from '../marketData';
 import type { CurrencyPair, TimeFrame } from '../types';
 
 export class ResearchEngineOrchestrator {
@@ -99,7 +101,7 @@ export class ResearchEngineOrchestrator {
 
     const validTech = techRes.status === 'SUCCESS' ? techRes : undefined;
 
-    // Strict Anti-Hallucination Live Chart.js Price Grounding Verification
+    // Strict Order Flow Exact Single-Price Entry & Single-Target Grounding
     if (validTech && brief.pricing.currentPrice > 0) {
       const spot = brief.pricing.currentPrice;
       const dec = brief.assetClass === 'FOREX' && !resolvedSym.includes('JPY')
@@ -108,47 +110,64 @@ export class ResearchEngineOrchestrator {
         ? 3
         : 2;
       const roundP = (v: number) => Number(v.toFixed(dec));
-      const maxAllowedDev = 0.08; // Strictly anchor entry, stop & targets within 8% of live Chart.js spot
       const atrSafe = Math.max(brief.volatility.atr14 || spot * 0.012, spot * 0.002);
+      const researchDir: 'BUY' | 'SELL' =
+        validTech.trendDirection.includes('SELL') || validTech.trendDirection.includes('BEARISH') ? 'SELL' : 'BUY';
 
-      const entryMid = (validTech.tradePlan.entryZone.min + validTech.tradePlan.entryZone.max) / 2;
-      const researchDir = validTech.trendDirection.includes('SELL') || validTech.trendDirection.includes('BEARISH') ? 'SELL' : 'BUY';
-      const preCanonSig = canonicalMarketStore.getSignal(resolvedSym as CurrencyPair, timeframe as TimeFrame);
-      const proxCheck = proximityValidationEngine.validateAndClampCredential({
-        symbol: resolvedSym,
-        direction: researchDir,
-        proposedEntry: Number.isFinite(entryMid) && entryMid > 0 ? entryMid : spot,
-        proposedStopLoss: validTech.tradePlan.stopLoss.price,
-        proposedTakeProfit1: validTech.tradePlan.target1.price,
-        proposedTakeProfit2: validTech.tradePlan.target2.price,
-        livePrice: spot,
-        grade: preCanonSig?.grade || 'A',
-        atr: atrSafe,
-        structureEvent: validTech.setupClassification || validTech.trendDirection,
-        sourceModule: 'RESEARCH_ORCHESTRATOR',
-        timeframe,
-      });
-      const exactTrigger = proxCheck.entryPrice;
+      let exactTrigger = roundP(spot);
+      let slPrice = roundP(researchDir === 'BUY' ? spot - atrSafe * 1.4 : spot + atrSafe * 1.4);
+      let singleTarget = roundP(researchDir === 'BUY' ? spot + atrSafe * 4.2 : spot - atrSafe * 4.2);
+      let rrRatio = 3.0;
+      let ofBasis = 'Order Flow Session POC/Value Area';
+
+      if (resolvedSym in BASE_PRICES) {
+        const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
+          symbol: resolvedSym as CurrencyPair,
+          direction: researchDir,
+          livePrice: spot,
+          timeframe,
+          candles: (brief.chartContext?.recentCandles || []) as any,
+          minRiskReward: 3.0,
+        });
+        exactTrigger = ofCreds.entryPrice;
+        slPrice = ofCreds.stopLoss;
+        singleTarget = ofCreds.takeProfit;
+        rrRatio = ofCreds.riskRewardRatio;
+        ofBasis = ofCreds.orderFlowBasis;
+      } else {
+        const preCanonSig = canonicalMarketStore.getSignal(resolvedSym as CurrencyPair, timeframe as TimeFrame);
+        const proxCheck = proximityValidationEngine.validateAndClampCredential({
+          symbol: resolvedSym,
+          direction: researchDir,
+          proposedEntry: spot,
+          proposedStopLoss: slPrice,
+          proposedTakeProfit1: singleTarget,
+          proposedTakeProfit2: singleTarget,
+          livePrice: spot,
+          grade: preCanonSig?.grade || 'A',
+          atr: atrSafe,
+          structureEvent: validTech.setupClassification || validTech.trendDirection,
+          sourceModule: 'RESEARCH_ORCHESTRATOR',
+          timeframe,
+        });
+        exactTrigger = proxCheck.entryPrice;
+        slPrice = proxCheck.stopLoss;
+        singleTarget = proxCheck.takeProfit1;
+        rrRatio = proxCheck.riskRewardRatio;
+      }
+
       validTech.tradePlan.entryZone.min = exactTrigger;
       validTech.tradePlan.entryZone.max = exactTrigger;
-
-      const sl = validTech.tradePlan.stopLoss.price;
-      if (!Number.isFinite(sl) || Math.abs(sl - spot) / spot > maxAllowedDev) {
-        const isBull = validTech.trendDirection.includes('BULLISH');
-        validTech.tradePlan.stopLoss.price = roundP(isBull ? spot - atrSafe * 1.4 : spot + atrSafe * 1.4);
-      }
-
-      const t1 = validTech.tradePlan.target1.price;
-      if (!Number.isFinite(t1) || Math.abs(t1 - spot) / spot > maxAllowedDev * 1.5) {
-        const isBull = validTech.trendDirection.includes('BULLISH');
-        validTech.tradePlan.target1.price = roundP(isBull ? spot + atrSafe * 2.1 : spot - atrSafe * 2.1);
-      }
-
-      const t2 = validTech.tradePlan.target2.price;
-      if (!Number.isFinite(t2) || Math.abs(t2 - spot) / spot > maxAllowedDev * 2.2) {
-        const isBull = validTech.trendDirection.includes('BULLISH');
-        validTech.tradePlan.target2.price = roundP(isBull ? spot + atrSafe * 3.4 : spot - atrSafe * 3.4);
-      }
+      validTech.tradePlan.entryZone.note = `${ofBasis} (Exact single-price entry @ ${exactTrigger})`;
+      validTech.tradePlan.stopLoss.price = slPrice;
+      validTech.tradePlan.stopLoss.distancePoints = roundP(Math.abs(exactTrigger - slPrice));
+      validTech.tradePlan.stopLoss.riskPercent = Number(((Math.abs(exactTrigger - slPrice) / Math.max(1e-8, exactTrigger)) * 100).toFixed(2));
+      validTech.tradePlan.target1.price = singleTarget;
+      validTech.tradePlan.target1.riskRewardRatio = rrRatio;
+      validTech.tradePlan.target1.rewardPercent = Number(((Math.abs(singleTarget - exactTrigger) / Math.max(1e-8, exactTrigger)) * 100).toFixed(2));
+      validTech.tradePlan.target2.price = singleTarget;
+      validTech.tradePlan.target2.riskRewardRatio = rrRatio;
+      validTech.tradePlan.target2.rewardPercent = validTech.tradePlan.target1.rewardPercent;
     }
 
     const [riskRes, thesisRes] = await Promise.all([
@@ -231,14 +250,14 @@ export class ResearchEngineOrchestrator {
       grade = 'A';
       signal = 'BUY';
       gradeDescription = 'High-Conviction Buy Setup with strong fundamentals and solid technical alignment.';
-    } else if (compositeScore >= 55) {
+    } else if (compositeScore >= 60) {
       grade = 'B';
       signal = 'HOLD_ACCUMULATE';
-      gradeDescription = 'Favorable structure warranting staged accumulation on intraday pullbacks.';
+      gradeDescription = 'Favorable structure (>=60% gate) warranting Order Flow confirmation.';
     } else if (compositeScore >= 40) {
       grade = 'C';
       signal = 'NEUTRAL_CAUTION';
-      gradeDescription = 'Mixed signals or consolidation chop. Exercise caution and wait for confirmed breakout.';
+      gradeDescription = 'Sub-60% conviction or consolidation chop. Trade blocked under <60% win-rate gate.';
     } else if (compositeScore >= 25) {
       grade = 'D';
       signal = 'CAUTION';
@@ -326,9 +345,7 @@ export class ResearchEngineOrchestrator {
         if (tp.target1.price >= entryRef - riskD * 2.95) {
           tp.target1.price = rP(entryRef - riskD * 3.1);
         }
-        if (tp.target2.price >= tp.target1.price - riskD * 0.5) {
-          tp.target2.price = rP(entryRef - riskD * 4.4);
-        }
+        tp.target2.price = tp.target1.price;
       } else {
         if (tp.stopLoss.price >= entryRef || tp.stopLoss.price <= 0) {
           const riskD = Math.max(atrSafe * 0.9, Math.abs(entryRef - tp.stopLoss.price) || atrSafe * 1.3);
@@ -338,13 +355,12 @@ export class ResearchEngineOrchestrator {
         if (tp.target1.price <= entryRef + riskD * 2.95) {
           tp.target1.price = rP(entryRef + riskD * 3.1);
         }
-        if (tp.target2.price <= tp.target1.price + riskD * 0.5) {
-          tp.target2.price = rP(entryRef + riskD * 4.4);
-        }
+        tp.target2.price = tp.target1.price;
       }
       const slDist = Math.abs(entryRef - tp.stopLoss.price);
       const tp1Dist = Math.abs(tp.target1.price - entryRef);
       tp.target1.riskRewardRatio = Number((tp1Dist / Math.max(slDist, 1e-6)).toFixed(2));
+      tp.target2.riskRewardRatio = tp.target1.riskRewardRatio;
     }
 
     // -------------------------------------------------------------

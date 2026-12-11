@@ -26,6 +26,7 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
   isFullPage = false,
 }) => {
   const [filterSegment, setFilterSegment] = useState<'ALL' | MarketSegment>('ALL');
+  const [showGatedSub60, setShowGatedSub60] = useState<boolean>(false);
   const [localOpps, setLocalOpps] = useState<MarketScannerOpportunity[]>(opportunities);
   const [guardsSummary, setGuardsSummary] = useState<any>(null);
   const [isApiLoading, setIsApiLoading] = useState<boolean>(false);
@@ -68,12 +69,31 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
 
   if (!isOpen && !isFullPage) return null;
 
+  const getOpportunityConviction = (opp: MarketScannerOpportunity) => {
+    if (typeof opp.actionableConvictionScore === 'number') return opp.actionableConvictionScore;
+    const scores = [opp.technicalScore, opp.fundamentalScore, opp.forexScore];
+    if (opp.newsScore) scores.push(opp.newsScore);
+    return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+  };
+
+  const gatedSub60Count = activeOpps.filter((o) => getOpportunityConviction(o) < 60 || o.riskReward < 3.0).length;
+
   const filteredOpps = activeOpps.filter(o => {
+    const conv = getOpportunityConviction(o);
+    if (!showGatedSub60 && (conv < 60 || o.riskReward < 3.0)) return false;
     if (filterSegment === 'ALL') return true;
     return o.segment === filterSegment;
   });
 
   const getStatusBadge = (opp: MarketScannerOpportunity) => {
+    const conv = getOpportunityConviction(opp);
+    if (conv < 60) {
+      return (
+        <span className="px-2 py-0.5 rounded text-[11px] font-bold font-mono bg-rose-500/15 text-rose-300 border border-rose-500/40">
+          VETOED ({conv}% &lt; 60% WR GATE)
+        </span>
+      );
+    }
     if (opp.riskReward < 3.0) {
       return (
         <span className="px-2 py-0.5 rounded text-[11px] font-bold font-mono bg-rose-500/15 text-rose-300 border border-rose-500/40">
@@ -121,7 +141,7 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
         return <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-500/10 text-slate-300 border border-slate-500/30">GRADE C</span>;
       case 'D':
       case 'E':
-        return <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">TIER {grade} (MICRO)</span>;
+        return <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-rose-500/15 text-rose-300 border border-rose-500/40">GRADE {grade} (VETOED &lt;60%)</span>;
       default:
         return <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-600/20 text-slate-300 border border-slate-500/30">MONITORING</span>;
     }
@@ -233,6 +253,16 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
           >
             ₿ Crypto &amp; US
           </button>
+          <button
+            onClick={() => setShowGatedSub60((prev) => !prev)}
+            className={`ml-auto px-2.5 py-1 rounded border transition-colors text-[10px] ${
+              showGatedSub60
+                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-bold'
+                : 'bg-terminal-900 text-slate-400 border-terminal-border hover:text-slate-200'
+            }`}
+          >
+            {showGatedSub60 ? `Showing Vetoed (<60% / <3:1)` : `Hide Vetoed (${gatedSub60Count} Pruned)`}
+          </button>
         </div>
 
         {/* Scanner Opportunities List (Ranked by Net Actionable Conviction) */}
@@ -312,7 +342,7 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
                       <strong className="text-cyan-400 text-xs">{convictionPct}%</strong>
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
-                      <span className="text-slate-400 block">Entry Trigger</span>
+                      <span className="text-slate-400 block">Order Flow Single Entry</span>
                       <strong className="text-white text-[11px]">{exactTriggerPrice}</strong>
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
@@ -320,7 +350,7 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
                       <strong className="text-rose-400 text-[11px]">{opp.stopLoss ?? '—'}</strong>
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">
-                      <span className="text-slate-400 block">Target</span>
+                      <span className="text-slate-400 block">Single Target</span>
                       <strong className="text-emerald-400 text-[11px]">{opp.takeProfit ?? '—'}</strong>
                     </div>
                     <div className="px-2 py-1 rounded bg-terminal-900/90 border border-terminal-border/70">

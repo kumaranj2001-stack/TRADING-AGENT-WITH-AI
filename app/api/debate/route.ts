@@ -81,8 +81,28 @@ export async function POST(req: NextRequest) {
       fallbackSummary: result.debateSynthesis?.consensusVerdict || result.unifiedDecision?.summary || '',
     });
 
-    if (geminiDebate.geminiPowered && result.debateSynthesis) {
-      result.debateSynthesis.consensusVerdict = `${geminiDebate.data.debateSummary} — CRO: ${geminiDebate.data.croVerdict}`;
+    const geminiTelemetry = {
+      geminiPowered: geminiDebate.geminiPowered,
+      model: geminiDebate.model,
+      interactionId: geminiDebate.interactionId,
+      latencyMs: geminiDebate.latencyMs,
+      usage: geminiDebate.usage,
+      error: geminiDebate.error,
+      insights: geminiDebate.data,
+    };
+
+    if (result.debateSynthesis) {
+      result.debateSynthesis.geminiTelemetry = {
+        geminiPowered: geminiDebate.geminiPowered,
+        model: geminiDebate.model,
+        interactionId: geminiDebate.interactionId,
+        latencyMs: geminiDebate.latencyMs,
+        error: geminiDebate.error,
+        usage: geminiDebate.usage,
+      };
+      if (geminiDebate.geminiPowered && geminiDebate.data) {
+        result.debateSynthesis.consensusVerdict = `${geminiDebate.data.debateSummary} — CRO: ${geminiDebate.data.croVerdict}`;
+      }
     }
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(pair, timeframe);
 
@@ -101,14 +121,7 @@ export async function POST(req: NextRequest) {
         priceThresholds: result.debateSynthesis?.priceThresholds,
         executionSignal: result.executionSignal,
         structureParity,
-        geminiTelemetry: {
-          geminiPowered: geminiDebate.geminiPowered,
-          model: geminiDebate.model,
-          interactionId: geminiDebate.interactionId,
-          latencyMs: geminiDebate.latencyMs,
-          usage: geminiDebate.usage,
-          insights: geminiDebate.data,
-        },
+        geminiTelemetry,
       },
     });
   } catch (error: any) {

@@ -225,7 +225,29 @@ export class LiveChartTelemetryService {
   }
 
   public resolveSymbol(rawInput: string): SymbolResolution {
-    const clean = (rawInput || 'NVDA').toUpperCase().trim().replace(/^\$/, '');
+    const rawTrimmed = (rawInput || 'NVDA').toUpperCase().trim().replace(/^\$/, '');
+    const directMapped = ALIAS_MAP[rawTrimmed] || rawTrimmed;
+    if (KNOWN_INSTRUMENTS[directMapped]) {
+      return KNOWN_INSTRUMENTS[directMapped];
+    }
+
+    // Prevent natural-language questions (e.g. "WHAT IS THE EXACT... ON XAUUSD TODAY?") from being parsed as tickers
+    const words = rawTrimmed.split(/\s+/).filter(Boolean);
+    if (rawTrimmed.includes('?') || words.length > 2 || rawTrimmed.length > 20) {
+      for (const [alias, target] of Object.entries(ALIAS_MAP)) {
+        if (rawTrimmed.includes(alias) && KNOWN_INSTRUMENTS[target]) {
+          return KNOWN_INSTRUMENTS[target];
+        }
+      }
+      for (const symKey of Object.keys(KNOWN_INSTRUMENTS)) {
+        if (rawTrimmed.includes(symKey) || rawTrimmed.includes(symKey.replace('/', ''))) {
+          return KNOWN_INSTRUMENTS[symKey];
+        }
+      }
+      return KNOWN_INSTRUMENTS['XAU/USD'] || KNOWN_INSTRUMENTS['NVDA'];
+    }
+
+    const clean = rawTrimmed;
     const mappedKey = ALIAS_MAP[clean] || clean;
 
     if (KNOWN_INSTRUMENTS[mappedKey]) {

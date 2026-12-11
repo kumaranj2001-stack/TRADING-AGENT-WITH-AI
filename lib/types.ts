@@ -1477,6 +1477,14 @@ export interface DebateSynthesisResult {
     latencyGuaranteed: boolean;
     streamLatencyMs: number;
   };
+  geminiTelemetry?: {
+    geminiPowered: boolean;
+    model: string;
+    interactionId?: string;
+    latencyMs: number;
+    usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+    error?: string;
+  };
 }
 
 export interface CanonicalSignalObject {
@@ -1667,7 +1675,10 @@ export interface SwarmConsensusResult {
 
 export interface Stage1StrategiesAnalysis {
   stage: 1;
-  stageName: '1,050+ Execution Strategies Analysis' | '2,100+ Quantitative Execution Strategies Analysis';
+  stageName:
+    | '1,050+ Execution Strategies Analysis'
+    | '2,100+ Quantitative Execution Strategies Analysis'
+    | '1,454+ Verified Quantitative Execution Strategies Analysis';
   timestamp: number;
   symbol: CurrencyPair;
   timeframe: TimeFrame;

@@ -11,6 +11,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const category = searchParams.get('category');
     const rawQuery = searchParams.get('query') || '';
+    const rawLimit = parseInt(searchParams.get('limit') || '2000', 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 3000) : 2000;
 
     // Bound query length to 100 characters to prevent ReDoS / CPU spike
     const query = rawQuery.slice(0, 100).toLowerCase().trim();
@@ -56,7 +58,7 @@ export async function GET(req: NextRequest) {
         prunedRules,
         structureParity,
         totalReturned: rules.length,
-        rules: rules.slice(0, 100),
+        rules: rules.slice(0, limit),
       },
     });
   } catch (error: any) {

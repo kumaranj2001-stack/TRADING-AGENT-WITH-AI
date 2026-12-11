@@ -270,9 +270,9 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                       GRADE {summary.primarySetup.grade} ({summary.primarySetup.score}) • 1:{summary.primarySetup.riskReward}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px]">
                     <div>
-                      <span className="text-slate-400">Entry: </span>
+                      <span className="text-slate-400">Exact OF Entry: </span>
                       <span className="font-bold text-cyan-400">{summary.primarySetup.entryPrice.toFixed(dec)}</span>
                     </div>
                     <div>
@@ -280,12 +280,8 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                       <span className="font-bold text-rose-400">{summary.primarySetup.stopLoss.toFixed(dec)}</span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Target 1: </span>
+                      <span className="text-slate-400">Single Target: </span>
                       <span className="font-bold text-emerald-400">{summary.primarySetup.target1.toFixed(dec)}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400">Target 2: </span>
-                      <span className="font-bold text-emerald-300">{summary.primarySetup.target2.toFixed(dec)}</span>
                     </div>
                   </div>
                 </div>
@@ -367,11 +363,10 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                           {ez.grade} • 1:{ez.riskReward}
                         </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-1 text-[9.5px]">
-                        <span>Trigger: <strong className="text-cyan-400">{ez.entryTrigger.toFixed(dec)}</strong></span>
+                      <div className="grid grid-cols-3 gap-1 text-[9.5px]">
+                        <span>OF Entry: <strong className="text-cyan-400">{ez.entryTrigger.toFixed(dec)}</strong></span>
                         <span>Tight SL: <strong className="text-rose-400">{ez.tightStopLoss.toFixed(dec)}</strong></span>
-                        <span>Hold TP1: <strong className="text-emerald-400">{ez.holdTarget1.toFixed(dec)}</strong></span>
-                        <span>Hold TP2: <strong className="text-emerald-300">{ez.holdTarget2.toFixed(dec)}</strong></span>
+                        <span>Single Target: <strong className="text-emerald-400">{ez.holdTarget1.toFixed(dec)}</strong></span>
                       </div>
                       <p className="font-sans text-[9.5px] text-slate-400 leading-snug">
                         {ez.rationale}

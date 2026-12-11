@@ -10,11 +10,20 @@ function run(cmd) {
   execSync(cmd, { stdio: 'inherit' });
 }
 
-const rawDiff = execSync('git status --porcelain', { encoding: 'utf8' });
-const changed = rawDiff
-  .split(/\r?\n/)
-  .map((line) => line.slice(3).trim().replace(/\\/g, '/'))
-  .filter(Boolean);
+const filesArgIdx = process.argv.indexOf('--files');
+let changed = [];
+if (filesArgIdx !== -1 && process.argv[filesArgIdx + 1]) {
+  changed = process.argv[filesArgIdx + 1]
+    .split(',')
+    .map((s) => s.trim().replace(/\\/g, '/'))
+    .filter(Boolean);
+} else {
+  const rawDiff = execSync('git status --porcelain', { encoding: 'utf8' });
+  changed = rawDiff
+    .split(/\r?\n/)
+    .map((line) => line.slice(3).trim().replace(/\\/g, '/'))
+    .filter(Boolean);
+}
 
 if (changed.length === 0) {
   console.log('No uncommitted file modifications detected. Running lightweight TypeScript check.');
@@ -32,6 +41,9 @@ const touchesCoreRiskOrFeed = changed.some((f) =>
   f.includes('liveMarketFeed') ||
   f.includes('marketSessionManager') ||
   f.includes('realMarketDataService') ||
+  f.includes('orderFlowEngine') ||
+  f.includes('liveMarketAnchorConstraintEngine') ||
+  f.includes('canonicalMarketStore') ||
   f.includes('ChiefReviewer') ||
   f.includes('RiskManager')
 );

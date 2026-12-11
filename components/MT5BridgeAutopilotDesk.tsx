@@ -57,6 +57,43 @@ const GRADE_FILTER_OPTIONS: Array<{
   { id: 'A+_A_AND_B', label: 'A Plus, A & B', desc: 'Includes tiered high-conviction Grade B' },
 ];
 
+const DEFAULT_CLIENT_MT5_CONFIG: FullAutopilotModule25Config = {
+  enabled247: false,
+  gradeFilter: 'A+_AND_A',
+  operationMode: 'NOTIFICATION_ONLY',
+  enforceUnanimousMtf: true,
+  scanIntervalSeconds: 5,
+  maxConcurrentPositions: 5,
+  whatsapp: {
+    enabled: true,
+    recipientPhone: '8940712139',
+    provider: 'AUTO',
+    webhookUrl: '',
+    notifyOnNotificationOnly: true,
+    notifyOnExecutedTrades: true,
+  },
+  mt5: {
+    accountLogin: '',
+    brokerServer: '',
+    terminalAccountMode: 'HEDGING',
+    transport: 'LOCAL_EA_REST',
+    metaApiAccountId: '',
+    metaApiRegion: 'new-york',
+    bridgeUrl: '',
+    hasPasswordStored: false,
+    hasMetaApiTokenStored: false,
+    hasBridgeSecretStored: false,
+    maxSlippagePoints: 0,
+    priceLockedExecution: true,
+    replicateManualTrades: true,
+    replicateAutopilotTrades: true,
+    connectionState: 'CREDENTIALS_MISSING',
+    connectionMessage:
+      'Enter your personal MT5 Login, Broker Server, Password & Bridge Endpoint/MetaApi ID to link live MT5 execution.',
+  },
+  updatedAt: 0,
+};
+
 export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
   selectedPair,
   timeframe,
@@ -69,7 +106,8 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
 }) => {
   const isLight = theme === 'light';
 
-  const [config, setConfig] = useState<FullAutopilotModule25Config | null>(null);
+  const [config, setConfig] = useState<FullAutopilotModule25Config>(DEFAULT_CLIENT_MT5_CONFIG);
+  const [isHydratingBridge, setIsHydratingBridge] = useState<boolean>(true);
   const [orders, setOrders] = useState<MT5ReplicatedOrderRecord[]>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppAlertLogRecord[]>([]);
   const [mtfData, setMtfData] = useState<UnifiedMtfValidationResult | null>(
@@ -90,9 +128,12 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
+    setIsHydratingBridge(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
     try {
       await Promise.allSettled([
-        fetch('/api/mt5-bridge', { cache: 'no-store' }).then(async (bridgeRes) => {
+        fetch('/api/mt5-bridge', { cache: 'no-store', signal: controller.signal }).then(async (bridgeRes) => {
           if (!bridgeRes.ok) return;
           const bJson = await bridgeRes.json();
           if (bJson?.config) {
@@ -102,14 +143,14 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
           if (Array.isArray(bJson?.orders)) setOrders(bJson.orders);
           if (typeof bJson?.bridgeScript === 'string') setBridgeScript(bJson.bridgeScript);
         }),
-        fetch('/api/whatsapp/notify', { cache: 'no-store' }).then(async (waRes) => {
+        fetch('/api/whatsapp/notify', { cache: 'no-store', signal: controller.signal }).then(async (waRes) => {
           if (!waRes.ok) return;
           const wJson = await waRes.json();
           if (Array.isArray(wJson?.logs)) setWaLogs(wJson.logs);
         }),
         fetch(
           `/api/mtf-validation?symbol=${encodeURIComponent(selectedPair)}&timeframe=${encodeURIComponent(timeframe)}`,
-          { cache: 'no-store' }
+          { cache: 'no-store', signal: controller.signal }
         ).then(async (mtfRes) => {
           if (!mtfRes.ok) return;
           const mJson = await mtfRes.json();
@@ -117,7 +158,10 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
         }),
       ]);
     } catch {
-      // resilient UI fallback
+      // resilient UI fallback keeps DEFAULT_CLIENT_MT5_CONFIG active
+    } finally {
+      clearTimeout(timeoutId);
+      setIsHydratingBridge(false);
     }
   }, [selectedPair, timeframe, onConfigSynced]);
 
@@ -276,22 +320,17 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
     ? 'w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500/40'
     : 'w-full px-3 py-1.5 rounded-lg border border-terminal-border bg-terminal-950 text-slate-100 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500/40';
 
-  if (!config) {
-    return (
-      <div className={`rounded-2xl border p-6 font-mono text-xs ${cardBg}`}>
-        <div className="flex items-center gap-2 text-cyan-400">
-          <RefreshCw className="w-4 h-4 animate-spin" />
-          <span>Initializing 25 // MetaTrader 5 Direct Bridge &amp; 24/7 Full Autopilot...</span>
-        </div>
-      </div>
-    );
-  }
-
   const isExecMode = config.operationMode === 'NOTIFICATION_AND_EXECUTION';
   const isAutopilotOn = config.enabled247 || executionMode === 'FULL_AUTOPILOT';
 
   return (
     <div className="space-y-4 font-sans">
+      {isHydratingBridge && (
+        <div className="px-3 py-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-300 font-mono text-[11px] flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+          <span>Syncing live MT5 bridge &amp; MTF validation telemetry...</span>
+        </div>
+      )}
       {/* Header Strip */}
       <div className={`rounded-2xl border p-4 sm:p-5 ${cardBg}`}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3.5 mb-3.5 border-terminal-border/40">

@@ -17,7 +17,7 @@ import { JournalStorageManager } from '../journalStorage';
 import { riskRatioController } from '../riskRatioController';
 import { eventDrivenMacroTelemetryEngine, RiskGovernancePipedTelemetry } from '../eventDrivenMacroTelemetryEngine';
 import { macroCalendarIngestionEngine } from '../macroCalendarIngestionEngine';
-import { OrderFlowEngine } from '../orderFlowEngine';
+import { OrderFlowEngine, orderFlowEngine } from '../orderFlowEngine';
 import { executionPreTradeGuards } from '../governance/ExecutionPreTradeGuards';
 
 export interface RiskManagerConfig {
@@ -308,58 +308,48 @@ export class RiskManagerAgent extends BaseAgent {
     let calculatedTakeProfit1: number;
     let calculatedTakeProfit2: number;
 
+    const ofDirection: 'BUY' | 'SELL' | 'HOLD' =
+      proposedAction === 'SELL' ? 'SELL' : proposedAction === 'BUY' ? 'BUY' : 'HOLD';
+    const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
+      symbol: pair,
+      direction: ofDirection,
+      livePrice: currentPrice,
+      minRiskReward: Math.max(3.0, this.config.minRiskRewardRatio || 3.0),
+    });
+
+    const calculatedEntryPrice = ofCreds.entryPrice || currentPrice;
+    calculatedStopLoss = ofCreds.stopLoss;
+    calculatedTakeProfit1 = ofCreds.takeProfit;
+    // Enforce ONE single Order Flow target only (zero multi-target TP2 divergence)
+    calculatedTakeProfit2 = calculatedTakeProfit1;
+    stopDistance = Number(Math.abs(calculatedEntryPrice - calculatedStopLoss).toFixed(decimals));
+    targetDistance = Number(Math.abs(calculatedTakeProfit1 - calculatedEntryPrice).toFixed(decimals));
+
     if (proposedAction === 'SELL') {
-      // 🎯 FOR SHORT / SELL: Stop Loss MUST be strictly ABOVE entry, Target MUST be strictly BELOW entry
-      calculatedTakeProfit1 = Number((currentPrice - targetDistance).toFixed(decimals));
-      calculatedTakeProfit2 = Number((currentPrice - targetDistance * 1.4).toFixed(decimals));
-
-      // Strict Mathematical Invariant Assertion: Stop Loss > entryPrice && Take Profit < entryPrice
-      if (calculatedStopLoss <= currentPrice) {
-        calculatedStopLoss = Number((currentPrice + Math.abs(stopDistance)).toFixed(decimals));
+      // Strictly enforce SELL orientation: TP < Entry < SL
+      if (calculatedStopLoss <= calculatedEntryPrice) {
+        calculatedStopLoss = Number((calculatedEntryPrice + Math.max(pipMultiplier * 10, stopDistance)).toFixed(decimals));
       }
-      if (calculatedTakeProfit1 >= currentPrice) {
-        calculatedTakeProfit1 = Number((currentPrice - Math.abs(targetDistance)).toFixed(decimals));
+      if (calculatedTakeProfit1 >= calculatedEntryPrice) {
+        calculatedTakeProfit1 = Number((calculatedEntryPrice - Math.max(pipMultiplier * 30, targetDistance)).toFixed(decimals));
       }
-      if (calculatedTakeProfit2 >= currentPrice) {
-        calculatedTakeProfit2 = Number((currentPrice - Math.abs(targetDistance * 1.4)).toFixed(decimals));
-      }
+      calculatedTakeProfit2 = calculatedTakeProfit1;
     } else if (proposedAction === 'BUY') {
-      // 🎯 FOR LONG / BUY: Stop Loss MUST be strictly BELOW entry, Target MUST be strictly ABOVE entry
-      calculatedTakeProfit1 = Number((currentPrice + targetDistance).toFixed(decimals));
-      calculatedTakeProfit2 = Number((currentPrice + targetDistance * 1.4).toFixed(decimals));
-
-      // Strict Mathematical Invariant Assertion: Stop Loss < entryPrice && Take Profit > entryPrice
-      if (calculatedStopLoss >= currentPrice) {
-        calculatedStopLoss = Number((currentPrice - Math.abs(stopDistance)).toFixed(decimals));
+      // Strictly enforce BUY orientation: SL < Entry < TP
+      if (calculatedStopLoss >= calculatedEntryPrice) {
+        calculatedStopLoss = Number((calculatedEntryPrice - Math.max(pipMultiplier * 10, stopDistance)).toFixed(decimals));
       }
-      if (calculatedTakeProfit1 <= currentPrice) {
-        calculatedTakeProfit1 = Number((currentPrice + Math.abs(targetDistance)).toFixed(decimals));
+      if (calculatedTakeProfit1 <= calculatedEntryPrice) {
+        calculatedTakeProfit1 = Number((calculatedEntryPrice + Math.max(pipMultiplier * 30, targetDistance)).toFixed(decimals));
       }
-      if (calculatedTakeProfit2 <= currentPrice) {
-        calculatedTakeProfit2 = Number((currentPrice + Math.abs(targetDistance * 1.4)).toFixed(decimals));
-      }
-    } else {
-      calculatedTakeProfit1 = Number((currentPrice + targetDistance).toFixed(decimals));
-      calculatedTakeProfit2 = Number((currentPrice + targetDistance * 1.4).toFixed(decimals));
+      calculatedTakeProfit2 = calculatedTakeProfit1;
     }
 
-    // Clamp Stop Distance strictly within the instrument's Max Allowed Stop ceiling
-    const specMaxStopAbs = liveMarketAnchorConstraintEngine.getTightVarianceSpec(pair).maxStopLossPips * pipMultiplier;
-    if (stopDistance > specMaxStopAbs) {
-      stopDistance = Number(specMaxStopAbs.toFixed(decimals));
-      calculatedStopLoss = proposedAction === 'SELL'
-        ? Number((currentPrice + stopDistance).toFixed(decimals))
-        : Number((currentPrice - stopDistance).toFixed(decimals));
-      adjustmentsMade.push(
-        `Stop Capped to Max Allowed Stop (${(stopDistance / pipMultiplier).toFixed(1)} pips ceiling for ${pair}).`
-      );
-    }
-
-    // Tiered Conviction Gate: block sub-42% noise setups, while 42%-69% route into fractional tiered sizing
-    const VERIFIED_CONFIDENCE_THRESHOLD = 42;
+    // Hard Confidence Gate: block all <60% win-rate setups cleanly
+    const VERIFIED_CONFIDENCE_THRESHOLD = 60;
     if (overallConfidenceScore < VERIFIED_CONFIDENCE_THRESHOLD && proposedAction !== 'NO_TRADE') {
       vetoReasons.push(
-        `Confidence threshold verification failed: Swarm consensus confidence (${overallConfidenceScore}%) falls below minimum tiered floor (${VERIFIED_CONFIDENCE_THRESHOLD}%). Trade execution blocked by Risk Governance.`
+        `Confidence threshold verification failed: Swarm consensus confidence (${overallConfidenceScore}%) falls below mandatory minimum floor (${VERIFIED_CONFIDENCE_THRESHOLD}%). Trade execution blocked by Risk Governance.`
       );
     }
 
@@ -368,11 +358,9 @@ export class RiskManagerAgent extends BaseAgent {
     if (riskRewardRatio < effectiveMinRR) {
       targetDistance = Number((stopDistance * Math.max(3.1, effectiveMinRR)).toFixed(decimals));
       calculatedTakeProfit1 = proposedAction === 'SELL'
-        ? Number((currentPrice - targetDistance).toFixed(decimals))
-        : Number((currentPrice + targetDistance).toFixed(decimals));
-      calculatedTakeProfit2 = proposedAction === 'SELL'
-        ? Number((currentPrice - targetDistance * 1.4).toFixed(decimals))
-        : Number((currentPrice + targetDistance * 1.4).toFixed(decimals));
+        ? Number((calculatedEntryPrice - targetDistance).toFixed(decimals))
+        : Number((calculatedEntryPrice + targetDistance).toFixed(decimals));
+      calculatedTakeProfit2 = calculatedTakeProfit1;
       riskRewardRatio = Number((targetDistance / Math.max(1e-8, stopDistance)).toFixed(2));
     }
 
@@ -520,10 +508,10 @@ export class RiskManagerAgent extends BaseAgent {
       vetoReasons: vetoReasons.length > 0 ? vetoReasons : undefined,
       adjustmentsMade: adjustmentsMade.length > 0 ? adjustmentsMade : undefined,
       parameters: {
-        entryPrice: currentPrice,
+        entryPrice: calculatedEntryPrice,
         stopLoss: calculatedStopLoss,
         takeProfit1: calculatedTakeProfit1,
-        takeProfit2: calculatedTakeProfit2,
+        takeProfit2: calculatedTakeProfit1,
         riskRewardRatio,
         positionSizeLots: lotSize,
         positionUnits: units,

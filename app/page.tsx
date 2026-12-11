@@ -599,6 +599,41 @@ export default function Home() {
         setConsensus(result);
         BrowserStorageManager.saveConsensusResult(result);
         executeAutopilotOrder(result);
+
+        // Background server-side Gemini synthesis enrichment (non-blocking)
+        void fetch('/api/gemini', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'DEBATE_SYNTHESIS',
+            symbol: pair,
+            timeframe: tf,
+            livePrice: result.currentPrice,
+            consensusDirection: result.consensusDirection,
+            confidence: result.overallConfidence,
+            fallbackSummary: result.debateSynthesis?.consensusVerdict || result.unifiedDecision?.summary || '',
+          }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((gJson) => {
+            if (!gJson?.geminiTelemetry || result.pair !== selectedPairRef.current) return;
+            setConsensus((prev) => {
+              if (!prev || prev.pair !== pair || !prev.debateSynthesis) return prev;
+              return {
+                ...prev,
+                debateSynthesis: {
+                  ...prev.debateSynthesis,
+                  geminiTelemetry: gJson.geminiTelemetry,
+                  consensusVerdict:
+                    gJson.geminiTelemetry.geminiPowered && gJson.data?.debateSummary
+                      ? `${gJson.data.debateSummary} — CRO: ${gJson.data.croVerdict}`
+                      : prev.debateSynthesis.consensusVerdict,
+                },
+              };
+            });
+          })
+          .catch(() => {});
+
         return result;
       }
       return null;

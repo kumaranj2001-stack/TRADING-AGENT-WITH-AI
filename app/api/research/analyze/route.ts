@@ -26,51 +26,70 @@ async function hydrateCanonicalFeed(symbol: string, timeframe: string) {
   }
 }
 
+async function runResearchAnalysisWithGemini(symbol: string, timeframe: string, chartContext?: ChartLiveContext) {
+  await hydrateCanonicalFeed(symbol, timeframe);
+  const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, chartContext, timeframe);
+
+  const livePrice = report.brief.pricing.currentPrice;
+  const upsideTarget = report.thesis.bullCatalysts[0]?.upsideTargetPrice ?? report.technical.tradePlan.target1.price;
+  const downsideFloor = report.thesis.bearRisks[0]?.downsideTargetPrice ?? report.technical.tradePlan.stopLoss.price;
+
+  const geminiBullBear = await geminiBackendClient.synthesizeBullBearCards({
+    symbol: report.symbol,
+    timeframe,
+    livePrice,
+    signal: report.signal,
+    upsideTarget,
+    downsideFloor,
+    orderFlowBasis: report.technical.tradePlan.entryZone.note || 'Order Flow Session POC/Value Area',
+    fallbackExecutiveThesis: report.thesis.executiveThesis || '',
+    fallbackBullTitle: report.thesis.bullCatalysts[0]?.title || `${report.symbol} Upside Objective`,
+    fallbackBullExplanation: report.thesis.bullCatalysts[0]?.catalystExplanation || '',
+    fallbackBearTitle: report.thesis.bearRisks[0]?.title || `${report.symbol} Downside Floor`,
+    fallbackBearExplanation: report.thesis.bearRisks[0]?.riskExplanation || '',
+  });
+
+  if (geminiBullBear.geminiPowered) {
+    report.thesis.executiveThesis = geminiBullBear.data.executiveThesis;
+    if (report.thesis.bullCatalysts[0]) {
+      report.thesis.bullCatalysts[0].title = geminiBullBear.data.bullCatalystTitle;
+      report.thesis.bullCatalysts[0].catalystExplanation = geminiBullBear.data.bullCatalystExplanation;
+    }
+    if (report.thesis.bearRisks[0]) {
+      report.thesis.bearRisks[0].title = geminiBullBear.data.bearRiskTitle;
+      report.thesis.bearRisks[0].riskExplanation = geminiBullBear.data.bearRiskExplanation;
+    }
+  }
+
+  const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(
+    report.symbol,
+    (VALID_TF.includes(timeframe as TimeFrame) ? timeframe : '1h') as TimeFrame
+  );
+
+  return {
+    symbol: report.symbol,
+    report,
+    structureParity,
+    geminiTelemetry: {
+      geminiPowered: geminiBullBear.geminiPowered,
+      model: geminiBullBear.model,
+      interactionId: geminiBullBear.interactionId,
+      latencyMs: geminiBullBear.latencyMs,
+      usage: geminiBullBear.usage,
+      error: geminiBullBear.error,
+      insights: geminiBullBear.data,
+    },
+  };
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const symbol = searchParams.get('symbol') || 'NVDA';
     const timeframe = searchParams.get('timeframe') || '1h';
 
-    await hydrateCanonicalFeed(symbol, timeframe);
-    const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, undefined, timeframe);
-
-    const geminiResearch = await geminiBackendClient.synthesizeResearchReport({
-      symbol: report.symbol,
-      timeframe,
-      livePrice: report.brief.pricing.currentPrice,
-      signal: report.signal,
-      grade: report.grade,
-      compositeScore: report.compositeScore,
-      entry: report.technical.tradePlan.entryZone.min,
-      stopLoss: report.technical.tradePlan.stopLoss.price,
-      takeProfit1: report.technical.tradePlan.target1.price,
-      fallbackThesis: report.thesis.executiveThesis || '',
-    });
-
-    if (geminiResearch.geminiPowered) {
-      report.thesis.executiveThesis = geminiResearch.data.executiveThesis;
-    }
-
-    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(
-      report.symbol,
-      (VALID_TF.includes(timeframe as TimeFrame) ? timeframe : '1h') as TimeFrame
-    );
-
-    return NextResponse.json({
-      success: true,
-      symbol: report.symbol,
-      report,
-      structureParity,
-      geminiTelemetry: {
-        geminiPowered: geminiResearch.geminiPowered,
-        model: geminiResearch.model,
-        interactionId: geminiResearch.interactionId,
-        latencyMs: geminiResearch.latencyMs,
-        usage: geminiResearch.usage,
-        insights: geminiResearch.data,
-      },
-    });
+    const payload = await runResearchAnalysisWithGemini(symbol, timeframe);
+    return NextResponse.json({ success: true, ...payload });
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message || 'Failed to execute full analysis' },
@@ -86,45 +105,8 @@ export async function POST(req: NextRequest) {
     const timeframe: string = body?.timeframe || body?.chartContext?.timeframe || '1h';
     const chartContext: ChartLiveContext | undefined = body?.chartContext;
 
-    await hydrateCanonicalFeed(symbol, timeframe);
-    const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, chartContext, timeframe);
-
-    const geminiResearch = await geminiBackendClient.synthesizeResearchReport({
-      symbol: report.symbol,
-      timeframe,
-      livePrice: report.brief.pricing.currentPrice,
-      signal: report.signal,
-      grade: report.grade,
-      compositeScore: report.compositeScore,
-      entry: report.technical.tradePlan.entryZone.min,
-      stopLoss: report.technical.tradePlan.stopLoss.price,
-      takeProfit1: report.technical.tradePlan.target1.price,
-      fallbackThesis: report.thesis.executiveThesis || '',
-    });
-
-    if (geminiResearch.geminiPowered) {
-      report.thesis.executiveThesis = geminiResearch.data.executiveThesis;
-    }
-
-    const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(
-      report.symbol,
-      (VALID_TF.includes(timeframe as TimeFrame) ? timeframe : '1h') as TimeFrame
-    );
-
-    return NextResponse.json({
-      success: true,
-      symbol: report.symbol,
-      report,
-      structureParity,
-      geminiTelemetry: {
-        geminiPowered: geminiResearch.geminiPowered,
-        model: geminiResearch.model,
-        interactionId: geminiResearch.interactionId,
-        latencyMs: geminiResearch.latencyMs,
-        usage: geminiResearch.usage,
-        insights: geminiResearch.data,
-      },
-    });
+    const payload = await runResearchAnalysisWithGemini(symbol, timeframe, chartContext);
+    return NextResponse.json({ success: true, ...payload });
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message || 'Failed to execute full analysis' },

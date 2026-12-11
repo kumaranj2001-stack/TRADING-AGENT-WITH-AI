@@ -108,9 +108,9 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
   const [sourceFilter, setSourceFilter] = useState<'ALL' | 'CROSS_VERIFIED' | 'CENTRAL_BANK' | 'FOREX_FACTORY' | 'INVESTING_COM'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [highImpactCount, setHighImpactCount] = useState<number>(0);
-  const [mediumImpactCount, setMediumImpactCount] = useState<number>(0);
-  const [lowImpactCount, setLowImpactCount] = useState<number>(0);
+  const [highImpactCount, setHighImpactCount] = useState<number>(() => initialCalendar.filter((e) => e.impact === 'HIGH').length);
+  const [mediumImpactCount, setMediumImpactCount] = useState<number>(() => initialCalendar.filter((e) => e.impact === 'MEDIUM').length);
+  const [lowImpactCount, setLowImpactCount] = useState<number>(() => initialCalendar.filter((e) => e.impact === 'LOW').length);
   const [activeReleaseCount, setActiveReleaseCount] = useState<number>(0);
   const [serverTimeIST, setServerTimeIST] = useState<string>('');
   const [isStreamConnected, setIsStreamConnected] = useState<boolean>(false);
@@ -300,7 +300,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-bold text-white text-sm sm:text-base truncate">
-                12 // MULTI-PORTAL INSTITUTIONAL MACROECONOMIC AGGREGATOR
+                10 // MULTI-PORTAL INSTITUTIONAL MACROECONOMIC AGGREGATOR
               </h3>
               <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-purple-500/20 text-purple-300 border border-purple-500/40 font-bold">
                 <Clock className="w-3 h-3 text-purple-400" />
@@ -325,7 +325,7 @@ export const EconomicCalendarModal: React.FC<EconomicCalendarModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-slate-400 font-mono truncate">
-              Forex Factory + Investing.com + Central Bank Direct + TradingEconomics + Bloomberg ({filteredEvents.length} Shown • {highImpactCount} High • {mediumImpactCount} Med • {lowImpactCount} Low)
+              Forex Factory + Investing.com + Central Bank Direct + TradingEconomics + Bloomberg ({filteredEvents.length} Shown • {highImpactCount || events.filter(e => e.impact === 'HIGH').length} High • {mediumImpactCount || events.filter(e => e.impact === 'MEDIUM').length} Med • {lowImpactCount || events.filter(e => e.impact === 'LOW').length} Low)
               {serverTimeIST && <span className="text-purple-300 ml-2">• Current: {serverTimeIST}</span>}
             </p>
           </div>

@@ -1169,17 +1169,24 @@ function applyRrModeToSetup(
   rrTargetMode: RiskRewardTargetMode,
   decimals: number
 ): VisionStrategySetup {
-  if (setup.isLocked || rrTargetMode === 'STRUCTURAL') {
-    return setup;
+  if (setup.isLocked) {
+    return { ...setup, target2: setup.target1 };
+  }
+  if (rrTargetMode === 'STRUCTURAL') {
+    const cappedRr = Number(Math.min(4.8, Math.max(3.0, setup.riskReward)).toFixed(2));
+    return {
+      ...setup,
+      target2: setup.target1,
+      riskReward: cappedRr,
+    };
   }
 
   const risk = Math.max(Math.abs(setup.entryPrice - setup.stopLoss), Math.pow(10, -decimals) * 5);
-  const mult1 = rrTargetMode === '1:1' ? 1.0 : Math.max(2.0, setup.riskReward);
-  const mult2 = rrTargetMode === '1:1' ? 2.0 : Math.max(3.2, setup.riskReward * 1.6);
+  const mult1 = rrTargetMode === '1:1' ? 1.0 : Math.min(4.8, Math.max(3.0, setup.riskReward));
   const isBuy = setup.direction === 'BUY';
 
   const target1 = roundPrice(isBuy ? setup.entryPrice + risk * mult1 : setup.entryPrice - risk * mult1, decimals);
-  const target2 = roundPrice(isBuy ? setup.entryPrice + risk * mult2 : setup.entryPrice - risk * mult2, decimals);
+  const target2 = target1;
   const adjustedGrade: SetupQualityGrade =
     rrTargetMode === '1:1'
       ? setup.score >= 82
@@ -1401,7 +1408,7 @@ export function evaluateEntryZoneModules(params: {
     candleIndex: candles.length - 1,
     timestamp: latest.timestamp,
     statusTag: 'SWING_ARMED',
-    rationale: `Golden Pocket macro ${swingDir} retracement at ${goldenEntry.toFixed(priceDecimals)} anchored behind structural swing invalidation (${swingSl.toFixed(priceDecimals)}) targeting ${swingTp1.toFixed(priceDecimals)} & extended ${swingTp2.toFixed(priceDecimals)}.`,
+    rationale: `Golden Pocket macro ${swingDir} retracement at ${goldenEntry.toFixed(priceDecimals)} anchored behind structural swing invalidation (${swingSl.toFixed(priceDecimals)}) with single institutional target ${swingTp1.toFixed(priceDecimals)} (${swingRr.toFixed(2)}:1 R:R).`,
   });
 
   for (const catKey of ['daily_sweep', 'smc_entries', 'long_term_swing'] as EntryZoneCategory[]) {
@@ -1507,15 +1514,13 @@ export function evaluateLiveScenarioProjection(params: {
   const risk = Math.max(Math.abs(entryPrice - structuralStopLoss), atr * 0.5);
   const structuralTakeProfit1 = roundPrice(
     direction === 'BUY'
-      ? Math.max(structuralHigh, entryPrice + risk * 1.8)
-      : Math.min(structuralLow, entryPrice - risk * 1.8),
+      ? Math.min(entryPrice + risk * 4.8, Math.max(structuralHigh, entryPrice + risk * 3.0))
+      : Math.max(entryPrice - risk * 4.8, Math.min(structuralLow, entryPrice - risk * 3.0)),
     priceDecimals
   );
-  const structuralTakeProfit2 = roundPrice(
-    direction === 'BUY' ? structuralTakeProfit1 + risk * 1.2 : structuralTakeProfit1 - risk * 1.2,
-    priceDecimals
-  );
-  const riskReward = Number((Math.abs(structuralTakeProfit1 - entryPrice) / risk).toFixed(2));
+  // Single target only (no multi-target TP2 runner)
+  const structuralTakeProfit2 = structuralTakeProfit1;
+  const riskReward = Number((Math.min(5.0, Math.abs(structuralTakeProfit1 - entryPrice) / risk)).toFixed(2));
 
   // Build 6 forward directional projection points
   const projectedPath: Array<{ step: number; price: number }> = [{ step: 0, price: livePrice }];
@@ -1643,14 +1648,20 @@ export function evaluateVisionStrategies(params: {
 
   const liveCloseRef = evalCandles[evalCandles.length - 1]?.close ?? 0;
   const applyProximityConstraint = (s: VisionStrategySetup): VisionStrategySetup => {
-    if (dataScope !== 'LIVE' || liveCloseRef <= 0) return s;
+    if (dataScope !== 'LIVE' || liveCloseRef <= 0) {
+      return {
+        ...s,
+        target2: s.target1,
+        riskReward: Number(Math.min(4.8, Math.max(3.0, s.riskReward)).toFixed(2)),
+      };
+    }
     const prox = proximityValidationEngine.validateAndClampCredential({
       symbol,
       direction: s.direction,
       proposedEntry: s.entryPrice,
       proposedStopLoss: s.stopLoss,
       proposedTakeProfit1: s.target1,
-      proposedTakeProfit2: s.target2,
+      proposedTakeProfit2: s.target1,
       livePrice: liveCloseRef,
       grade: s.grade,
       candles: evalCandles,
@@ -1664,8 +1675,8 @@ export function evaluateVisionStrategies(params: {
       entryPrice: prox.entryPrice,
       stopLoss: prox.stopLoss,
       target1: prox.takeProfit1,
-      target2: prox.takeProfit2,
-      riskReward: prox.riskRewardRatio,
+      target2: prox.takeProfit1,
+      riskReward: Number(Math.min(4.8, prox.riskRewardRatio).toFixed(2)),
       recalculationMethod: prox.recalculationMethod,
       isClamped: prox.isClamped,
       entryDistancePips: prox.entryDistancePips,
@@ -1788,11 +1799,11 @@ export function evaluateVisionStrategies(params: {
   }
 
   const totalTodayByStrategy: Record<VisionStrategyId, number> = {
-    ict: byStrategy.ict.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    smc: byStrategy.smc.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    price_action: byStrategy.price_action.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    elliott_wave: byStrategy.elliott_wave.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
-    fusion: byStrategy.fusion.filter((s) => matchesQualityFilter(s.grade, qualityFilter)).length,
+    ict: byStrategy.ict.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    smc: byStrategy.smc.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    price_action: byStrategy.price_action.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    elliott_wave: byStrategy.elliott_wave.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    fusion: byStrategy.fusion.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
   };
 
   const activeSetupsRaw: VisionStrategySetup[] = unifiedMode
@@ -1800,7 +1811,7 @@ export function evaluateVisionStrategies(params: {
     : activeStrategies.flatMap((id) => byStrategy[id] || []);
 
   const filteredSetups = activeSetupsRaw
-    .filter((s) => matchesQualityFilter(s.grade, qualityFilter))
+    .filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter))
     .sort((a, b) => {
       if (a.isLocked && !b.isLocked) return -1;
       if (!a.isLocked && b.isLocked) return 1;

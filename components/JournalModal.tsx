@@ -56,20 +56,26 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   selectedPair,
   isFullPage = false,
 }) => {
-  const [journals, setJournals] = useState<JournalEntry[]>([]);
+  const [journals, setJournals] = useState<JournalEntry[]>(() => JournalStorageManager.getJournals());
   const [activeTab, setActiveTab] = useState<'LEDGER' | 'STRATEGY_REGISTRY' | 'SYNTHESIZED_RULES' | 'DIAGNOSTIC_AUDIT'>('LEDGER');
   const [filterOutcome, setFilterOutcome] = useState<'ALL' | 'WIN' | 'LOSS' | 'OPEN'>('ALL');
   const [filterSymbol, setFilterSymbol] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [syncStatus, setSyncStatus] = useState<string>('Immutable Event-Driven Bus Active • Tamper-Proof');
   const [isApiLoading, setIsApiLoading] = useState<boolean>(false);
-  const [strategies, setStrategies] = useState<InstitutionalStrategyDefinition[]>(() => strategyRegistry.getAllStrategies());
+  const [strategies, setStrategies] = useState<InstitutionalStrategyDefinition[]>(() => {
+    const preAudit = JournalStorageManager.analyzeHistoricalJournals();
+    strategyRegistry.pruneUnderperformingStrategies(60.0, 2, preAudit.strategyPermutationStats);
+    return [...strategyRegistry.getAllStrategies()];
+  });
   const [pruneAlertMessage, setPruneAlertMessage] = useState<string | null>(null);
 
   const handlePruneStrategies = () => {
-    const pruned = strategyRegistry.pruneUnderperformingStrategies(60.0, 3);
+    const liveAudit = JournalStorageManager.analyzeHistoricalJournals();
+    const pruned = strategyRegistry.pruneUnderperformingStrategies(60.0, 2, liveAudit.strategyPermutationStats);
     setStrategies([...strategyRegistry.getAllStrategies()]);
-    setPruneAlertMessage(`Strategy Governance Audit Completed: ${pruned.length} underperforming permutations pruned (<60% win rate benchmark).`);
+    const totalPruned = strategyRegistry.getAllStrategies().filter(s => s.pruneStatus === 'PRUNED_UNDERPERFORMING').length;
+    setPruneAlertMessage(`Strategy Governance Audit Completed: ${pruned.length} newly pruned (${totalPruned} total pruned <60% win-rate gate).`);
     setTimeout(() => setPruneAlertMessage(null), 5000);
   };
 
@@ -136,7 +142,9 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   if (!isOpen && !isFullPage) return null;
 
   const analysis = JournalStorageManager.analyzeHistoricalJournals(filterSymbol !== 'ALL' ? (filterSymbol as CurrencyPair) : undefined);
-  const totalOperativeRules = 2100 + dynamicRules.length;
+  const kbStats = knowledgeEngine.getTotalStats();
+  const totalOperativeRules = kbStats.baselineRules + dynamicRules.length;
+  const registryStats = strategyRegistry.getRegistryStats();
 
   // Filter journals
   const filteredJournals = journals.filter((item) => {
@@ -183,7 +191,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                 IMMUTABLE AUDIT LEDGER
               </span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold">
-                {totalOperativeRules} OPERATIVE RULES (2,100 + {dynamicRules.length} DYNAMIC)
+                {totalOperativeRules.toLocaleString()} OPERATIVE RULES ({kbStats.baselineRules.toLocaleString()} + {dynamicRules.length} DYNAMIC)
               </span>
             </div>
             <p className="text-xs text-slate-400">
@@ -261,7 +269,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
             }`}
           >
             <Cpu className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">03 // 1051st+ Operative Rules ({dynamicRules.length})</span>
+            <span className="hidden sm:inline">03 // Dynamic Operative Rules ({dynamicRules.length})</span>
             <span className="sm:hidden">03 // RULES ({dynamicRules.length})</span>
           </button>
 
@@ -330,8 +338,8 @@ export const JournalModal: React.FC<JournalModalProps> = ({
 
         <div className="bg-terminal-900/90 p-2.5 rounded-lg border border-terminal-border">
           <span className="text-slate-400 text-[10px] uppercase font-semibold block">Operative Rules</span>
-          <span className="text-lg font-bold text-indigo-300 font-mono">{totalOperativeRules}</span>
-          <span className="text-[10px] text-indigo-400 block font-sans">2,100 + {dynamicRules.length} Learned</span>
+          <span className="text-lg font-bold text-indigo-300 font-mono">{totalOperativeRules.toLocaleString()}</span>
+          <span className="text-[10px] text-indigo-400 block font-sans">{kbStats.baselineRules.toLocaleString()} + {dynamicRules.length} Learned</span>
         </div>
 
         <div className="bg-terminal-900/90 p-2.5 rounded-lg border border-terminal-border">
@@ -627,7 +635,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
               <div className="p-2.5 bg-terminal-950 rounded-lg border border-terminal-border">
                 <span className="text-slate-400 text-[10px] uppercase block font-sans">Avg Institutional Win Rate</span>
                 <span className="text-base font-bold text-cyan-400">
-                  81.2%
+                  {registryStats.averageInstitutionalWinRate}%
                 </span>
                 <span className="text-[10px] text-slate-400 block font-sans">Zero retail dilution</span>
               </div>
@@ -743,7 +751,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                 </div>
                 <div>
                   <h3 className="font-bold text-white text-sm">
-                    Self-Optimizing Knowledge Base Expansion (Baseline 2,100 + {dynamicRules.length} Operative Rules)
+                    Self-Optimizing Knowledge Base Expansion (Baseline {kbStats.baselineRules.toLocaleString()} + {dynamicRules.length} Operative Rules)
                   </h3>
                   <p className="text-xs text-slate-300">
                     Each realized stop-loss executes a recursive audit and dynamically synthesizes a permanent parametric failure constraint.
@@ -958,12 +966,12 @@ export const JournalModal: React.FC<JournalModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Synthesized 1051st Operative Rule Commitment */}
+                      {/* Synthesized Dynamic Operative Rule Commitment */}
                       <div className="p-3.5 rounded-lg bg-gradient-to-r from-terminal-900 to-indigo-950/40 border border-indigo-500/40 space-y-1.5 font-mono text-xs">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-1.5 text-indigo-300 font-bold">
                             <Sparkles className="w-4 h-4 text-indigo-400" />
-                            <span>DYNAMIC KNOWLEDGE BASE UPDATE (RULE #{currentAudit.ruleIndex})</span>
+                            <span>DYNAMIC KNOWLEDGE BASE UPDATE (OPERATIVE RULE #{currentAudit.ruleIndex && currentAudit.ruleIndex >= 1455 ? currentAudit.ruleIndex : 1455})</span>
                           </div>
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
                             COMMITTED TO OPERATIONAL MEMORY

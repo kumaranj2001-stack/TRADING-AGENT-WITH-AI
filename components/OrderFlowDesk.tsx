@@ -711,13 +711,13 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
               <div className="p-2.5 rounded-lg bg-terminal-950 border border-terminal-border">
-                <span className="text-[10px] text-slate-400 block uppercase">Recommended Entry</span>
+                <span className="text-[10px] text-slate-400 block uppercase">Exact Order Flow Entry</span>
                 <span className="text-base font-bold text-white">
                   ${report?.dualConfirmation.recommendedEntryPrice.toFixed(symbol.includes('XAU') ? 2 : 4)}
                 </span>
-                <span className="text-[9px] text-slate-500 block">At market price</span>
+                <span className="text-[9px] text-slate-500 block">Single-price institutional fill</span>
               </div>
 
               <div className="p-2.5 rounded-lg bg-terminal-950 border border-rose-500/40">
@@ -729,19 +729,11 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
               </div>
 
               <div className="p-2.5 rounded-lg bg-terminal-950 border border-emerald-500/40">
-                <span className="text-[10px] text-emerald-300 block uppercase font-semibold">Take Profit 1</span>
+                <span className="text-[10px] text-emerald-300 block uppercase font-semibold">Single Order Flow Target</span>
                 <span className="text-base font-bold text-emerald-400">
                   ${report?.dualConfirmation.orderFlowTarget1.toFixed(symbol.includes('XAU') ? 2 : 4)}
                 </span>
-                <span className="text-[9px] text-slate-500 block">Target 1</span>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-terminal-950 border border-emerald-500/40">
-                <span className="text-[10px] text-emerald-300 block uppercase font-semibold">Take Profit 2</span>
-                <span className="text-base font-bold text-emerald-400">
-                  ${report?.dualConfirmation.orderFlowTarget2.toFixed(symbol.includes('XAU') ? 2 : 4)}
-                </span>
-                <span className="text-[9px] text-slate-500 block">Target 2 (Runner)</span>
+                <span className="text-[9px] text-slate-500 block">Primary institutional TP (&ge;1:3.0 R:R)</span>
               </div>
             </div>
 

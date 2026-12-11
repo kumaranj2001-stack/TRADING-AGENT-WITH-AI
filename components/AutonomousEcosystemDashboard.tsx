@@ -95,8 +95,18 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
       if (res.ok) {
         const data = await res.json();
         setLastCycleTrace(data.trace);
-        setActionFeedback(`Cycle Completed in ${data.trace.elapsedMs}ms! Consensus: ${data.trace.consensusResult.finalDirection} (${(data.trace.consensusResult.compositeConfidence * 100).toFixed(1)}% confidence)`);
+        const gTel = data.geminiTelemetry || data.trace?.geminiTelemetry;
+        const modelLabel = gTel?.model || 'gemini-3.5-flash-lite';
+        const statusLabel = gTel?.geminiPowered
+          ? `Gemini ${modelLabel} (${gTel.latencyMs}ms, ${gTel.usage?.totalTokens ?? 0} tok)`
+          : `Fallback (${modelLabel}${gTel?.error ? `: ${gTel.error}` : ''})`;
+        setActionFeedback(
+          `Cycle Completed in ${data.trace.elapsedMs}ms via ${statusLabel}! Consensus: ${data.trace.consensusResult.finalDirection} (${(data.trace.consensusResult.compositeConfidence * 100).toFixed(1)}% confidence) • OF Entry ${data.trace.consensusResult.entryPrice} → Target ${data.trace.consensusResult.targetPrice} | SL ${data.trace.consensusResult.invalidationPrice}`
+        );
         fetchTelemetry();
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        setActionFeedback(`Cycle execution error (${res.status}): ${errJson?.error || 'Server error'}`);
       }
     } catch (err: any) {
       setActionFeedback(`Cycle execution error: ${err.message}`);
@@ -204,10 +214,19 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
               <Cpu className="w-6 h-6 animate-pulse" />
             </div>
             <div>
-              <h1 className="text-lg sm:text-xl font-bold text-white tracking-wide flex items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-bold text-white tracking-wide flex items-center gap-2 flex-wrap">
                 <span>00 // AUTONOMOUS SELF-EVOLVING AI ECOSYSTEM</span>
                 <span className="px-2.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                   5-LAYER RE-ENGINEERED
+                </span>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                  telemetry?.geminiStatus?.configured
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                }`}>
+                  GEMINI: {telemetry?.geminiStatus?.defaultModel || 'gemini-3.5-flash-lite'}
+                  {lastCycleTrace?.geminiTelemetry?.latencyMs ? ` • ${lastCycleTrace.geminiTelemetry.latencyMs}ms` : ''}
+                  {lastCycleTrace?.geminiTelemetry?.error ? ` • ERR: ${lastCycleTrace.geminiTelemetry.error}` : ''}
                 </span>
               </h1>
               <p className="text-xs text-slate-400 font-mono mt-0.5">
@@ -446,7 +465,15 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
                     <h4 className="text-sm font-bold text-white">Latest Directed State-Graph Execution Trace</h4>
                     <span className="text-[11px] font-mono text-slate-400">
                       Cycle ID: {lastCycleTrace.cycleId} • Elapsed: {lastCycleTrace.elapsedMs}ms
+                      {lastCycleTrace.geminiTelemetry && (
+                        <> • Model: <strong className="text-cyan-300">{lastCycleTrace.geminiTelemetry.model}</strong> ({lastCycleTrace.geminiTelemetry.geminiPowered ? `${lastCycleTrace.geminiTelemetry.latencyMs}ms Live` : `Fallback: ${lastCycleTrace.geminiTelemetry.error || 'Unavailable'}`})</>
+                      )}
                     </span>
+                    {lastCycleTrace.consensusResult.orderFlowBasis && (
+                      <div className="text-[11px] font-mono text-emerald-300 mt-0.5">
+                        {lastCycleTrace.consensusResult.orderFlowBasis} • Entry {lastCycleTrace.consensusResult.entryPrice} | SL {lastCycleTrace.consensusResult.invalidationPrice} | Single Target {lastCycleTrace.consensusResult.targetPrice} ({lastCycleTrace.consensusResult.riskRewardRatio ?? 3.0}:1 R:R)
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -640,8 +667,10 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {Object.entries(AGENT_PERSONA_SPECS).map(([roleKey, spec]) => (
               <div key={roleKey} className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-bold text-indigo-400">{spec.modelIdentifier}</span>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-mono font-bold text-indigo-400">
+                    {telemetry?.geminiStatus?.defaultModel || 'gemini-3.5-flash-lite'} ({spec.modelIdentifier})
+                  </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
                     ECE: {spec.fineTuningMethodology.calibrationECE}
                   </span>

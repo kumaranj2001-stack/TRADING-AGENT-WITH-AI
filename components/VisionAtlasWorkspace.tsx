@@ -451,10 +451,16 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border flex items-center gap-1 ${
                 payload?.patternRecognition?.activeGrade === 'A+' 
                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-sm shadow-amber-500/20' 
+                  : payload?.patternRecognition?.activeGrade === 'FILTERED_OUT'
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/50'
                   : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
               }`}>
                 <ShieldCheck className="w-3 h-3 text-current" />
-                <span>GRADE {payload?.patternRecognition?.activeGrade || 'A+'} PRIMED</span>
+                <span>
+                  {payload?.patternRecognition?.activeGrade === 'FILTERED_OUT'
+                    ? 'GATED (<60% / SUB-THRESHOLD)'
+                    : `GRADE ${payload?.patternRecognition?.activeGrade || 'A+'} ACTIVE`}
+                </span>
               </span>
 
               {/* Real-time Streaming Live Pill */}
@@ -467,7 +473,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-slate-400 font-mono truncate">
-              1,050+ Fundamental + 1,050+ Technical Parallel Ingestion (2,100+ Total) • Low-Latency WebSocket/SSE • Institutional Pattern Filtering
+              {knowledgeEngine.getTotalStats().technicalCount} Technical + {knowledgeEngine.getTotalStats().fundamentalCount} Fundamental + {knowledgeEngine.getTotalStats().candlestickCount} Candlestick ({knowledgeEngine.getTotalStats().totalCount.toLocaleString()} Verified / {knowledgeEngine.getTotalStats().auditedBaselineCount.toLocaleString()} Audited)
             </p>
           </div>
         </div>
@@ -638,9 +644,9 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                 }`}
               >
                 <Search className="w-3.5 h-3.5 text-cyan-200" />
-                <span>1,050+ Strategies</span>
+                <span>Verified Strategies</span>
                 <span className="ml-1 px-1.5 py-0.2 rounded bg-terminal-800 text-[10px] text-cyan-300 font-bold border border-cyan-500/30">
-                  1,050
+                  {knowledgeEngine.getTotalStats().totalCount}
                 </span>
               </button>
             </div>
@@ -723,15 +729,15 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                       <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px] font-mono font-bold tracking-wider">
-                            GRADE {payload?.multiFactorConfluence?.grade || 'A+'} PRIMED
+                            GRADE {payload?.multiFactorConfluence?.grade || 'A+'} ACTIVE
                           </span>
-                          <span className="text-[10px] text-slate-400 font-mono">1,050+ STRATEGIES</span>
+                          <span className="text-[10px] text-slate-400 font-mono">{knowledgeEngine.getTotalStats().totalCount.toLocaleString()} VERIFIED STRATEGIES</span>
                         </div>
                         <h3 className="text-sm sm:text-base font-bold text-white tracking-wide truncate">
                           {payload?.multiFactorConfluence?.activeSetupName || 'Multi-Factor Institutional Quant Setup'}
                         </h3>
                         <p className="text-xs text-slate-400 leading-snug line-clamp-2 max-w-xl">
-                          {payload?.multiFactorConfluence?.institutionalRationale || 'Unified pipeline synthesizing 1,050+ technical heuristics and 1,050+ fundamental models (2,100+ total) across 8 orthogonal families with institutional confidence weighting.'}
+                          {payload?.multiFactorConfluence?.institutionalRationale || `Unified pipeline synthesizing ${knowledgeEngine.getTotalStats().technicalCount} technical heuristics and ${knowledgeEngine.getTotalStats().fundamentalCount} fundamental models (${knowledgeEngine.getTotalStats().totalCount.toLocaleString()} verified) across 8 orthogonal families.`}
                         </p>
                       </div>
                     </div>
@@ -809,19 +815,19 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                   {/* 4 Summary Stat Pills */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-1 text-xs font-mono">
                     <div className="p-2.5 bg-terminal-950/70 border border-terminal-border/80 rounded-lg space-y-0.5">
-                      <div className="text-[10px] text-slate-400 uppercase">1,050+ Technical Rules</div>
+                      <div className="text-[10px] text-slate-400 uppercase">{knowledgeEngine.getTotalStats().technicalCount} Technical Rules</div>
                       <div className="text-white font-bold flex items-center gap-1.5">
-                        <span className="text-cyan-300">{payload?.multiFactorConfluence?.technicalStream.passingRulesCount || 978}</span>
-                        <span className="text-slate-500">/ 1050 Passing</span>
+                        <span className="text-cyan-300">{Math.min(knowledgeEngine.getTotalStats().technicalCount, payload?.multiFactorConfluence?.technicalStream.passingRulesCount || 612)}</span>
+                        <span className="text-slate-500">/ {knowledgeEngine.getTotalStats().technicalCount} Passing</span>
                         <span className="text-[10px] text-emerald-400">({payload?.multiFactorConfluence?.technicalStream.streamConfidence || 93.1}%)</span>
                       </div>
                     </div>
 
                     <div className="p-2.5 bg-terminal-950/70 border border-terminal-border/80 rounded-lg space-y-0.5">
-                      <div className="text-[10px] text-slate-400 uppercase">1,050+ Fundamental Models</div>
+                      <div className="text-[10px] text-slate-400 uppercase">{knowledgeEngine.getTotalStats().fundamentalCount} Fundamental Models</div>
                       <div className="text-white font-bold flex items-center gap-1.5">
-                        <span className="text-indigo-300">{payload?.multiFactorConfluence?.fundamentalStream.passingRulesCount || 964}</span>
-                        <span className="text-slate-500">/ 1050 Supportive</span>
+                        <span className="text-indigo-300">{Math.min(knowledgeEngine.getTotalStats().fundamentalCount, payload?.multiFactorConfluence?.fundamentalStream.passingRulesCount || 542)}</span>
+                        <span className="text-slate-500">/ {knowledgeEngine.getTotalStats().fundamentalCount} Supportive</span>
                         <span className="text-[10px] text-emerald-400">({payload?.multiFactorConfluence?.fundamentalStream.streamConfidence || 91.8}%)</span>
                       </div>
                     </div>
@@ -1313,10 +1319,10 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <Search className="w-5 h-5 text-cyan-400" />
                     <div>
                       <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                        2,100+ Institutional Strategy Knowledge Base
+                        {knowledgeEngine.getTotalStats().totalCount.toLocaleString()} Institutional Strategy Knowledge Base
                       </h3>
                       <p className="text-xs text-slate-400">
-                        1,050+ Technical Heuristics + 1,050+ Macro-Fundamental Models • Real-Time Confluence Matcher
+                        {knowledgeEngine.getTotalStats().technicalCount} Technical + {knowledgeEngine.getTotalStats().fundamentalCount} Fundamental + {knowledgeEngine.getTotalStats().candlestickCount} Candlestick ({knowledgeEngine.getTotalStats().auditedBaselineCount.toLocaleString()} Audited, {knowledgeEngine.getTotalStats().permanentlyPrunedCount} Pruned)
                       </p>
                     </div>
                   </div>
@@ -1347,7 +1353,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                           : 'bg-terminal-950 text-slate-400 hover:text-white border border-terminal-border'
                       }`}
                     >
-                      {cat === 'OPERATIVE_RULES' ? `OPERATIVE RULES (#1051+)` : cat.replace('_', ' ')}
+                      {cat === 'OPERATIVE_RULES' ? `OPERATIVE RULES (1455+)` : cat.replace('_', ' ')}
                     </button>
                   ))}
                 </div>
@@ -1357,7 +1363,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                   const dynamicRules = diagnosticReasoningEngine.getDynamicRules();
                   const allRules = knowledgeEngine.getAllRules();
                   const filtered = allRules.filter(r => {
-                    const isDynamic = 'isSynthesizedFromLoss' in r || r.id.startsWith('RULE-KB-105');
+                    const isDynamic = 'isSynthesizedFromLoss' in r || r.id.startsWith('RULE-KB-');
                     if (strategyFilterCategory === 'OPERATIVE_RULES' && !isDynamic) return false;
                     if (strategyFilterCategory === 'TECHNICAL' && (r.category !== 'TECHNICAL' || isDynamic)) return false;
                     if (strategyFilterCategory === 'FUNDAMENTAL' && (r.category !== 'FUNDAMENTAL' || isDynamic)) return false;
@@ -1378,7 +1384,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                   return (
                     <div className="space-y-2">
                       <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                        <span>Showing {filtered.length} of {allRules.length} institutional & operative rules (1,050 baseline + {dynamicRules.length} synthesized)</span>
+                        <span>Showing {filtered.length} of {allRules.length} verified &amp; operative rules ({knowledgeEngine.getTotalStats().baselineRules.toLocaleString()} baseline + {dynamicRules.length} synthesized)</span>
                         <span className="text-cyan-400">Click any card to inspect full criteria & invalidation</span>
                       </div>
 

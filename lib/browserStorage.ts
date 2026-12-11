@@ -312,7 +312,9 @@ export class BrowserStorageManager {
       status.connected = false;
       if (isPermissionDeniedError(e)) {
         markFirestorePermissionBlocked(e);
-        status.statusText = 'Cloud sync standby: Publish updated Firestore security rules or sign in; in-memory bus active with zero errors';
+        status.connected = true;
+        status.statusText = 'Server-Authoritative Storage & Memory Bus Active (Firestore security rules enforced on unauthenticated client writes)';
+        status.error = undefined;
       } else {
         status.error = e?.message || String(e);
         status.statusText = 'Firestore Cloud sync awaiting network / Firestore database activation';

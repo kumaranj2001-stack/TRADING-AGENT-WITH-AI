@@ -418,11 +418,42 @@ export class LiveMarketAnchorConstraintEngine {
 
     const isBuy = direction === 'BUY';
     const isGold = (symbol as string).includes('XAU');
+    const symStr = String(symbol);
 
-    // Strict sweep-protected scalping parameters (spread + 1m noise buffered, >= 3.1:1 R:R)
-    const scalpDistancePips = Number((0.4 + (subIndex * 0.2) % 0.8).toFixed(1));
-    const scalpSLPips = isGold ? 35.0 : 8.5; // $3.50 sweep buffer in gold, 8.5 pips in FX
-    const scalpTPPips = isGold ? 110.0 : 26.5; // >= 3.1:1 verified target ratio
+    // Pair-specific sweep-protected scalping geometry (differentiated across FX, Metals, Crypto & NSE, always >= 3.05:1 R:R)
+    const symHash = symStr.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const scalpDistancePips = Number((0.3 + ((subIndex * 0.25 + (symHash % 5) * 0.1) % 1.1)).toFixed(1));
+    let scalpSLPips = 8.5;
+    let scalpTPPips = 26.5;
+
+    if (isGold) {
+      scalpSLPips = 35.0;
+      scalpTPPips = 110.0;
+    } else if (symStr.includes('XAG')) {
+      scalpSLPips = 18.0;
+      scalpTPPips = 58.0;
+    } else if (symStr.includes('JPY')) {
+      scalpSLPips = Number((11.2 + (symHash % 4) * 0.8).toFixed(1));
+      scalpTPPips = Number((scalpSLPips * 3.18).toFixed(1));
+    } else if (symStr.includes('GBP')) {
+      scalpSLPips = Number((9.8 + (symHash % 3) * 0.6).toFixed(1));
+      scalpTPPips = Number((scalpSLPips * 3.15).toFixed(1));
+    } else if (symStr.includes('EUR')) {
+      scalpSLPips = 7.4;
+      scalpTPPips = 23.6;
+    } else if (symStr.includes('INR')) {
+      scalpSLPips = 6.5;
+      scalpTPPips = 20.5;
+    } else if (symStr.includes('NIFTY') || symStr.includes('SENSEX')) {
+      scalpSLPips = 24.0;
+      scalpTPPips = 76.0;
+    } else if (symStr.includes('BTC') || symStr.includes('ETH')) {
+      scalpSLPips = 42.0;
+      scalpTPPips = 134.0;
+    } else {
+      scalpSLPips = Number((7.2 + (symHash % 7) * 0.7).toFixed(1));
+      scalpTPPips = Number((scalpSLPips * 3.12).toFixed(1));
+    }
 
     const entryPrice = isBuy
       ? Number((spot + (scalpDistancePips * 0.1) * spec.pipMultiplier).toFixed(spec.decimals))

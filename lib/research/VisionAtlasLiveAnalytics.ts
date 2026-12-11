@@ -310,19 +310,24 @@ export function computeLiveVisionAtlasSnapshot(params: {
   });
 
   const exactTrigger = proximity.entryPrice;
-  const dangerMin = clampWall(livePrice + atr14 * 1.6);
-  const dangerMax = clampWall(livePrice + atr14 * 2.8);
-  const cautionMin = clampWall(livePrice + atr14 * 0.65);
-  const cautionMax = dangerMin;
+  const tickMin = Math.max(Math.pow(10, -dec), livePrice * 0.00015);
+  const rawCautionMin = clampWall(livePrice + Math.max(tickMin * 3, atr14 * 0.55));
+  const rawCautionMax = clampWall(livePrice + Math.max(tickMin * 7, atr14 * 1.15));
+  const cautionMin = roundP(Math.min(rawCautionMin, rawCautionMax - tickMin * 2));
+  const cautionMax = roundP(Math.max(cautionMin + tickMin * 2, rawCautionMax));
+  const rawDangerMin = clampWall(Math.max(cautionMax + tickMin, livePrice + atr14 * 1.45));
+  const rawDangerMax = clampWall(Math.max(rawDangerMin + tickMin * 3, livePrice + atr14 * 2.25));
+  const dangerMin = roundP(Math.max(cautionMax + tickMin, Math.min(rawDangerMin, rawDangerMax - tickMin * 2)));
+  const dangerMax = roundP(Math.max(dangerMin + tickMin * 3, rawDangerMax));
   const entryMin = exactTrigger;
   const entryMax = exactTrigger;
-  const safeMin = clampWall(Math.max(livePrice * 0.5, livePrice - atr14 * 2.2));
-  const safeMax = roundP(Math.min(exactTrigger, Math.max(safeMin, exactTrigger)));
+  const safeMin = clampWall(Math.max(livePrice * 0.5, livePrice - Math.max(tickMin * 6, atr14 * 1.8)));
+  const safeMax = roundP(Math.min(exactTrigger - tickMin, Math.max(safeMin + tickMin * 2, exactTrigger - tickMin)));
 
   const zones: LiveReactionZone[] = [
     { id: 'danger', name: 'Danger Zone', min: dangerMin, max: dangerMax, active: livePrice >= dangerMin, tone: 'rose' },
     { id: 'caution', name: 'Caution Zone', min: cautionMin, max: cautionMax, active: livePrice >= cautionMin && livePrice < cautionMax, tone: 'amber' },
-    { id: 'entry', name: 'Entry Trigger', min: entryMin, max: entryMax, active: Math.abs(livePrice - exactTrigger) <= Math.max(exactTrigger * 0.00035, 1e-6), tone: 'cyan' },
+    { id: 'entry', name: 'Entry Trigger (Exact)', min: entryMin, max: entryMax, active: Math.abs(livePrice - exactTrigger) <= Math.max(exactTrigger * 0.00035, 1e-6), tone: 'cyan' },
     { id: 'safe', name: 'Safe Zone', min: safeMin, max: safeMax, active: livePrice < safeMax, tone: 'emerald' },
   ];
 

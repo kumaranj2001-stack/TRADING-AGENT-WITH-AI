@@ -30,6 +30,8 @@ import { realTimeNewsEngine } from './newsEngine';
 import { TECHNICAL_KNOWLEDGE_BASE } from './knowledge/technicalKnowledge';
 import { FUNDAMENTAL_KNOWLEDGE_BASE } from './knowledge/fundamentalKnowledge';
 import { riskRatioController } from './riskRatioController';
+import { orderFlowEngine } from './orderFlowEngine';
+import { knowledgeEngine } from './knowledge/KnowledgeEngine';
 
 // ============================================================================
 // VISION ATLAS LAB ENGINE: ADVANCED MARKET ANALYSIS & SIMULATION WORKSPACE
@@ -223,12 +225,13 @@ export class VisionAtlasLabEngine {
     // 13. Seven Procedural Synthetic Candle Scenarios (Filtered for High Grade A+ and A setups)
     const scenarioSimulations = this.generateScenarioSimulations(safeCandles, symbol, livePrice, atr, orderBlocks);
 
-    // 14. Market Report Summary Card (Synthesizing 1,050+ Strategies)
+    // 14. Market Report Summary Card (Unified Verified Corpus)
+    const kbStats = knowledgeEngine.getTotalStats();
     const marketReport = {
       id: `rep-${Date.now()}-${safeCandles.length}`,
       title: `${symbol} Multi-Factor Institutional Confluence Analysis (${timeframe.toUpperCase()})`,
       executiveSummary: multiFactorConfluence.institutionalRationale,
-      fullNarrative: `The Vision Atlas Lab synthesized 2,100+ institutional strategies across 1,050+ Technical Heuristics and 1,050+ Macro-Fundamental Rules for ${symbol}. Active Setup: ${multiFactorConfluence.activeSetupName}. Setup Grade: ${multiFactorConfluence.grade} with composite confidence score of ${multiFactorConfluence.compositeScore}%. Dynamic stream weighting assigned ${multiFactorConfluence.dynamicWeights.technicalWeight}% weight to Technical factors and ${multiFactorConfluence.dynamicWeights.fundamentalWeight}% weight to Macro-Fundamental factors. Technical stream recorded ${multiFactorConfluence.technicalStream.passingRulesCount}/1050 passing rules (${multiFactorConfluence.technicalStream.streamConfidence}% confidence), while Fundamental stream recorded ${multiFactorConfluence.fundamentalStream.passingRulesCount}/1050 supportive models (${multiFactorConfluence.fundamentalStream.streamConfidence}% confidence).`,
+      fullNarrative: `Vision Atlas Lab synthesized ${kbStats.totalCount.toLocaleString()} verified rules (${kbStats.technicalCount} Technical + ${kbStats.fundamentalCount} Fundamental + ${kbStats.candlestickCount} Candlestick out of ${kbStats.auditedBaselineCount.toLocaleString()} audited) for ${symbol}. Active Setup: ${multiFactorConfluence.activeSetupName}. Setup Grade: ${multiFactorConfluence.grade} (${multiFactorConfluence.compositeScore}%). Technical stream: ${multiFactorConfluence.technicalStream.passingRulesCount}/${kbStats.technicalCount} passing (${multiFactorConfluence.technicalStream.streamConfidence}%). Fundamental stream: ${multiFactorConfluence.fundamentalStream.passingRulesCount}/${kbStats.fundamentalCount} supportive (${multiFactorConfluence.fundamentalStream.streamConfidence}%).`,
       generatedAt: new Date().toISOString(),
       citedTechnicalRuleIds: multiFactorConfluence.technicalStream.topMatchedRules.map(r => r.id),
       citedFundamentalModelIds: multiFactorConfluence.fundamentalStream.topMatchedRules.map(r => r.id),
@@ -812,7 +815,7 @@ export class VisionAtlasLabEngine {
     const aggregateConfluenceRate = (techBullRate + fundSupportRate) / 2;
 
     if (aggregateConfluenceRate >= 0.82) {
-      highProbabilityCriteriaMet.push(`Parallel Swarm Convergence: ${Math.round(aggregateConfluenceRate * 100)}% institutional agreement across 2,100+ models`);
+      highProbabilityCriteriaMet.push(`Parallel Swarm Convergence: ${Math.round(aggregateConfluenceRate * 100)}% institutional agreement across 1,454+ verified models`);
     }
 
     // Determine Institutional Setup Grade
@@ -826,26 +829,20 @@ export class VisionAtlasLabEngine {
       activeGrade = 'FILTERED_OUT';
     }
 
-    // Isolate Optimal Entry Conditions
+    // Enforce Order Flow Exact Single-Price Entry & Single Target (no range zones or TP2/TP3 multi-targets)
     const isBullEntry = bias === 'BULLISH';
-    const optimalPrice = isBullEntry
-      ? Number((livePrice - atr * 0.25).toFixed(decimals))
-      : Number((livePrice + atr * 0.25).toFixed(decimals));
-    const zoneMin = isBullEntry
-      ? Number((optimalPrice - atr * 0.35).toFixed(decimals))
-      : Number((optimalPrice - atr * 0.15).toFixed(decimals));
-    const zoneMax = isBullEntry
-      ? Number((optimalPrice + atr * 0.15).toFixed(decimals))
-      : Number((optimalPrice + atr * 0.35).toFixed(decimals));
-    const invalidationLevel = isBullEntry
-      ? Number((zoneMin - atr * 0.7).toFixed(decimals))
-      : Number((zoneMax + atr * 0.7).toFixed(decimals));
-    const targetPrice = isBullEntry
-      ? Number((optimalPrice + atr * 2.5).toFixed(decimals))
-      : Number((optimalPrice - atr * 2.5).toFixed(decimals));
-    const risk = Math.abs(optimalPrice - invalidationLevel);
-    const reward = Math.abs(targetPrice - optimalPrice);
-    const riskReward = Number((reward / Math.max(0.001, risk)).toFixed(2));
+    const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
+      symbol,
+      direction: isBullEntry ? 'BUY' : 'SELL',
+      livePrice,
+      candles,
+      minRiskReward: 3.0,
+    });
+    const optimalPrice = ofCreds.entryPrice;
+    const zoneMin = optimalPrice;
+    const zoneMax = optimalPrice;
+    const invalidationLevel = ofCreds.stopLoss;
+    const riskReward = ofCreds.riskRewardRatio;
 
     const isolatedOptimalEntry: InstitutionalOptimalEntry = {
       direction: isBullEntry ? 'BUY' : 'SELL',
@@ -853,8 +850,8 @@ export class VisionAtlasLabEngine {
       optimalPrice,
       zoneMin,
       zoneMax,
-      riskReward: isNaN(riskReward) ? 2.85 : riskReward,
-      confluenceFactors: highProbabilityCriteriaMet,
+      riskReward: isNaN(riskReward) ? 3.0 : riskReward,
+      confluenceFactors: [...highProbabilityCriteriaMet, ofCreds.orderFlowBasis],
       invalidationLevel,
       institutionalScore,
     };
@@ -984,25 +981,23 @@ export class VisionAtlasLabEngine {
       timeframe,
     });
 
-    const constrained = liveMarketAnchorConstraintEngine.enforceTightVarianceConstraint({
+    const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
       symbol,
-      direction: isBuy ? 'BUY' : 'SELL',
-      proposedEntry: proxChecked.entryPrice,
-      proposedStopLoss: proxChecked.stopLoss,
-      customSpotPrice: livePrice,
+      direction: isBuy ? 'BUY' : bias === 'BEARISH' ? 'SELL' : 'HOLD',
+      livePrice,
+      timeframe,
+      candles,
+      minRiskReward: 3.0,
     });
 
-    entryZoneMin = constrained.entryZoneMin;
-    entryZoneMax = constrained.entryZoneMax;
-    recommendedEntry = constrained.entryPrice;
-    hardStopLoss = constrained.stopLoss;
-    takeProfit1 = constrained.takeProfit1;
-    takeProfit2 = constrained.takeProfit2;
-    const effectiveSlDist = constrained.stopLossDistancePoints;
-    takeProfit3 = isBuy
-      ? Number((livePrice + effectiveSlDist * (targetMultiple + 1.5)).toFixed(decimals))
-      : Number((livePrice - effectiveSlDist * (targetMultiple + 1.5)).toFixed(decimals));
-    riskRewardRatio = constrained.riskRewardRatio;
+    entryZoneMin = ofCreds.entryPrice;
+    entryZoneMax = ofCreds.entryPrice;
+    recommendedEntry = ofCreds.entryPrice;
+    hardStopLoss = ofCreds.stopLoss;
+    takeProfit1 = ofCreds.takeProfit;
+    takeProfit2 = ofCreds.takeProfit;
+    takeProfit3 = ofCreds.takeProfit;
+    riskRewardRatio = ofCreds.riskRewardRatio;
 
     const dynamicSizing = riskRatioController.calculateDynamicLotSize(grade, 25000, 30, false);
     const tierParams = riskRatioController.getTierParameters(grade);
@@ -1628,7 +1623,7 @@ export class VisionAtlasLabEngine {
       },
     ];
 
-    const institutionalRationale = `The Unified Decision Engine synthesized all 2,100+ quantitative strategies (1,050+ Technical Heuristics + 1,050+ Macro-Fundamental Rules) for ${symbol} across ${timeframe.toUpperCase()}. Dynamic multi-source weighting assigned ${technicalWeight}% weight to Technical Heuristics (${techPassingRulesCount}/1050 passing, ${techStreamConfidence}% confidence) and ${fundamentalWeight}% weight to Macro-Fundamental Rules (${fundPassingRulesCount}/1050 supportive, ${fundStreamConfidence}% confidence). Institutional flow alignment (FII Net Cash ${isBull ? '+' : ''}${indianMarketDynamics.fiiFpiNetCashFlowCr} Cr, Long/Short Ratio ${indianMarketDynamics.fiiIndexLongShortRatio}x) and Central Bank monetary guidance confirm an institutional Grade ${grade} setup with composite confidence score of ${compositeScore}%.`;
+    const institutionalRationale = `The Unified Decision Engine synthesized the verified 1,454+ institutional strategy corpus (720 Technical + 627 Macro-Fundamental + 107 Candlestick) after pruning 786 sub-threshold rules for ${symbol} across ${timeframe.toUpperCase()}. Dynamic multi-source weighting assigned ${technicalWeight}% weight to Technical Heuristics (${techPassingRulesCount}/720 evaluated, ${techStreamConfidence}% confidence) and ${fundamentalWeight}% weight to Macro-Fundamental Rules (${fundPassingRulesCount}/627 supportive, ${fundStreamConfidence}% confidence). Institutional flow alignment (FII Net Cash ${isBull ? '+' : ''}${indianMarketDynamics.fiiFpiNetCashFlowCr} Cr, Long/Short Ratio ${indianMarketDynamics.fiiIndexLongShortRatio}x) and Central Bank monetary guidance confirm an institutional Grade ${grade} setup with composite confidence score of ${compositeScore}%.`;
 
     return {
       compositeScore,

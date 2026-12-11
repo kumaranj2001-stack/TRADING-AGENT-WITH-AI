@@ -98,10 +98,21 @@ export class InstitutionalHubService {
 
   public async getLiveOverview(symbol: string = 'XAU/USD', timeframe: TimeFrame = '1h'): Promise<InstitutionalOverviewPayload> {
     const base = this.getFullOverview(symbol, timeframe);
+    const withTimeout = <T,>(promise: Promise<T>, fallback: T, ms: number = 1800): Promise<T> =>
+      Promise.race([
+        promise.catch(() => fallback),
+        new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+      ]);
+
+    const peekParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(base.symbol, timeframe);
     const [liveExecution, liveCrypto, structureParity] = await Promise.all([
-      executionBridgeEngine.getLiveSnapshot({ symbol: base.symbol, timeframe }),
-      cryptoOnChainEngine.getLiveSnapshot({ asset: base.symbol }),
-      geminiStructureReasoningEngine.getSynchronizedEvaluation({ symbol: base.symbol, timeframe }),
+      withTimeout(executionBridgeEngine.getLiveSnapshot({ symbol: base.symbol, timeframe }), base.execution, 1800),
+      withTimeout(cryptoOnChainEngine.getLiveSnapshot({ asset: base.symbol }), base.crypto, 1800),
+      withTimeout(
+        geminiStructureReasoningEngine.getSynchronizedEvaluation({ symbol: base.symbol, timeframe }),
+        peekParity,
+        1800
+      ),
     ]);
     return {
       ...base,

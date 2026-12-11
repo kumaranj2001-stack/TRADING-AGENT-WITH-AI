@@ -145,7 +145,7 @@ export const AgentSwarmPanel: React.FC<AgentSwarmPanelProps> = ({
             Continuous Loop Active {telemetry?.cycleNumber ? `(Cycle #${telemetry.cycleNumber})` : ''}
           </span>
           <span>• 15s Multi-Desk Recalibration Loop</span>
-          <span>• 525+ Technical + 525+ Macro + 120+ Candlestick Patterns (1,170+ Total)</span>
+          <span>• 720 Technical + 627 Fundamental + 107 Candlestick (1,454+ Verified / 786 Pruned)</span>
           <span>• 38 Wires Streamed</span>
           <span className="text-cyan-600 font-bold">
             {telemetry?.latencyMs ? `${telemetry.latencyMs}ms Latency` : 'Zero Human Latency'}

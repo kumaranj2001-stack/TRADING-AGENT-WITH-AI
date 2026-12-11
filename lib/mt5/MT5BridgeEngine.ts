@@ -120,10 +120,17 @@ export class MT5BridgeEngine {
   public async hydrate(): Promise<FullAutopilotModule25Config> {
     if (this.hydrated) return this.getConfig();
     this.hydrated = true;
+    const withTimeout = <T,>(p: Promise<T>, ms: number = 1500): Promise<T | null> =>
+      Promise.race([
+        p.catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+      ]);
     try {
-      const saved = await readFirestoreDoc<FullAutopilotModule25Config>(
-        FIRESTORE_COLLECTION,
-        FIRESTORE_CONFIG_DOC
+      const saved = await withTimeout(
+        readFirestoreDoc<FullAutopilotModule25Config>(
+          FIRESTORE_COLLECTION,
+          FIRESTORE_CONFIG_DOC
+        )
       );
       if (saved && saved.mt5 && saved.whatsapp) {
         this.config = {
@@ -143,9 +150,11 @@ export class MT5BridgeEngine {
           },
         };
       }
-      const savedOrders = await readFirestoreDoc<{ items: MT5ReplicatedOrderRecord[] }>(
-        FIRESTORE_COLLECTION,
-        FIRESTORE_ORDERS_DOC
+      const savedOrders = await withTimeout(
+        readFirestoreDoc<{ items: MT5ReplicatedOrderRecord[] }>(
+          FIRESTORE_COLLECTION,
+          FIRESTORE_ORDERS_DOC
+        )
       );
       if (savedOrders && Array.isArray(savedOrders.items)) {
         this.replicatedOrders = savedOrders.items.slice(0, 60);
@@ -346,6 +355,25 @@ export class MT5BridgeEngine {
     let mt5TicketId: string | undefined;
     let message = '';
 
+    // Strict single-price Order Flow, single-target >= 3.0 R:R, and Grade/Confidence firewall
+    const isBuySide = params.side === 'BUY';
+    const validPrices =
+      Number.isFinite(params.lockedEntryPrice) &&
+      params.lockedEntryPrice > 0 &&
+      Number.isFinite(params.stopLoss) &&
+      params.stopLoss > 0 &&
+      Number.isFinite(params.takeProfit) &&
+      params.takeProfit > 0;
+    const validGeometry =
+      validPrices &&
+      (isBuySide
+        ? params.stopLoss < params.lockedEntryPrice && params.takeProfit > params.lockedEntryPrice
+        : params.stopLoss > params.lockedEntryPrice && params.takeProfit < params.lockedEntryPrice);
+    const riskDist = validGeometry ? Math.abs(params.lockedEntryPrice - params.stopLoss) : 0;
+    const rewardDist = validGeometry ? Math.abs(params.takeProfit - params.lockedEntryPrice) : 0;
+    const rrRatio = riskDist > 0 ? rewardDist / riskDist : 0;
+    const isGradeBlocked = params.grade === 'D' || params.grade === 'E';
+
     // Strict dynamic deviation firewall anchored to Terminal WebSocket SSOT
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(params.symbol, '1h');
     const pip = PIP_VALUES[params.symbol] || (params.symbol.includes('JPY') ? 0.01 : params.symbol.includes('XAU') ? 0.1 : 0.0001);
@@ -355,7 +383,13 @@ export class MT5BridgeEngine {
         ? Number((Math.abs(params.lockedEntryPrice - structureParity.wsSsot.mid) / pip).toFixed(2))
         : 0;
 
-    if (deviationPips > maxAllowedPips) {
+    if (isGradeBlocked) {
+      status = 'FAILED';
+      message = `MT5 Replication Blocked: Grade ${params.grade} setup fails mandatory >=60% institutional win-rate threshold.`;
+    } else if (!validGeometry || rrRatio < 3.0) {
+      status = 'FAILED';
+      message = `MT5 Replication Blocked: Invalid single-target / SL geometry or R:R (${rrRatio.toFixed(2)}:1 < 3.0:1).`;
+    } else if (deviationPips > maxAllowedPips) {
       status = 'FAILED';
       message = `MT5 Execution Blocked by Deviation Gate: Locked entry ${params.lockedEntryPrice} deviates ${deviationPips}p from live WS SSOT ${structureParity.wsSsot.mid} (max ${maxAllowedPips.toFixed(1)}p).`;
     } else if (mt5.transport === 'METAAPI_CLOUD' && mt5.metaApiAccountId && this.secrets.metaApiToken) {

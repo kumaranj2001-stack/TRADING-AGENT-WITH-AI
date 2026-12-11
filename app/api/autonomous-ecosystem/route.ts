@@ -77,6 +77,7 @@ export async function GET(req: NextRequest) {
       momentumBps,
       dataSource: candleSource,
       preTradeGuards,
+      geminiStatus: geminiBackendClient.getUsageStatus(),
       layer1Perception: {
         vectorGraphStats: perceptionStats,
         recentMacroWiresCount: marketVectorGraphStore.getRecentMacroWires(5).length,
@@ -133,37 +134,63 @@ export async function POST(req: NextRequest) {
           ? Math.max(-1, Math.min(1, ((candles[candles.length - 1].close - candles[0].open) / Math.max(1e-8, candles[0].open)) * 40))
           : 0;
 
+        const numericCvd = typeof body.cvd === 'number' ? body.cvd : Number(derivedCvd.toFixed(2));
+        const numericSentiment = typeof body.sentiment === 'number' ? body.sentiment : Number(derivedSentiment.toFixed(3));
+        const momentumBps = candles.length >= 2
+          ? Number((((candles[candles.length - 1].close - candles[Math.max(0, candles.length - 2)].close) / Math.max(1e-8, candles[Math.max(0, candles.length - 2)].close)) * 10000).toFixed(2))
+          : 0;
+        const preBias: 'BUY' | 'SELL' = numericCvd >= 0 && momentumBps >= 0 ? 'BUY' : 'SELL';
+        const { orderFlowEngine } = await import('@/lib/orderFlowEngine');
+        const ofPre = orderFlowEngine.deriveOrderFlowTradeCredentials({
+          symbol,
+          direction: preBias,
+          livePrice: currentPrice,
+          timeframe,
+          candles,
+        });
+        const geminiCycle = await geminiBackendClient.synthesizeAutonomousCycleTheses({
+          symbol,
+          timeframe,
+          livePrice: currentPrice,
+          momentumBps,
+          cvd: numericCvd,
+          sentiment: numericSentiment,
+          orderFlowEntry: ofPre.entryPrice,
+          stopLoss: ofPre.stopLoss,
+          singleTarget: ofPre.takeProfit,
+          riskReward: ofPre.riskRewardRatio,
+          orderFlowBasis: ofPre.orderFlowBasis,
+          fallbackDirection: Math.abs(momentumBps) < 1.5 && Math.abs(numericCvd) < 1 ? 'NEUTRAL' : preBias,
+          fallbackConfidence: Math.abs(momentumBps) < 1.5 ? 0.54 : 0.74,
+        });
+
         const trace = await directedStateGraphOrchestrator.executeCycle(
           symbol,
           timeframe,
           candles,
           currentPrice,
-          typeof body.cvd === 'number' ? body.cvd : Number(derivedCvd.toFixed(2)),
-          typeof body.sentiment === 'number' ? body.sentiment : Number(derivedSentiment.toFixed(3))
+          numericCvd,
+          numericSentiment,
+          geminiCycle
         );
 
-        const geminiCycle = await geminiBackendClient.synthesizePipelineAndCycle({
-          module: 'AUTONOMOUS_ECOSYSTEM',
-          symbol,
-          timeframe,
-          livePrice: currentPrice,
-          decision: trace.consensusResult?.finalDirection || 'HOLD',
-          fallbackNote: `Directed graph cycle executed for ${symbol} (${timeframe}).`,
-        });
-
         const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, timeframe);
+        const geminiCycleTel = trace.geminiTelemetry || {
+          geminiPowered: false,
+          model: geminiBackendClient.getModelName(),
+          latencyMs: trace.elapsedMs,
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        };
 
         return NextResponse.json({
           success: true,
           trace,
           structureParity,
           geminiTelemetry: {
-            geminiPowered: geminiCycle.geminiPowered,
-            model: geminiCycle.model,
-            interactionId: geminiCycle.interactionId,
-            latencyMs: geminiCycle.latencyMs,
-            usage: geminiCycle.usage,
-            insights: geminiCycle.data,
+            ...geminiCycleTel,
+            insights: {
+              supervisorNote: geminiCycleTel.supervisorSummary || `Directed graph cycle executed for ${symbol} (${timeframe}).`,
+            },
           },
         });
       }

@@ -265,7 +265,7 @@ class GeminiBackendClient {
             },
             generation_config: {
               thinking_level: 'minimal',
-              max_output_tokens: 380,
+              max_output_tokens: 650,
             },
           },
           { signal: ac.signal }
@@ -297,7 +297,7 @@ class GeminiBackendClient {
             systemInstruction: params.systemInstruction,
             responseMimeType: 'application/json',
             responseJsonSchema: params.schema,
-            maxOutputTokens: 380,
+            maxOutputTokens: 650,
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             abortSignal: ac.signal,
           },
@@ -325,7 +325,7 @@ class GeminiBackendClient {
     };
 
     let activeModel = model;
-    const primaryBudget = Math.min(timeoutMs, 4200);
+    const primaryBudget = Math.min(timeoutMs, 7500);
     try {
       let interaction;
       try {
@@ -713,6 +713,149 @@ class GeminiBackendClient {
         unifiedSummary: params.fallbackSummary,
       },
       timeoutMs: 10000,
+    });
+  }
+
+  public async synthesizeNaturalLanguageResearch(params: {
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    question: string;
+    orderFlowEntry: number;
+    stopLoss: number;
+    singleTarget: number;
+    riskReward: number;
+    orderFlowBasis: string;
+    rsi14?: number;
+    ema20?: number;
+    atr14?: number;
+  }) {
+    return this.runStructuredJson({
+      module: 'RESEARCH_PROMPT',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are QRI Trader Institutional AI Research Analyst. Answer the trader question directly using ONLY the provided live spot, technical indicators, and Order Flow single-price entry and single-target credentials. Never invent prices, never output entry ranges, and never output multi-target TP2 levels.',
+      prompt: `Ticker=${params.symbol} (${params.timeframe}) Live=${params.livePrice}, RSI14=${params.rsi14 ?? 50}, EMA20=${params.ema20 ?? params.livePrice}, ATR14=${params.atr14 ?? 0}. ${params.orderFlowBasis}. OrderFlowExactEntry=${params.orderFlowEntry}, StructuralSL=${params.stopLoss}, SingleTarget=${params.singleTarget} (R:R ${params.riskReward}:1). Question: "${params.question}". Provide concise institutional answer, directionalBias (BUY|SELL|HOLD), keyLiquidityNote, and invalidationRule.`,
+      schema: {
+        type: 'object',
+        properties: {
+          answer: { type: 'string' },
+          directionalBias: { type: 'string', enum: ['BUY', 'SELL', 'HOLD'] },
+          keyLiquidityNote: { type: 'string' },
+          invalidationRule: { type: 'string' },
+        },
+        required: ['answer', 'directionalBias', 'keyLiquidityNote', 'invalidationRule'],
+      },
+      fallback: {
+        answer: `${params.symbol} quotes at ${params.livePrice} (${params.timeframe}). ${params.orderFlowBasis}. Exact Order Flow entry trigger sits at ${params.orderFlowEntry}, SL at ${params.stopLoss}, and single target at ${params.singleTarget} (${params.riskReward}:1 R:R).`,
+        directionalBias: params.singleTarget >= params.orderFlowEntry ? ('BUY' as const) : ('SELL' as const),
+        keyLiquidityNote: params.orderFlowBasis,
+        invalidationRule: `Hard structural invalidation beyond ${params.stopLoss}.`,
+      },
+      timeoutMs: 12000,
+    });
+  }
+
+  public async synthesizeBullBearCards(params: {
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    signal: string;
+    upsideTarget: number;
+    downsideFloor: number;
+    orderFlowBasis: string;
+    fallbackExecutiveThesis: string;
+    fallbackBullTitle: string;
+    fallbackBullExplanation: string;
+    fallbackBearTitle: string;
+    fallbackBearExplanation: string;
+  }) {
+    return this.runStructuredJson({
+      module: 'RESEARCH_BULL_BEAR',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are QRI Institutional Bull vs. Bear Thesis Architect. Cite only supplied live spot and structural levels. Upside target is strictly above spot; downside floor is strictly below spot.',
+      prompt: `Asset ${params.symbol} (${params.timeframe}) LiveSpot=${params.livePrice}, Signal=${params.signal}, UpsideResistanceTarget=${params.upsideTarget} (>spot), DownsideSupportFloor=${params.downsideFloor} (<spot), OrderFlow="${params.orderFlowBasis}". Return concise executiveThesis, bullCatalystTitle, bullCatalystExplanation, bearRiskTitle, bearRiskExplanation.`,
+      schema: {
+        type: 'object',
+        properties: {
+          executiveThesis: { type: 'string' },
+          bullCatalystTitle: { type: 'string' },
+          bullCatalystExplanation: { type: 'string' },
+          bearRiskTitle: { type: 'string' },
+          bearRiskExplanation: { type: 'string' },
+        },
+        required: [
+          'executiveThesis',
+          'bullCatalystTitle',
+          'bullCatalystExplanation',
+          'bearRiskTitle',
+          'bearRiskExplanation',
+        ],
+      },
+      fallback: {
+        executiveThesis: params.fallbackExecutiveThesis,
+        bullCatalystTitle: params.fallbackBullTitle,
+        bullCatalystExplanation: params.fallbackBullExplanation,
+        bearRiskTitle: params.fallbackBearTitle,
+        bearRiskExplanation: params.fallbackBearExplanation,
+      },
+      timeoutMs: 10000,
+    });
+  }
+
+  public async synthesizeAutonomousCycleTheses(params: {
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    momentumBps: number;
+    cvd: number;
+    sentiment: number;
+    orderFlowEntry: number;
+    stopLoss: number;
+    singleTarget: number;
+    riskReward: number;
+    orderFlowBasis: string;
+    fallbackDirection: 'BUY' | 'SELL' | 'NEUTRAL';
+    fallbackConfidence: number;
+  }) {
+    return this.runStructuredJson({
+      module: 'AUTONOMOUS_ECOSYSTEM_CYCLE',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are the 8-Agent Autonomous Trading Swarm powered by Gemini. Evaluate live OHLCV momentum, Order Flow CVD/POC, and macro sentiment to produce an actionable directional consensus (BUY, SELL, or NEUTRAL), calibrated win probability (0.50-0.94), concise theses for Technical/SMC, Macro/News, Order Flow/Candlestick, and Chief Risk Manager. Never use static templates.',
+      prompt: `Cycle ${params.symbol} (${params.timeframe}): Live=${params.livePrice}, Momentum=${params.momentumBps}bps, CVD=${params.cvd}, MacroSentiment=${params.sentiment}. ${params.orderFlowBasis}. OrderFlowEntry=${params.orderFlowEntry}, SL=${params.stopLoss}, SingleTarget=${params.singleTarget} (R:R ${params.riskReward}:1). Output consensusDirection (BUY|SELL|NEUTRAL), confidence (0.5-0.94), technicalSmcThesis, macroNewsThesis, orderFlowCandleThesis, chiefRiskVerdict, supervisorSummary.`,
+      schema: {
+        type: 'object',
+        properties: {
+          consensusDirection: { type: 'string', enum: ['BUY', 'SELL', 'NEUTRAL'] },
+          confidence: { type: 'number' },
+          technicalSmcThesis: { type: 'string' },
+          macroNewsThesis: { type: 'string' },
+          orderFlowCandleThesis: { type: 'string' },
+          chiefRiskVerdict: { type: 'string' },
+          supervisorSummary: { type: 'string' },
+        },
+        required: [
+          'consensusDirection',
+          'confidence',
+          'technicalSmcThesis',
+          'macroNewsThesis',
+          'orderFlowCandleThesis',
+          'chiefRiskVerdict',
+          'supervisorSummary',
+        ],
+      },
+      fallback: {
+        consensusDirection: params.fallbackDirection,
+        confidence: params.fallbackConfidence,
+        technicalSmcThesis: `Live ${params.symbol} structure tracked at ${params.livePrice} (${params.momentumBps}bps momentum).`,
+        macroNewsThesis: `Macro sentiment index=${params.sentiment.toFixed(2)} calibrated against DXY/yield differentials.`,
+        orderFlowCandleThesis: `${params.orderFlowBasis}. Exact entry ${params.orderFlowEntry} -> single target ${params.singleTarget}.`,
+        chiefRiskVerdict: `Hard SL ${params.stopLoss}, R:R ${params.riskReward}:1, 1.5% trade / 3.0% daily risk cap enforced.`,
+        supervisorSummary: `5-Layer Cycle evaluated ${params.symbol} (${params.timeframe}) at ${params.livePrice}.`,
+      },
+      timeoutMs: 12000,
     });
   }
 }

@@ -172,12 +172,17 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
               </p>
 
               {(() => {
+                const activeIsBearish =
+                  (vaSnapshot?.bearishPct ?? 0) > (vaSnapshot?.bullishPct ?? 0) ||
+                  (vaSnapshot?.signalEngineHeadline || '').includes('BEARISH') ||
+                  (vaSnapshot?.signalEngineHeadline || '').includes('SELL');
+                const resolvedDefaultCondition = activeIsBearish ? 'BEARISH_PROJECTION' : 'BULLISH_CONTINUATION';
                 const activeSim = evaluateLiveScenarioProjection({
                   candles,
                   symbol: pair,
                   timeframe,
                   priceDecimals,
-                  condition: selectedScenarioCondition || 'BULLISH_CONTINUATION',
+                  condition: selectedScenarioCondition || resolvedDefaultCondition,
                   livePrice: activePrice,
                 });
                 return (

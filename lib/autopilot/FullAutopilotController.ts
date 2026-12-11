@@ -120,8 +120,18 @@ export function evaluateFullAutopilotDecision(params: {
   }
 
   const cachedBacktest = backtestDeploymentGate.getCachedVerdict(consensus.pair, consensus.timeframe);
+  const sub60Conviction = (consensus.overallConfidence ?? 0) < 60 || grade === 'D' || grade === 'E';
+  const invalidSingleTargetGeometry =
+    lockedEntryPrice <= 0 ||
+    stopLoss <= 0 ||
+    takeProfit <= 0 ||
+    riskReward < 3.0 ||
+    (direction === 'BUY' ? !(stopLoss < lockedEntryPrice && takeProfit > lockedEntryPrice) : direction === 'SELL' ? !(stopLoss > lockedEntryPrice && takeProfit < lockedEntryPrice) : true);
+
   if (
     direction === 'HOLD' ||
+    sub60Conviction ||
+    invalidSingleTargetGeometry ||
     !sig?.authorized ||
     consensus.chiefReviewerAudit?.status === 'VETOED' ||
     cachedBacktest?.quarantined
@@ -141,6 +151,10 @@ export function evaluateFullAutopilotDecision(params: {
       riskReward,
       reason: cachedBacktest?.quarantined
         ? `Quarantined by Backtest Deployment Gate: ${cachedBacktest.reason}`
+        : sub60Conviction
+        ? `Blocked by >=60% Win-Rate Gate (Conviction ${consensus.overallConfidence}%, Grade ${grade}).`
+        : invalidSingleTargetGeometry
+        ? 'Blocked: Requires Order Flow exact single-price entry with valid >=1:3.0 single target & SL geometry.'
         : 'Swarm verdict is HOLD or blocked by risk/gatekeeper audit.',
     };
   }

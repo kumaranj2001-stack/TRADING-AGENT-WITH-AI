@@ -308,7 +308,7 @@ export class ScalpingEngine {
         ? (canonSig.grade === 'A+' ? 'A+' : canonSig.grade === 'A' ? 'A' : 'B')
         : mtfGate.authorized && mtfGate.alignedCount >= 5 ? 'A+' : mtfGate.authorized ? 'A' : 'B';
 
-      // Calibrate scalp setup with strict sweep-safe SL (>=3.1:1 R:R, tight executable entry parity)
+      // Calibrate scalp setup with strict sweep-safe SL & Order Flow single-price anchor (never range, one single target)
       const calibrated = liveMarketAnchorConstraintEngine.calibrateScalpSetup({
         symbol: pair,
         direction,
@@ -316,21 +316,30 @@ export class ScalpingEngine {
         subIndex: index,
       });
 
+      const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
+        symbol: pair,
+        direction,
+        livePrice: calibrated.entryPrice,
+        timeframe: '15m',
+        candles: pairCandles,
+        minRiskReward: calibrated.riskRewardRatio >= 3.0 ? calibrated.riskRewardRatio : 3.1,
+      });
+
       const inv = validateDirectionalInvariants({
         symbol: pair,
         direction,
-        entry: calibrated.entryPrice,
-        stopLoss: calibrated.stopLoss,
-        takeProfit: calibrated.takeProfit,
+        entry: ofCreds.entryPrice || calibrated.entryPrice,
+        stopLoss: ofCreds.stopLoss || calibrated.stopLoss,
+        takeProfit: ofCreds.takeProfit || calibrated.takeProfit,
       });
 
       const entryPrice = inv.entry;
       const takeProfit = inv.takeProfit;
       const stopLoss = inv.stopLoss;
-      const distancePips = calibrated.distancePips;
+      const distancePips = Number((Math.abs(canonicalPrice - entryPrice) / pipMultiplier).toFixed(1));
       const riskRewardRatio = inv.rrRatio;
-      const tpPips = calibrated.tpPips;
-      const slPips = calibrated.slPips;
+      const tpPips = Number((Math.abs(takeProfit - entryPrice) / pipMultiplier).toFixed(1));
+      const slPips = Number((Math.abs(entryPrice - stopLoss) / pipMultiplier).toFixed(1));
 
       // Machine Learning Pattern Recognition grounded in live Volume Profile + SMC regime
       const patternTypes = [
@@ -381,13 +390,46 @@ export class ScalpingEngine {
 
       const linkedRuleId = isGold ? 'RULE-SMC-MSS-01' : direction === 'BUY' ? 'RULE-AMT-POC-02' : 'RULE-VOL-HARMONIC-04';
       const gatekeeperSignature = isGold ? 'CR-GATEKEEPER-AUDIT-XAUUSD-MWLOH00B' : `CR-GATEKEEPER-AUDIT-${pair.replace('/', '')}-SSOT-VERIFIED`;
-      const consensusConfidence = hasActionableCanon && canonSig
-        ? canonSig.probability
-        : (params?.activePair === pair && params?.consensusConfidence)
-        ? params.consensusConfidence
-        : probabilityScore;
+      const isConsensusActivePair = Boolean(params?.activePair === pair);
+      const consensusConfidence =
+        isConsensusActivePair && typeof params?.consensusConfidence === 'number'
+          ? params.consensusConfidence
+          : hasActionableCanon && canonSig
+          ? canonSig.probability
+          : probabilityScore;
+      const rawConsensusDir = isConsensusActivePair
+        ? (params?.consensusDirection as string | undefined)
+        : undefined;
+      const isHoldVerdict = rawConsensusDir === 'HOLD' || rawConsensusDir === 'HOLD_EDGE';
+      const resolvedVerdict: 'BUY' | 'SELL' | 'HOLD_EDGE' = isHoldVerdict
+        ? 'HOLD_EDGE'
+        : rawConsensusDir === 'BUY' || rawConsensusDir === 'SELL'
+        ? rawConsensusDir
+        : direction;
 
-      if (distancePips <= maxDist) {
+      const belowProbabilityThreshold = probabilityScore < 60 || consensusConfidence < 60 || isHoldVerdict;
+
+      if (belowProbabilityThreshold) {
+        this.invalidatedSetups = [
+          {
+            id: `scalp-inv-${pair.replace('/', '')}-${now}`,
+            pair,
+            direction,
+            grade,
+            invalidatedTimestamp: now,
+            invalidationCategory: isHoldVerdict ? 'NEWS_VOLATILITY_WINDOW' : 'MARKET_STRUCTURE_SHIFT',
+            exactReason: isHoldVerdict
+              ? `8-Agent Consensus HOLD (${consensusConfidence}%) — blocked from Qualifying Scalps`
+              : `Sub-60% Win-Rate Gate Blocked (${Math.min(probabilityScore, consensusConfidence).toFixed(1)}% < 60% minimum)`,
+            telemetrySnapshot: {
+              spread,
+              observedPrice: canonicalPrice,
+              deltaChange: `${netDeltaImbalanceRatio}:1`,
+            },
+          },
+          ...this.invalidatedSetups.filter((item) => item.pair !== pair).slice(0, 9),
+        ];
+      } else if (distancePips <= maxDist) {
         results.push({
           id: `scalp-opp-${pair.replace('/', '')}-${index}`,
           pair,
@@ -427,7 +469,7 @@ export class ScalpingEngine {
           },
           timestamp: now,
           status: 'ACTIVE_READY',
-          consensusVerdict: (params?.activePair === pair && params?.consensusDirection) ? params.consensusDirection : (direction === 'BUY' ? 'BUY' : 'SELL'),
+          consensusVerdict: resolvedVerdict,
           consensusConfidence,
           linkedRuleId,
           gatekeeperSignature,

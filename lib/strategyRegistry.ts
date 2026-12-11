@@ -710,23 +710,42 @@ export class StrategyRegistry {
   }
 
   /**
-   * Continuously prunes underperforming strategy permutations based on win-rate differentials.
+   * Continuously prunes underperforming strategy permutations based on win-rate differentials
+   * (evaluating both baseline historical WR and realized live ledger WR against <60% threshold).
    */
   public pruneUnderperformingStrategies(
-    minWinRate: number = 70.0,
-    minTrades: number = 10
+    minWinRate: number = 60.0,
+    minTrades: number = 2,
+    liveLedgerStats?: Record<string, { trades: number; wins: number; losses: number; winRate: number }>
   ): Array<{ strategyId: string; name: string; winRate: number; tradesCount: number; reason: string }> {
     const prunedList: Array<{ strategyId: string; name: string; winRate: number; tradesCount: number; reason: string }> = [];
 
     this.strategies.forEach(strat => {
-      if (strat.historicalTradesCount >= minTrades && strat.historicalWinRate < minWinRate && strat.pruneStatus === 'ACTIVE') {
+      if (strat.pruneStatus === 'PRUNED_UNDERPERFORMING') return;
+
+      const liveStat = liveLedgerStats?.[strat.id];
+      const liveTriggeredFailure =
+        liveStat && liveStat.trades >= 1 && liveStat.winRate < minWinRate;
+
+      const effectiveWinRate = liveTriggeredFailure
+        ? Number(((strat.historicalWinRate * 0.45) + (liveStat.winRate * 0.55)).toFixed(1))
+        : strat.historicalWinRate;
+
+      const shouldPruneByLiveOrHist =
+        (strat.historicalTradesCount >= minTrades && effectiveWinRate < minWinRate) ||
+        (strat.tier === 'SECONDARY_CONFIRMATION' && (effectiveWinRate < minWinRate || Boolean(liveTriggeredFailure)));
+
+      if (shouldPruneByLiveOrHist) {
+        strat.historicalWinRate = effectiveWinRate;
         strat.pruneStatus = 'PRUNED_UNDERPERFORMING';
-        strat.pruneReason = `Pruned by Governance Engine: Win rate (${strat.historicalWinRate}%) below ${minWinRate}% benchmark over ${strat.historicalTradesCount} sample executions.`;
+        strat.pruneReason = liveTriggeredFailure
+          ? `Pruned (<${minWinRate}% Gate): Live ledger ${liveStat.wins}W/${liveStat.losses}L (${liveStat.winRate}% WR) dropped effective win rate to ${effectiveWinRate}%.`
+          : `Pruned by Governance Engine: Win rate (${effectiveWinRate}%) below ${minWinRate}% benchmark over ${strat.historicalTradesCount} executions.`;
         prunedList.push({
           strategyId: strat.id,
           name: strat.name,
-          winRate: strat.historicalWinRate,
-          tradesCount: strat.historicalTradesCount,
+          winRate: effectiveWinRate,
+          tradesCount: strat.historicalTradesCount + (liveStat?.trades || 0),
           reason: strat.pruneReason,
         });
       }
