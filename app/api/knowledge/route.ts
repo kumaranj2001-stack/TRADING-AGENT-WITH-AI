@@ -3,6 +3,8 @@ import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
 import { strategyRegistry } from '@/lib/strategyRegistry';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
+import { postgresHybridStore } from '@/lib/db/postgresHybridStore';
+import { strategyLifecycleManager } from '@/lib/strategy-platform/StrategyLifecycleManager';
 
 export const runtime = 'nodejs';
 
@@ -48,6 +50,8 @@ export async function GET(req: NextRequest) {
       searchParams.get('symbol') || 'XAU/USD',
       '1h'
     );
+    await postgresHybridStore.ensureReady();
+    const hybridStoreDiagnostics = postgresHybridStore.getDiagnosticsSync();
 
     return NextResponse.json({
       success: true,
@@ -57,6 +61,7 @@ export async function GET(req: NextRequest) {
         registryStats,
         prunedRules,
         structureParity,
+        hybridStoreDiagnostics,
         totalReturned: rules.length,
         rules: rules.slice(0, limit),
       },
@@ -74,16 +79,20 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const action = body?.action || 'RUN_TRADINGVIEW_BACKTEST_AUDIT';
 
-    if (action === 'RUN_TRADINGVIEW_BACKTEST_AUDIT') {
+    if (action === 'RUN_TRADINGVIEW_BACKTEST_AUDIT' || action === 'AUDIT_AND_REPLACE_LEGACY') {
       const prunedRegistry = strategyRegistry.pruneUnderperformingStrategies(70.0, 10);
       const pruningPass = knowledgeEngine.executeAggressivePruning();
       const auditReport = await knowledgeEngine.runHistoricalBacktestAudit();
+      strategyLifecycleManager.syncVerifiedCorpusIntoStore(40);
+      const replacementResult = await strategyLifecycleManager.auditPruneAndReplaceStrategies();
       return NextResponse.json({
         success: true,
         data: {
           auditReport,
           prunedRegistry,
           pruningPass,
+          replacementResult,
+          hybridStoreDiagnostics: postgresHybridStore.getDiagnosticsSync(),
           prunedRules: knowledgeEngine.getPermanentlyPrunedRules(50),
           registryStats: strategyRegistry.getRegistryStats(),
           stats: knowledgeEngine.getTotalStats(),
